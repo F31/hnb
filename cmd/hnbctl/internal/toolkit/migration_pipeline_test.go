@@ -95,3 +95,19 @@ func TestMigrationOwnerForPlane(t *testing.T) {
 		t.Fatal("unknown plane accepted")
 	}
 }
+
+func TestRunFunctionalInstallMigrationsBypassesCertificationGate(t *testing.T) {
+	store, writer, epoch := newApplierRun(t)
+	cfg := functionalApplierConfig()
+	planes := []MigrationPlane{{Owner: OwnerPlatform, MigrationsDir: "/p", DSN: "postgres://secret"}}
+	applier := func(_ context.Context, plane MigrationPlane) (MigrationOutcomeReport, error) {
+		return MigrationOutcomeReport{Owner: string(plane.Owner), Applied: 1}, nil
+	}
+	reports, err := RunFunctionalInstallMigrations(context.Background(), store, writer, epoch, cfg, planes, applier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reports) != 1 || reports[0].Applied != 1 {
+		t.Fatalf("functional migration reports wrong: %+v", reports)
+	}
+}

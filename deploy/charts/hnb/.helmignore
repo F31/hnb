@@ -1,0 +1,14 @@
+# Release chart hygiene: never package test caches, bytecode, local VCS metadata
+# or editor/OS state. These files are not chart content and would widen the
+# release surface without adding a runtime asset.
+__pycache__
+*.py[cod]
+test_*.py
+*_test.py
+tests/
+__tests__/
+.git/
+.gitignore
+.DS_Store
+*.swp
+*.tmp

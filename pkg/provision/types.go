@@ -165,6 +165,25 @@ type AddNodesSpec struct {
 	SSHCredential        SecretReference
 }
 
+// RemoveNodeSpec is the resolved input for removing a single node from an
+// SSH-provisioned cluster. The node name is also the SSH address, matching the
+// add-nodes contract; removal must be explicitly approved and the node must
+// already be drained by the Kubernetes provider.
+type RemoveNodeSpec struct {
+	TenantID       string
+	TargetID       string
+	NodeName       string
+	User           string
+	Port           int
+	IdempotencyKey string
+	SSHCredential  SecretReference
+}
+
+// RemoveNodeResult reports the node that was reset over SSH.
+type RemoveNodeResult struct {
+	NodeName string
+}
+
 // AddNodesResult reports how the requested nodes were joined. An already
 // joined node is replay evidence, not a failure.
 type AddNodesResult struct {

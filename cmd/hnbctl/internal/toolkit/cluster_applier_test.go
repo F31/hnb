@@ -79,6 +79,12 @@ func existingApplierConfig() *DeploymentConfig {
 	}}
 }
 
+func functionalApplierConfig() *DeploymentConfig {
+	cfg := existingApplierConfig()
+	cfg.Spec.Artifacts = ArtifactsConfig{Mode: ArtifactsOffline, ImageRegistry: "harbor.internal/hnb"}
+	return cfg
+}
+
 func newApplierRun(t *testing.T) (RunStore, string, int64) {
 	t.Helper()
 	store := RunStore{Dir: t.TempDir() + "/run"}
@@ -182,5 +188,40 @@ func TestPlatformApplierRejectsInvalidInput(t *testing.T) {
 	applier.Workloads = []WorkloadRef{{Kind: "deployment"}}
 	if err := applier.Verify(context.Background()); err == nil {
 		t.Fatal("workload without name accepted")
+	}
+}
+
+// functional-test 显式非生产路由可以在未认证证据下执行，但结果不得宣称生产交付.
+func TestRunFunctionalPlatformInstallBypassesCertificationGate(t *testing.T) {
+	store, writer, epoch := newApplierRun(t)
+	runner := &fakeClusterRunner{}
+	result, err := RunFunctionalPlatformInstall(context.Background(), store, writer, epoch,
+		functionalApplierConfig(), "/tmp/kc", []byte("kind: Deployment\n"), []WorkloadRef{{Kind: "deployment", Name: "apiserver"}}, runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Applied || !result.Verified {
+		t.Fatalf("functional pipeline result incomplete: %+v", result)
+	}
+	run, err := LoadRunState(store.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := NewDeliveryReport(run.RunID, LayerOutcomesFromRun(run))
+	if report.CompleteDelivery || report.Overall == DeliverySuccess {
+		t.Fatalf("functional install must not claim complete delivery: %+v", report)
+	}
+}
+
+func TestRunFunctionalPlatformInstallRejectsProductionConfig(t *testing.T) {
+	store, writer, epoch := newApplierRun(t)
+	runner := &fakeClusterRunner{}
+	_, err := RunFunctionalPlatformInstall(context.Background(), store, writer, epoch,
+		existingApplierConfig(), "/tmp/kc", []byte("kind: Deployment\n"), nil, runner)
+	if err == nil || !strings.Contains(err.Error(), "FUNCTIONAL_TEST_ROUTE_INVALID") {
+		t.Fatalf("production config accepted on functional route: %v", err)
+	}
+	if len(runner.callArgs()) != 0 {
+		t.Fatal("cluster contacted for rejected functional route")
 	}
 }

@@ -1,0 +1,164 @@
+schemaVersion: production-closure/v1
+change: close-production-lifecycle-gaps
+updatedAt: "2026-11-15T02:40:23Z"
+requirements:
+  - id: PLC-001
+    capability: production-lifecycle-closure
+    status: partial
+    owner: platform
+    gate: G0
+    evidence:
+      - level: functional
+        report: docs/acceptance/production-evidence-grading.md
+        observedAt: "2026-11-15"
+        limitations: evidence grading and register are new; not yet enforced by CI
+    blockers:
+      - production closure register validation not wired into CI yet
+  - id: PLC-002
+    capability: production-lifecycle-closure
+    status: blocked
+    owner: infrastructure
+    gate: G0
+    evidence:
+      - level: lab
+        report: docs/acceptance/reports/20261115-g0-environment-inventory.md
+        observedAt: "2026-11-15"
+        limitations: 1 zone, 0 workers, single Harbor endpoint, no default SC/GatewayClass
+    blockers:
+      - no three independent AZ
+      - no worker nodes
+      - no Harbor HA backing
+      - no default StorageClass / accepted GatewayClass
+  - id: PLC-003
+    capability: production-lifecycle-closure
+    status: partial
+    owner: platform
+    gate: G1
+    evidence:
+      - level: functional
+        report: docs/acceptance/reports/20261114-ubuntu-deb-closure.md
+        observedAt: "2026-11-14"
+        limitations: container package closure only
+      - level: functional
+        report: docs/acceptance/reports/20261114-harbor-trusted-tls.md
+        observedAt: "2026-11-14"
+        limitations: single lab Harbor endpoint, local CA
+      - level: lab
+        report: docs/acceptance/reports/20261115-g1-release-chart-hygiene.md
+        observedAt: "2026-11-15"
+        limitations: clean candidate chart only; no formal lock/SBOM/signature
+      - level: lab
+        report: docs/acceptance/reports/20261115-g1-image-sboms.md
+        observedAt: "2026-11-15"
+        limitations: candidate SBOMs only; CVE/signature blocked
+      - level: lab
+        report: docs/acceptance/reports/20261115-g1-registry-reference-inventory.md
+        observedAt: "2026-11-15"
+        limitations: pre-GC reference inventory only
+      - level: lab
+        report: docs/acceptance/reports/20261115-g1-harbor-robot-rotation.md
+        observedAt: "2026-11-15"
+        limitations: manual robot rotation/revocation; no external Secret/KMS
+      - level: lab
+        report: docs/acceptance/reports/20261115-g1-clean-chart-relock.md
+        observedAt: "2026-11-15"
+        limitations: candidate re-lock and render only
+      - level: functional
+        report: docs/acceptance/reports/20261115-g1-clean-chart-functional-upgrade.md
+        observedAt: "2026-11-15"
+        limitations: functionalTest=true; productionAuthorized=false
+      - level: lab
+        report: docs/acceptance/reports/20261115-g1-lab-artifact-signatures.md
+        observedAt: "2026-11-15"
+        limitations: local RSA key only; no trusted signing identity/CVE
+    blockers:
+      - no formal release lock/bundle with SBOM/CVE/signatures
+      - no Harbor HA or certificate/robot rotation
+  - id: PLC-004
+    capability: production-lifecycle-closure
+    status: partial
+    owner: platform
+    gate: G2
+    evidence:
+      - level: functional
+        report: docs/acceptance/reports/20261114-offline-functional-install.md
+        observedAt: "2026-11-14"
+        limitations: kind/Debian; functionalTest=true
+      - level: functional
+        report: docs/acceptance/reports/20261114-full-functional-restore.md
+        observedAt: "2026-11-14"
+        limitations: kind; no production target
+      - level: functional
+        report: docs/acceptance/reports/20261114-rto-rpo-drill.md
+        observedAt: "2026-11-14"
+        limitations: marker-derived lab RTO/RPO
+    blockers:
+      - no real Ubuntu/3 AZ production install
+      - no formal release or Harbor HA
+      - no approved production SLO/RTO/RPO
+  - id: PLC-005
+    capability: production-lifecycle-closure
+    status: partial
+    owner: platform
+    gate: G3
+    evidence:
+      - level: lab
+        report: docs/acceptance/reports/20261115-g3-node-cordon-provider.md
+        observedAt: "2026-11-15"
+        limitations: provider-only cordon/uncordon
+      - level: lab
+        report: docs/acceptance/reports/20261115-g3-node-manage-intent.md
+        observedAt: "2026-11-15"
+        limitations: code slice; no live Operation/Portal or drain/upgrade
+    blockers:
+      - node add intent only; drain/cordon/remove/replace/rolling upgrade missing
+      - node-add conformance remains unsupported
+  - id: PLC-006
+    capability: production-lifecycle-closure
+    status: partial
+    owner: platform
+    gate: G3
+    evidence: []
+    blockers:
+      - production edge enrollment/re-enrollment/offline cache/retire missing
+      - hostNetwork/host-local forward lab dependencies remain
+  - id: PLC-007
+    capability: production-lifecycle-closure
+    status: partial
+    owner: platform
+    gate: G4
+    evidence: []
+    blockers:
+      - CNI/Gateway/HTTPRoute/NetworkPolicy lifecycle not exposed through real BFF/UI
+      - network page fixture/disabled paths remain
+  - id: PLC-008
+    capability: production-lifecycle-closure
+    status: partial
+    owner: platform
+    gate: G4
+    evidence: []
+    blockers:
+      - PVC expansion/snapshot/restore/retain/reclaim and HLVM health lifecycle missing
+      - storage E2E is not production evidence
+  - id: PLC-009
+    capability: production-lifecycle-closure
+    status: partial
+    owner: platform
+    gate: G5
+    evidence:
+      - level: functional
+        report: docs/acceptance/reports/20261114-rto-rpo-drill.md
+        observedAt: "2026-11-14"
+        limitations: PostgreSQL-only marker drill; no observability pipeline
+    blockers:
+      - Prometheus/Alertmanager/Grafana/logs and alert center not closed
+      - SLO dashboards, runbooks and fault drills incomplete
+  - id: PLC-010
+    capability: production-lifecycle-closure
+    status: blocked
+    owner: security
+    gate: G6
+    evidence: []
+    blockers:
+      - external security audit, SBOM/CVE/signature gate, conformance refresh
+      - non-implementer reinstall and GA review not performed

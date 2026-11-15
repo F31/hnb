@@ -95,6 +95,17 @@ func main() {
 			if err != nil {
 				log.Fatalf("service identity source for %s: %v", providerID, err)
 			}
+			// The tenant source creates its renewal loop lazily. Warm each
+			// configured tenant so an idle worker keeps the short-lived bootstrap
+			// credential renewed instead of finding it expired on first use.
+			for tenantID := range provider.ServiceIdentities {
+				tenantID, providerID := tenantID, providerID
+				go func() {
+					if _, err := source.TokenForTenant(sourceCtx, tenantID); err != nil {
+						log.Printf("service identity warmup %s/%s: %v", providerID, tenantID, err)
+					}
+				}()
+			}
 			identitySources[providerID] = source
 		}
 	}

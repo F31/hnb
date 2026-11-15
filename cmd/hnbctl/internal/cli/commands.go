@@ -36,7 +36,7 @@ func init() {
 	Commands = []Command{
 		{Name: "os", Summary: "list OS adapters or inspect this host (read-only)", Usage: "hnbctl os [list|inspect] [--format human|json]", Run: runOS},
 		{Name: "render", Summary: "render a locked candidate Chart with Secret references (no cluster writes)", Usage: "hnbctl render -f hnb.yaml --chart-package hnb.tgz --bindings bindings.yaml --output rendered.yaml [--stage startup|full] [--lock release.lock.yaml]", Run: runRender},
-		{Name: "recovery", Summary: "verify original install and backup input identities (read-only; no restore)", Usage: "hnbctl recovery verify -f hnb.yaml --receipt receipt.json --backup-manifest backup.json --backup-dir <dir> [--lock <lock>] [--format human|json]", Run: runRecovery},
+		{Name: "recovery", Summary: "verify original install/backup inputs or run a functional PostgreSQL-only restore", Usage: "hnbctl recovery verify -f hnb.yaml --receipt receipt.json --backup-manifest backup.json --backup-dir <dir> [--lock <lock>] [--format human|json]\n    or: hnbctl recovery restore -f hnb.yaml --backup-manifest functional-restore.json --backup-dir <dir> [--execute --functional-test --yes]", Run: runRecovery},
 		{Name: "bundle", Summary: "prepare/verify/import a verified offline dependency closure", Usage: "hnbctl bundle prepare|verify|import --lock <lock> --cache-dir <dir> --manifest <bundle.json> [--target-dir <import-cache>] [--os-package-index <f> --sandbox-image <f>]", Run: runBundle},
 		{Name: "capacity", Summary: "estimate capacity from rendered requests (planning only)", Usage: "hnbctl capacity --profile Minimal --manifest rendered.yaml --nodes capacity-nodes.yaml [--evidence hnb.yaml] [--material-verified]", Run: runCapacity},
 		{Name: "recipe", Summary: "show the node dependency declaration derived from the provision scripts", Usage: "hnbctl recipe show -f hnb.yaml --os ubuntu-24.04 --image-repository <repo> --sandbox-image <ref> --cni-image-repository <repo>", Run: runRecipe},
@@ -89,7 +89,7 @@ func init() {
 		},
 		{
 			Name: "upgrade", Summary: "plan a profile or pinned platform upgrade (kk-style)",
-			Usage: "hnbctl upgrade --to LiteHA|StandardHA|Enterprise [-f hnb.yaml] [--allow-downgrade] [--backing bundled|in-cluster-ha|external] [--control-node-count N] [--operator-ready true|false]\n    or: hnbctl upgrade --current-lock A --release-lock B [--db-compatible] [--api-reachable]",
+			Usage: "hnbctl upgrade --to LiteHA|StandardHA|Enterprise [-f hnb.yaml] [--allow-downgrade] [--backing bundled|in-cluster-ha|external] [--control-node-count N] [--operator-ready true|false]\n    or: hnbctl upgrade --to PROFILE --execute --functional-test [--chart-package PATH --bindings PATH --migrations-dir DIR] [--rollback]  (existing offline functional-test route)\n    or: hnbctl upgrade --current-lock A --release-lock B [--db-compatible] [--api-reachable]",
 			Run:   runUpgrade,
 		},
 		{
@@ -139,7 +139,7 @@ func init() {
 		},
 		{
 			Name: "install", Summary: "run the certified install route",
-			Usage: "hnbctl install (-f hnb.yaml | --host IP --user ubuntu --ssh-key PATH | --kubeconfig PATH)\n    Shortcut: --domain HOST --tls-secret NAME --storage-class NAME [--profile Minimal] [--lock PATH]\n    Authentication: --ask-pass | --ssh-password-file PATH; --ask-sudo-pass | --sudo-password-file PATH\n    [--internal-address IP] [--namespace hnb-system] [--name hnb] [--runs-dir DIR] [--plan] [--yes] [--format human|json] [--output plan.json]\n    Backing: --backing bundled|in-cluster-ha|external [--control-node-count N]\n    Execute (gated): --execute [--chart-package PATH --bindings PATH [--workload Kind/name]... [--migrations-dir DIR]]  (existing cluster)\n    Bootstrap execute: --image-repository REF --sandbox-image REF --cni-image-repository REF --chart-repository URL  (blank host)\n    Currently records plans and runs shortcut preflight; --execute enforces the delivery evidence gate and, when certified, applies the rendered release (existing) or runs the Day-0 management bootstrap (blank host).",
+			Usage: "hnbctl install (-f hnb.yaml | --host IP --user ubuntu --ssh-key PATH | --kubeconfig PATH)\n    Shortcut: --domain HOST --tls-secret NAME --storage-class NAME [--profile Minimal] [--lock PATH]\n    Authentication: --ask-pass | --ssh-password-file PATH; --ask-sudo-pass | --sudo-password-file PATH\n    [--internal-address IP] [--namespace hnb-system] [--name hnb] [--runs-dir DIR] [--plan] [--yes] [--format human|json] [--output plan.json]\n    Backing: --backing bundled|in-cluster-ha|external [--control-node-count N]\n    Execute (gated): --execute [--functional-test] [--chart-package PATH --bindings PATH [--workload Kind/name]... [--migrations-dir DIR]]  (existing cluster)\n    Bootstrap execute: --image-repository REF --sandbox-image REF --cni-image-repository REF --chart-repository URL  (blank host)\n    Currently records plans and runs shortcut preflight; --execute enforces the delivery evidence gate and, when certified, applies the rendered release (existing) or runs the Day-0 management bootstrap (blank host).",
 			Run:   runInstall,
 		},
 		{

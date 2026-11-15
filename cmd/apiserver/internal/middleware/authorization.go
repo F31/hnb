@@ -74,6 +74,7 @@ var apiserverRoutes = []iam.RouteMetadata{
 	{Method: http.MethodPost, Pattern: "/api/v1/resources/clusters/{id}/kubeconfig:download", ResourceKind: string(iam.ResourceCluster), ResourceIDParam: "id", Action: iam.ActionRead},
 	{Method: http.MethodPost, Pattern: "/api/v1/resources/clusters/{id}/agent-onboarding", ResourceKind: string(iam.ResourceCluster), ResourceIDParam: "id", Action: iam.ActionRead},
 	{Method: http.MethodGet, Pattern: "/api/v1/application-deliveries", ResourceKind: string(iam.ResourceApplicationDelivery), Action: iam.ActionList},
+	{Method: http.MethodPost, Pattern: "/api/v1/application-deliveries", ResourceKind: string(iam.ResourceApplicationDelivery), Action: iam.ActionCreate},
 	{Method: http.MethodPost, Pattern: "/api/v1/application-deliveries/{id}/actions", ResourceKind: string(iam.ResourceApplicationDelivery), ResourceIDParam: "id", Action: iam.ActionExecute},
 	{Method: http.MethodPost, Pattern: "/api/v1/application-plans:preview", ResourceKind: string(iam.ResourceApplicationDelivery), Action: iam.ActionCreate},
 	{Method: http.MethodGet, Pattern: "/api/v1/application-deliveries/{id}/readiness", ResourceKind: string(iam.ResourceApplicationDelivery), ResourceIDParam: "id", Action: iam.ActionRead},

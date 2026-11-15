@@ -2,8 +2,8 @@ apiVersion: v2
 name: hnb
 description: HNB Cloud Platform - Multi-cloud container management platform
 type: application
-version: 0.1.1
-appVersion: "0.1.1"
+version: 0.1.10
+appVersion: "0.1.10"
 
 dependencies:
   - name: apiserver
@@ -43,7 +43,7 @@ dependencies:
     version: 0.1.0
     condition: network-registry.enabled
   - name: kubernetes-provider
-    version: 0.1.1
+    version: 0.1.2
     condition: kubernetes-provider.enabled
   - name: karmada-provider
     version: 0.1.0

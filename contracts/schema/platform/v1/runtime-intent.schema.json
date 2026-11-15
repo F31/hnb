@@ -32,7 +32,8 @@
         "UpgradeStorageDriver",
         "UninstallStorageDriver",
         "ReleaseRetainedVolume",
-        "SanitizeRetainedVolume"
+        "SanitizeRetainedVolume",
+        "ManageNode"
       ]
     },
     "metadata": {

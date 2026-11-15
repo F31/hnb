@@ -7,6 +7,225 @@
 [`统一底座与四档组装契约`](../deployment/profile-composition-contract.md)、
 [`阶段计划/预算/证据校验`](product-readiness-manifests.md)。这些建设记录不提升既有认证。
 
+2026-11-15 新增：[`G3 node manage Intent/BFF code slice`](reports/20261115-g3-node-manage-intent.md)
+（`ManageNode` intent + `node-manage` planner/BFF/IAM/provider 已接；cordon/uncordon 单元与集成代码测试通过；
+未部署 live Operation/Portal，drain/upgrade/remove/replace 未实现）。
+
+2026-11-15 新增：[`G3 node cordon/uncordon provider slice`](reports/20261115-g3-node-cordon-provider.md)
+（Provider 新增 node-cordon/node-uncordon，patch Node.Unschedulable；单元测试通过；
+尚未接 Intent/BFF/Portal，drain/upgrade/remove/replace 未实现）。
+
+2026-11-15 新增：[`G1 lab artifact signatures`](reports/20261115-g1-lab-artifact-signatures.md)
+（clean Chart、candidate lock、SBOM manifest 使用本地 RSA 3072 签名并即时验签；
+无受信签名身份/HSM/透明日志/来源证明，非生产签名）。
+
+2026-11-15 新增：[`G1 clean-chart functional upgrade`](reports/20261115-g1-clean-chart-functional-upgrade.md)
+（ clean candidate lock/chart 通过 functional upgrade，run `d8b68831…` 全阶段 succeeded、19/19、
+迁移账本 108/107/107；非正式 release，bundle 仍绑定旧 Chart digest）。
+
+2026-11-15 新增：[`G1 clean-chart candidate re-lock`](reports/20261115-g1-clean-chart-relock.md)
+（clean chart `6c79aa…` 重锁为 candidate；`hnbctl render` 成功、20 个唯一镜像；
+非正式 lock，未重新安装/签名）。
+
+2026-11-15 新增：[`G1 Harbor robot rotation/revocation`](reports/20261115-g1-harbor-robot-rotation.md)
+（pull-only robot A→B，pull secret 更新后 B 成功；删除 A 后旧 secret 拉取返回 401/ImagePullBackOff；
+证书轮换仍是手工，外部 Secret/KMS 与自动过期检查未完成）。
+
+2026-11-15 新增：[`G1 registry reference inventory`](reports/20261115-g1-registry-reference-inventory.md)
+（20 个 lock digest 在 `hnb-replicated` 全部可解析，missing=0；新增 reference-check 脚本；
+未执行 Harbor GC、无 post-GC 存活证明）。
+
+2026-11-15 新增：[`G1 candidate SBOMs`](reports/20261115-g1-image-sboms.md)
+（20 个 candidate 镜像 Syft SPDX SBOM、1,088 packages、manifest sha256 `7fe9b2…`；
+CVE DB 下载失败，签名/来源未完成，非正式发布物料）。
+
+2026-11-15 新增：[`G1 Chart/bundle hygiene`](reports/20261115-g1-release-chart-hygiene.md)
+（`hnb-0.1.10-clean.tgz` 168 entries、sha256 `6c79aa…`，移除旧包中的 `__pycache__`/测试文件；
+Ubuntu candidate bundle verify `complete=true`；clean chart 与现有 lock digest 不一致，正式 re-lock 仍 blocked）。
+
+2026-11-15 新增：[`G0 执行状态`](reports/20261115-g0-execution.md)
+（1.1–1.4、1.6 完成，1.5 待审批，2.1–2.8 环境 blocked；5/79 任务完成，预检 6 failures）。
+
+2026-11-15 新增：[`生产闭环登记表`](production-closure-register.yaml)、[`证据分级`](production-evidence-grading.md)
+（登记 10 个 `PLC-*` Requirement：8 partial、2 blocked、0 done；`make production-closure-check` 校验 ID/状态/
+evidence/blocker；G0 环境清单见 `reports/20261115-g0-environment-inventory.md`）。
+
+2026-11-14 新增：[`复制 registry 故障切换安装（partial）`](reports/20261114-replicated-registry-failover-install.md)
+（源 Harbor `172.20.0.3` + 公网 host/pod 阻断，从 `hnb-replicated`（Harbor 复制 execution 23）安装；
+run `86622984…` 四阶段 succeeded、19/19 Running、镜像全 replicated、迁移 108/107/107、Portal/API 200；
+非 Harbor endpoint HA/独立故障域）。
+
+2026-11-14 新增：[`Harbor 复制到独立 registry（partial）`](reports/20261114-harbor-replication.md)
+（private project `hnb-private` → 本地 registry `hnb-replicated`；target health healthy，manual execution 23
+`Succeed` 20/20，20 个目标 manifest 按 lock digest 可解析；非 Harbor HA、非独立故障域）。
+
+2026-11-14 新增：[`Harbor trusted TLS + auth pull（partial）`](reports/20261114-harbor-trusted-tls.md)
+（重签 lab CA 下服务器证书，SAN 含 `172.20.0.3`；kind node 改为 `ca` 路径、去掉 `skip_verify`；
+`curl`/openssl verify=0、public crictl pull 成功；private project + pull secret 的 kubelet pull 644ms；
+未验证 Harbor HA/复制/证书轮换）。
+
+2026-11-14 新增：[`私有 Harbor TLS/auth 功能安装（partial）`](reports/20261114-harbor-private-registry-install.md)
+（private project + pull-only robot + `imagePullSecret`；匿名 pull 返回 UNAUTHORIZED，20 镜像按 digest
+复制；`RenderLockedChart` 向所有工作负载注入 pull secret；run `d35c4351…` 四阶段 succeeded、19/19 Running、
+镜像全 `hnb-private`、Portal/API 200；同 Harbor 实例、非 HA）。
+
+2026-11-14 新增：[`PostgreSQL RTO/RPO 功能演练（partial）`](reports/20261114-rto-rpo-drill.md)
+（受控 marker + 10m 预算；snapshot `05:34:05Z`、last write `05:34:29Z`，恢复 RTO=33s、RPO=24s，
+`rtoVerified=true`、`rpoVerified=true`；included marker 保留、lost markers 消失、19/19 Running、
+Portal/API 200；非生产 SLO）。
+
+2026-11-14 新增：[`完整功能恢复（PG + JetStream + Secrets，partial）`](reports/20261114-full-functional-restore.md)
+（17 个 Secrets + JetStream file-store + 三平面 PG 一起恢复；临时 tenant 消失、被改坏的 `hnb-agent-token`
+恢复原 hash、迁移账本 108、19/19 Running、Portal/API 200；未覆盖外部 KMS、RTO/RPO、HA）。
+
+2026-11-14 新增：[`独立 registry 功能安装（partial）`](reports/20261114-independent-registry-install.md)
+（本地 `registry:2` + 20 镜像按 digest 复制；源 Harbor `172.20.0.3` 与公网在 host/pod 层阻断，
+本地 registry `172.20.0.12:5000` 放行；run `9d6ab44a…` 四阶段 succeeded、19/19 Running、
+镜像全来自本地 registry、Portal/API 200；registry 非 Harbor、无 HA/TLS/auth）。
+
+2026-11-14 新增：[`宿主 + Pod 公网阻断功能安装（air-gap-like，partial）`](reports/20261114-airgap-pod-egress-install.md)
+（新 kind 集群先阻断 IPv4 host OUTPUT 与 pod FORWARD 公网，再执行安装；probe 显示公网 blocked、
+Harbor/service open；run `22a7bf57…` 四阶段 succeeded、19/19 Running、镜像全 `hnb-offline`、
+迁移 108/107/107、Portal/API 200；仍非独立 registry、非 Ubuntu、仅 IPv4）。
+
+2026-11-14 新增：[`宿主公网阻断功能安装（air-gap-like，partial）`](reports/20261114-airgap-functional-install.md)
+（kind 节点 OUTPUT 公网阻断、内网 Harbor/集群 CIDR 放行；run `03e665bf…` 四阶段 succeeded、19/19 Running、
+镜像全部来自 `hnb-offline`、迁移账本 108/107/107、Portal/API 200；未隔离 Pod FORWARD egress、
+未使用独立 registry、节点非 Ubuntu）。
+
+2026-11-14 新增：[`Ubuntu 24.04 离线 .deb 闭包（partial）`](reports/20261114-ubuntu-deb-closure.md)
+（117 个 .deb 在 `ubuntu:24.04` + `--network none` 容器中 `dpkg -i` 全成功，`dpkg --audit` 干净，
+kubeadm/kubelet/kubectl 1.36.6、containerd 2.2.1、crictl 1.36.0 等可执行；未验证 systemd/kubeadm init/
+kernel/真实 Ubuntu 主机）。
+
+2026-11-14 新增：[`功能恢复（PostgreSQL-only，partial）`](reports/20261114-functional-postgresql-restore.md)
+（新增 `recovery restore --execute --functional-test --yes`；校验目标 cluster UID/namespace/config/lock/dump
+digest，暂停全部平台 Deployment 后用 `pg_restore` 恢复三平面；临时 tenant 在恢复后消失，19/19 Running、
+迁移账本 108、Portal/API 200；JetStream/identity/KMS/RTO 未覆盖）。
+
+2026-11-14 新增：[`离线功能回滚（resource rollback，partial）`](reports/20261114-offline-functional-rollback.md)
+（`upgrade --rollback` 仅允许 functional-test；`PlanRollback` 拒绝不可逆迁移/缩容/re-backing；
+run `61579a47…` 全阶段 succeeded，回退到 0.1.10，19/19 Running、迁移账本不变、Portal/API 200；
+未验证不可逆迁移、数据恢复或生产回滚）。
+
+2026-11-14 新增：[`离线功能升级（synthetic 0.1.11，partial）`](reports/20261114-offline-functional-upgrade.md)
+（same-profile patch upgrade 不再要求 profile path；`upgrade --to --functional-test` 要求 offline+内网 registry；
+PG 迁移复用 port-forward/暂停 apiserver；run `716e85d2…` 全阶段 succeeded，19/19 Running，迁移账本不变，
+Portal/API 200；目标 Chart 仅改版本，rollback/真实 0.1.11 未验证）。
+
+2026-11-14 新增：[`离线功能安装（内网 Harbor + 本地 bundle，partial）`](reports/20261114-offline-functional-install.md)
+（kind 上 20 个锁镜像复制到 `hnb-offline`，clean functional install 一次成功；19/19 Pod Running、
+迁移账本 108/107/107、Portal/API 登录 200；`productionAuthorized=false`；修复迁移前 PG service endpoint
+readiness 竞态；未验证 Ubuntu `.deb`、独立 registry、禁公网、升级/恢复）。
+
+2026-11-13 新增：[`边缘节点 165.154.162.78 与 Karmada lab（partial）`](reports/20261113-edge-karmada-la.md)
+（清理失败的第二套 `hnb-ext` 并保留外部 PG/NATS；洛杉矶 2C/2GB 主机安装 k3s `v1.36.4+k3s1`，
+HNB 目标 `edge-165-la` FRESH；主机集群 Karmada `v1.18.2` 控制面 Ready，边缘以 Push 成员接收
+PropagationPolicy 并运行 Deployment；已转为 **Pull** 成员 `edge-165-pull`，`pull-app` 1/1；
+`karmada-provider` 已 live，NATS mTLS/成员状态/策略创建与更新（保留 immutable label）通过；
+同一 `kubernetes-provider` 已按 binding `target_id` 在 host/edge 两个目标分别完成 deploy+delete，
+证明 lab 多目标路由；operation-worker 已加入 tenant 启动预热以续期 service credential；
+tenant B 已用普通 HNB 登录、tenant-scoped service identity 和 HNB API binding/operation
+完成 `hnb-app-b` deploy，并进一步在独立 kind target `31fa5459…` 完成 enrollment、agent
+FRESH 和 deploy（Operation `2608a68f…`，2/2 succeeded）；旧 edge alias 已归档。生产 HA、
+真实 Harbor TLS 单实例在线拉取已通过（Harbor HA/受信证书/edge 未认证）、NATS 多节点故障/长期读写、
+生产 bootstrap secret 管理（lab 自动刷新已通过）、
+外部 backing 与离线自治仍未认证；host/edge 已使用命名空间级 SA，target kubeconfig
+支持热加载，NATS 单节点 leader 故障已复验）。
+
+2026-11-13 新增：[`三台云主机 HNB 0.1.9 × HLVM 真机（partial）`](reports/20261113-cloud-hnb-hlvm-real.md)
+（1 CP+2 worker 原地扩为 3 CP+worker；kube-vip 私网 VIP；HNB Minimal 18 Running；
+宿主目标 enrollment gen1 FRESH 3 节点；PG/NATS/Agent/App PVC 全部落在 HLVM `hlvm-b`；
+app deploy/upgrade/delete 后 PVC 保留、reader 读回 marker；第二个 binding Ready（execution/external/volume/FRESH）；Portal SPA 验证 host-cluster 与 delivery Ready/删除预览；含 166 PodCIDR/CNI 修复与 VIP route-manager 故障切换记录；
+HNB HA、VIP 自动切换、独立目标、Gateway/离线未完成）。
+
+2026-11-12 新增：[`Agent 自动 re-enrollment 真机（独立目标）`](reports/20261112-s2-agent-reenrollment-live.md)
+（0.1.5：轮换 secret 后撤销并断连，in-process `re-enrolled session generation 4`、Pod 重启 0、
+observer source-reset gen4/rev1；未轮换 fail-closed；新 enrollment 恢复 gen5；目标未重复。
+发现：分体 tunnel-server 撤销不立即断连、observer token 在撤销后到到期前仍有效）。
+
+2026-11-12 新增：[`S2 Portal 0.1.8 真实 UI（partial）`](reports/20261112-s2-portal-0.1.8-partial.md)
+（Playwright 无 mock 登录 admin；集群列表/详情显示独立目标运行中 v1.36.4/1 节点；
+候选 DB 未 seed `/application/delivery`，lab SQL 补路由后状态/删除预览接通；S3 全旅程仍 blocked）。
+
+2026-11-12 新增：[`S4 5.1 物料一致性（partial）`](reports/20261112-s4-5.1-material-consistency.md)
+（锁/Chart/CLI digest 一致；19/19 运行镜像 manifestDigest、321/321 迁移 checksum 一致；
+k8s 1.36.4 vs kind 1.36.1、Portal 0.1.1、cluster-agent 0.1.5 未入 0.1.8 锁仍未闭环）。
+
+2026-11-12 新增：[`S3 真实应用旅程（0.1.9 独立目标，partial）`](reports/20261112-s3-live-0.1.9-journey.md)
+（deploy+Service+PVC、外部 HTTP 200、v1→v2 数据保留、坏 digest 升级失败保留旧 Pod、
+审批 rollback、审批 delete 保留 PVC 并由 reader 复读 marker；binding Deleted/UID/gen5；
+Portal 状态/预览一致；未装 Gateway、UI 未执行动作、readiness not_run reason 语义待修）。
+
+2026-11-12 新增：[`S4 0.1.9 候选与原地升级（partial）`](reports/20261112-s4-0.1.9-upgrade.md)
+（lock `efab6188…`、Chart `73c33215…`、cluster-agent 0.1.5；原地升级 run `085e7cbd…` succeeded、
+19 Running、目标 FRESH gen5、binding 保留；未做受控中断/失败回滚/干净安装）。
+
+2026-11-12 新增：[`S2 断连/重连（0.1.2 独立目标）`](reports/20261112-s2-disconnect-reconnect.md)
+（420s 停机在 300s 转 STALE、revision 冻结；旧 session 重启需新 enrollment；手动 re-enrollment 后恢复
+FRESH；cluster-agent 0.1.3 修复 observer generation 来源后读模型 gen3/rev2（source-reset）；自动 renewal 待补证）。
+
+2026-11-12 新增：[`S3 Gateway/HTTPRoute/provider-managed Service（0.1.2 独立目标）`](reports/20261112-s3-0.1.2-gateway-service.md)
+（GatewayClass Accepted、Gateway Programmed；HTTPRoute Accepted/ResolvedRefs；经 Traefik NodePort 外部 GET/PUT 成功；
+provider service.deploy/delete 与 httproute.delete 通过；删除后外部 404）。
+
+2026-11-12 新增：[`S3 黄金路径（0.1.2 独立目标）`](reports/20261112-s3-0.1.2-golden-path.md)
+（外部 PUT/GET 与容器读同一 marker；卷 sha256 一致；readiness external/volume/FRESH/execution 全通过；
+升级/失败升级/rollback/delete 保留 PVC 并由 reader 复读；入口为 NodePort，Gateway 未安装）。
+
+2026-11-12 新增：[`S3 应用全动作（0.1.2 独立目标）`](reports/20261112-s3-0.1.2-independent-target.md)
+（deploy/upgrade/失败升级/rollback/delete 经真实 Operation 跑通；rollback/delete 需审批；
+readiness 自动关联 FRESH/execution=succeeded/external=volume=not_run；外部入口与卷探针未验证）。
+
+2026-11-12 新增：[`S2 独立目标 import/Agent/FRESH（0.1.2 双 kind）`](reports/20261112-s2-0.1.2-independent-target.md)
+（正式 RuntimeIntent import succeeded、同键重放 replayed=true；目标 ACTIVE/HEALTHY/CONNECTED/FRESH，
+nodeCount=1；断连重连、跨租户与 S3 全旅程仍未重跑）。
+
+2026-11-12 新增：[`S4/S0 收口支持矩阵`](reports/20261112-s4-final-support-matrix.md)
+（0.1.8 自动化干净安装/19-19/conformance；HA/离线/target re-enroll/Portal 仍 partial/blocked）。
+
+2026-11-12 新增：[`Agent 自动 re-enrollment`](reports/20261112-agent-auto-reenrollment.md)
+（轮换 enrollment secret → ForceReenroll + observer generation 重启；未轮换 fail-closed；单测；真机结果见上方 live 报告）。
+
+2026-11-12 新增：[`安装器自动化（0.1.8）`](reports/20261112-installer-automation.md)
+（自动 PG 转发/DSN 重写、迁移前暂停 apiserver、空 users 基线清理、conformance-trust/agent-token、kind Harbor 脚本；升级 run `28f9ad95…` 成功、无宿主 5432；新锁 `d971a496…`；未重跑全新集群）。
+
+2026-11-12 新增：[`S4 候选 0.1.8 干净安装`](reports/20261112-s4-candidate-0.1.8-clean-install.md)
+（run `ff28d1fe…` 四阶段全绿、19 Running、admin 200、136 表；需手工 Harbor 8443/PG 转发/清 users 基线/conformance-trust+agent-token；provider conformance 已重注册至 2026-11-16）。
+
+2026-11-12 新增：[`S4 候选 0.1.8 binding API 原地验证`](reports/20261112-s4-candidate-0.1.8-binding.md)
+（lock `3e5f8930…`、chart `e04ffea9…`；apiserver/worker 0.1.8；create 201→Deploying/UID→Ready→Deleted；外部 200→404；tenant B 403；未干净安装/重签）。
+
+2026-11-12 新增：[`应用 binding 创建 API 与 Operation 回写`](reports/20261112-binding-create-writeback.md)
+（`POST /api/v1/application-deliveries` 服务端 revision/默认值，409/400；worker 回写 status/UID/水位；readiness→Ready；PG16 集成通过；0.1.8 真实 HTTP 待验）。
+
+2026-11-12 新增：[`S2 3.5 跨租户隔离 0.1.7 复验`](reports/20261112-s2-3.5-cross-tenant-0.1.7.md)
+（`tenant-b-lab` 只读；B clusters/deliveries 空、target/readiness 404、action 403；A 200；交错 20 轮 0 失败；身份仍 lab SQL）。
+
+2026-11-12 新增：[`S4 候选 0.1.7 锁与原地验证`](reports/20261112-s4-candidate-0.1.7-lock.md)
+（lock `429fddc2…`、chart `68438eac…`；apiserver/worker 0.1.7、provider 0.1.4、agent 0.1.3；
+原地 install `3fbd9314…`、19 Running；target gen4 FRESH；deploy/delete 3/3、外部 200→404；未干净安装/重签）。
+
+2026-11-12 新增：[`Worker DAG dependsOn 派发修复`](reports/20261112-worker-dag-dispatch-fix.md)
+（worker 0.1.7 在步骤成功后派发依赖步骤；store 集成测试 + live deploy/delete 3/3；外部 200→404；
+apiserver 0.1.7 恢复 dependsOn；未入 release lock）。
+
+2026-11-12 新增：[`S3 应用 action 自动创建 Service/HTTPRoute（0.1.6）`](reports/20261112-s3-app-action-service-route.md)
+（deploy 3/3 创建 Deployment+Service+HTTPRoute，外部 GET 200；delete 审批后 3/3 删除，外部 404；
+apiserver 0.1.6 未入 lock，binding 仍 lab SQL）。
+
+2026-11-12 新增：[`S4 候选 0.1.4：provider httproute.deploy 验证`](reports/20261112-s4-candidate-0.1.4-httproute.md)
+（lock `1bdc79af…`、chart `3f177758…`、provider 0.1.4 `9ae851b3…`；service.deploy/httproute.deploy 创建入口，
+经 Traefik 外部 GET 成功，删除后 404；未干净安装/重签）。
+
+2026-11-12 新增：[`S4 候选 0.1.3 锁与 cluster-agent generation 修复`](reports/20261112-s4-candidate-0.1.3-lock.md)
+（lock `bb298964…`、chart `a89446cf…`、cluster-agent 0.1.3 `ff5593fd…`；session generation 修复验证 gen3/rev2；
+原地更新 run `94e8e2a2…` succeeded、19 Running；0.1.3 干净安装与 conformance 重签未做）。
+
+2026-11-12 新增：[`S4 候选包 0.1.2 kind 重建与修复复验`](reports/20261112-s4-candidate-0.1.2-kind-rebuild.md)
+（0.1.2 Chart/apiserver 重建；executor RBAC/SA、无隐式 demo-secret、provider deploy/delete 验证通过；
+迁移抢跑、namespace 改写、身份接线等仍为手工，登记 partial；S2/S3 全旅程未重跑）。
+
 2026-11-08 新增：[`S4 候选包 0.1.1 干净 kind 独立安装验收`](reports/20261108-s4-candidate-0.1.1-kind-install.md)
 （install run `2fb558ed0c9b6e5410a5709827c161a0` succeeded、19/19 冒烟、conformance 六类全 PASS + Ed25519 信任链、
 lifecycle provider 注册 production_ready、post-install 接线完成；S3 实机 E2E deploy/delete Operation 均 succeeded、
@@ -136,14 +355,17 @@ CLI 冒烟/拒绝路径、verify 修复复测、数据库/JetStream 重启恢复
 | Ubuntu 24.04 | hnbctl CLI 与依赖层（在线源安装） | 依赖/CLI 真机 | passed | `20261013-ubuntu-startup-host-test.md` |
 | Ubuntu 24.04 | PostgreSQL 16.15 / NATS 2.10.7 | 依赖重启与备份恢复 | passed | `20261012-ubuntu-dependency-drill.*` |
 | Rocky Linux 10.1 | 两台云主机，SSH+kubeadm 单控制面，kernel 6.12/containerd 2.2.7 | Kubernetes 创建 | passed | `registry.kubernetes_ssh_create` |
-| — | 同上 | CAPI 创建 | **blocked** | 无报告 |
-| — | — | 离线安装 | **blocked** | 无报告 |
+| Ubuntu 24.04 | 三台云主机，kubeadm 3 CP+worker，etcd 3，kube-vip | HNB 0.1.10 LiteHA / in-cluster-ha（CNPG + JetStream） | passed（lab） | `20261113-incluster-ha-failover.md` |
+| Ubuntu 24.04 | 同上 + Traefik 3.7.18 / Gateway API 1.6.3 | Portal 公网入口、HNB HTTPRoute | passed（lab，self-signed/默认 TLS） | `20261113-gateway-portal-hlvm-closure.md` |
+| Ubuntu 24.04 | 同上 + HLVM v0.1.0-preview.5 | vdc collector / metrics | passed（lab，virtio 无 SMART） | `20261113-gateway-portal-hlvm-closure.md` |
+| Ubuntu 24.04 + WSL kind | HNB 0.1.10 + 独立 kind 目标 | Import / Agent / FRESH | passed（lab，reverse SSH/socat；tunnel 重连） | `20261113-independent-target-0.1.10.md` |
+| — | 同上 | 离线 bundle / 外部 backing | **blocked** | 无报告 |
 
 **未验收组合（不得由上表推导）**
 
 - Rocky Linux 10.1 的 Startup 组合、Minimal 档位、依赖恢复与容量：均无报告。
 - Ubuntu 24.04 的 Minimal 档位完整 E2E、冷缓存 bootstrap、节点重启持久化、离线。
-- 任何 HA / 多故障域 / Lite HA 结论。
+- 生产 HA / 跨 AZ / 容量 / RTO-RPO 结论；lab LiteHA 证据不得提升为生产认证。
 - 完整安装执行路径（`hnbctl install` 实际资源执行）：render 已完成，install 未接通。
 - 节点增加（node add）与平台升级的服务端契约与执行路由。
 - 服务凭据真实部署闭环：apiserver 已提供受限 issue/renew/revoke、持久化撤销与

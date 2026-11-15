@@ -319,15 +319,19 @@ func deriveBundleClosure(lock *ReleaseLock, source bundleSource) ([]BundleEntry,
 			return nil, fmt.Errorf("unsupported offline node artifact kind")
 		}
 	}
-	if !sandbox || len(indexes) == 0 {
-		return nil, fmt.Errorf("BUNDLE_CLOSURE_INCOMPLETE: lock must pin OS dependency indexes and a pause sandbox image")
+	var missing []string
+	if !sandbox {
+		missing = append(missing, "pause sandbox image")
 	}
 	for _, osName := range lock.Compatibility.OS {
 		for _, arch := range lock.Compatibility.Arch {
 			if _, ok := indexes[osName+"/"+arch]; !ok {
-				return nil, fmt.Errorf("BUNDLE_CLOSURE_INCOMPLETE: target OS/architecture lacks a package index")
+				missing = append(missing, osName+"/"+arch+" OS dependency index")
 			}
 		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("BUNDLE_CLOSURE_INCOMPLETE: release lock is missing: %s", strings.Join(missing, ", "))
 	}
 	for _, idx := range indexes {
 		closure, err := indexedPackageClosure(idx)

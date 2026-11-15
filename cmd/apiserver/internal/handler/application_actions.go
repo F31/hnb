@@ -25,6 +25,11 @@ type applicationActionRequest struct {
 	PVCMountPath     string `json:"pvcMountPath,omitempty"`
 	SecretName       string `json:"secretName,omitempty"`
 	SecretMountPath  string `json:"secretMountPath,omitempty"`
+	Hostname         string `json:"hostname,omitempty"`
+	GatewayName      string `json:"gatewayName,omitempty"`
+	GatewayNamespace string `json:"gatewayNamespace,omitempty"`
+	GatewaySection   string `json:"gatewaySectionName,omitempty"`
+	ServicePort      string `json:"servicePort,omitempty"`
 }
 
 func (h *ResourceClusterHandler) ApplicationAction(w http.ResponseWriter, r *http.Request) {
@@ -83,32 +88,11 @@ func (h *ResourceClusterHandler) ApplicationAction(w http.ResponseWriter, r *htt
 		response.BadRequest(w, err.Error())
 		return
 	}
-	steps := []map[string]any{{
-		"id": "application-" + req.Action, "name": "application " + req.Action,
-		"stepType": applicationProviderStepType(req.Action), "providerId": "kubernetes-provider",
-		"inputs": inputs, "maxRetries": 1, "timeoutSeconds": 900,
-	}}
-	if req.Action == "delete" {
-		// The deployment step tombstones the workload; associated Service and
-		// HTTPRoute are deleted through the same provider so the deletion
-		// preview matches what is actually executed.
-		if binding.serviceName != "" {
-			steps = append(steps, map[string]any{
-				"id": "application-service-delete", "name": "application service delete",
-				"stepType": "service.delete", "providerId": "kubernetes-provider",
-				"inputs": map[string]string{"namespace": binding.namespace, "name": binding.serviceName},
-				"maxRetries": 1, "timeoutSeconds": 900,
-			})
-		}
-		if binding.ingressName != "" {
-			steps = append(steps, map[string]any{
-				"id": "application-httproute-delete", "name": "application httproute delete",
-				"stepType": "httproute.delete", "providerId": "kubernetes-provider",
-				"inputs": map[string]string{"namespace": binding.namespace, "name": binding.ingressName},
-				"maxRetries": 1, "timeoutSeconds": 900,
-			})
-		}
-	}
+	steps := applicationDeliverySteps(req, applicationDeliveryBinding{
+		Namespace: binding.namespace, WorkloadName: binding.workloadName,
+		ServiceName: binding.serviceName, IngressName: binding.ingressName,
+		TargetID: binding.targetID,
+	}, inputs)
 	body, _ := json.Marshal(map[string]any{
 		"tenantId": trusted.TenantID, "namespaceId": binding.namespace,
 		"releaseId": binding.releaseID, "operationType": req.Action,
@@ -141,6 +125,91 @@ func (h *ResourceClusterHandler) ApplicationAction(w http.ResponseWriter, r *htt
 		return
 	}
 	response.Success(w, json.RawMessage(data))
+}
+
+type applicationDeliveryBinding struct {
+	Namespace, WorkloadName, ServiceName, IngressName, TargetID string
+}
+
+// applicationDeliverySteps builds the ordered provider steps for a delivery
+// action. Deploy also creates/updates the Service and, when hostname and
+// gateway are supplied, the HTTPRoute; delete removes them in dependency
+// operation. Upgrade/rollback leave the existing Service/HTTPRoute untouched.
+func applicationDeliverySteps(req applicationActionRequest, binding applicationDeliveryBinding, inputs map[string]string) []map[string]any {
+	mainID := "application-" + req.Action
+	steps := []map[string]any{{
+		"id": mainID, "name": "application " + req.Action,
+		"stepType": applicationProviderStepType(req.Action), "providerId": "kubernetes-provider",
+		"inputs": applicationTargetInputs(binding.TargetID, inputs), "maxRetries": 1, "timeoutSeconds": 900,
+	}}
+	switch req.Action {
+	case "deploy":
+		if binding.ServiceName == "" {
+			return steps
+		}
+		port := applicationDefault(req.ServicePort, "80")
+		steps = append(steps, map[string]any{
+			"id": "application-service-deploy", "name": "application service deploy",
+			"stepType": "service.deploy", "providerId": "kubernetes-provider",
+			"dependsOn":  []string{mainID},
+			"inputs":     applicationTargetInputs(binding.TargetID, map[string]string{"namespace": binding.Namespace, "name": binding.ServiceName, "workload": binding.WorkloadName, "port": port}),
+			"maxRetries": 1, "timeoutSeconds": 900,
+		})
+		hostname := strings.TrimSpace(req.Hostname)
+		gatewayName := strings.TrimSpace(req.GatewayName)
+		if binding.IngressName == "" || hostname == "" || gatewayName == "" {
+			return steps
+		}
+		gatewayNamespace := applicationDefault(req.GatewayNamespace, binding.Namespace)
+		routeInputs := map[string]string{
+			"namespace": binding.Namespace, "name": binding.IngressName, "hostname": hostname,
+			"gateway_name": gatewayName, "gateway_namespace": gatewayNamespace,
+			"service_name": binding.ServiceName, "service_port": port,
+		}
+		if section := strings.TrimSpace(req.GatewaySection); section != "" {
+			routeInputs["gateway_section_name"] = section
+		}
+		steps = append(steps, map[string]any{
+			"id": "application-httproute-deploy", "name": "application httproute deploy",
+			"stepType": "httproute.deploy", "providerId": "kubernetes-provider",
+			"dependsOn": []string{"application-service-deploy"},
+			"inputs":    applicationTargetInputs(binding.TargetID, routeInputs), "maxRetries": 1, "timeoutSeconds": 900,
+		})
+	case "delete":
+		if binding.ServiceName != "" {
+			steps = append(steps, map[string]any{
+				"id": "application-service-delete", "name": "application service delete",
+				"stepType": "service.delete", "providerId": "kubernetes-provider",
+				"dependsOn":  []string{mainID},
+				"inputs":     applicationTargetInputs(binding.TargetID, map[string]string{"namespace": binding.Namespace, "name": binding.ServiceName}),
+				"maxRetries": 1, "timeoutSeconds": 900,
+			})
+		}
+		if binding.IngressName != "" {
+			steps = append(steps, map[string]any{
+				"id": "application-httproute-delete", "name": "application httproute delete",
+				"stepType": "httproute.delete", "providerId": "kubernetes-provider",
+				"dependsOn":  []string{mainID},
+				"inputs":     applicationTargetInputs(binding.TargetID, map[string]string{"namespace": binding.Namespace, "name": binding.IngressName}),
+				"maxRetries": 1, "timeoutSeconds": 900,
+			})
+		}
+	}
+	return steps
+}
+
+// applicationTargetInputs attaches the binding target so the provider can
+// select the matching cluster client. The provider strips this key before
+// validating the resource-specific input contract.
+func applicationTargetInputs(targetID string, inputs map[string]string) map[string]string {
+	out := make(map[string]string, len(inputs)+1)
+	for key, value := range inputs {
+		out[key] = value
+	}
+	if targetID != "" {
+		out["target_id"] = targetID
+	}
+	return out
 }
 
 func applicationProviderStepType(action string) string {

@@ -3,7 +3,7 @@ GOBIN    := $(shell go env GOPATH)/bin
 
 .PHONY: all build test lint vet docker clean
 .PHONY: $(MODULES:%=build-%) $(MODULES:%=test-%) $(MODULES:%=lint-%) $(MODULES:%=vet-%) $(MODULES:%=docker-%)
-.PHONY: pkgs staging integration-test contracts\:test contracts\:check
+.PHONY: pkgs staging integration-test contracts\:test contracts\:check production-preflight production-airgap-bundle production-release-hygiene production-deb-closure production-closure-check production-image-sboms production-reference-check
 
 all: build test lint
 
@@ -80,3 +80,29 @@ helm-lint:
 
 helm-template:
 	helm template hnb deploy/charts/hnb
+
+# ---- production LiteHA gates (read-only / local material only) ----
+
+production-preflight:
+	./scripts/production/preflight-liteha.sh
+
+production-release-hygiene:
+	./scripts/production/check-release-hygiene.sh
+
+production-deb-closure:
+	scripts/production/verify-ubuntu-deb-closure.sh "$(DEB_DIR)"
+
+production-closure-check:
+	python3 scripts/production/check-production-closure-register.py
+
+production-image-sboms:
+	scripts/production/generate-image-sboms.sh "$(LOCK)" "$(REGISTRY)" "$(SBOM_DIR)"
+
+production-reference-check:
+	scripts/production/verify-locked-image-refs.sh "$(LOCK)" "$(REGISTRY)"
+
+production-airgap-bundle:
+	@if [ -z "$$CONFIG" ] || [ -z "$$LOCK" ] || [ -z "$$CACHE_DIR" ] || [ -z "$$OUTPUT" ]; then \
+		echo "set CONFIG, LOCK, CACHE_DIR and OUTPUT" >&2; exit 2; \
+	fi
+	./scripts/production/build-airgap-bundle.sh --config "$$CONFIG" --lock "$$LOCK" --cache-dir "$$CACHE_DIR" --output "$$OUTPUT"

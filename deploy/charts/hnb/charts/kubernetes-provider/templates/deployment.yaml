@@ -16,6 +16,10 @@ spec:
         app.kubernetes.io/name: {{ .Chart.Name }}
     spec:
       serviceAccountName: {{ .Values.serviceAccountName | default "hnb-kubernetes-provider" }}
+      {{- if .Values.hostNetwork }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: {{ .Values.runAsUser | default 65532 }}
@@ -33,6 +37,18 @@ spec:
               value: {{ required "kubernetes-provider.allowedNamespaces is required" (join "," .Values.allowedNamespaces) | quote }}
             - name: MAX_REPLICAS
               value: {{ .Values.maxReplicas | quote }}
+            {{- if .Values.defaultTargetId }}
+            - name: DEFAULT_TARGET_ID
+              value: {{ .Values.defaultTargetId | quote }}
+            {{- end }}
+            - name: DEFAULT_TENANT_ID
+              value: {{ .Values.defaultTenantId | default "default" | quote }}
+            - name: TARGET_TENANT_ISOLATION
+              value: {{ .Values.tenantIsolation | default false | quote }}
+            {{- if .Values.targetKubeconfigs }}
+            - name: TARGET_KUBECONFIG_DIR
+              value: {{ .Values.targetKubeconfigDir | quote }}
+            {{- end }}
             - name: API_TOKEN_ISSUER
               value: {{ required "kubernetes-provider.identity.issuer is required" .Values.identity.issuer | quote }}
             - name: API_TOKEN_AUDIENCE
@@ -54,8 +70,23 @@ spec:
             - name: identity-public-key
               mountPath: /var/run/hnb-identity
               readOnly: true
+            {{- range .Values.targetKubeconfigs }}
+            {{- $base := printf "%s/%s" $.Values.targetKubeconfigDir .targetId }}
+            - name: {{ printf "target-%s" .name | trunc 63 | trimSuffix "-" }}
+              mountPath: {{ if .tenantId }}{{ printf "%s/tenants/%s" $base .tenantId | quote }}{{ else }}{{ $base | quote }}{{ end }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: identity-public-key
           secret:
             secretName: {{ required "kubernetes-provider.identity.existingManifestSecret is required" .Values.identity.existingManifestSecret }}
             defaultMode: 0440
+        {{- range .Values.targetKubeconfigs }}
+        - name: {{ printf "target-%s" .name | trunc 63 | trimSuffix "-" }}
+          secret:
+            secretName: {{ required "kubernetes-provider.targetKubeconfigs[].secretName is required" .secretName }}
+            defaultMode: 0440
+            items:
+              - key: {{ .key | default "kubeconfig" | quote }}
+                path: kubeconfig
+        {{- end }}

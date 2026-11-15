@@ -38,6 +38,77 @@ class ProfileTests(unittest.TestCase):
                     self.assertIn("cpu", c["resources"]["requests"])
                     self.assertIn("memory", c["resources"]["requests"])
 
+    def test_karmada_provider_requires_kubeconfig_and_wires_nats_tls(self):
+        chart = CHART / "charts" / "karmada-provider"
+        base = ["helm", "template", "kp", str(chart),
+                "--set", "image.digest=sha256:" + "a" * 64,
+                "--set", "global.imageRegistry=",
+                "--set", "global.nats.url=nats://nats:4222"]
+        rendered = subprocess.run(base + [
+            "--set", "karmada.kubeconfigSecret=hnb-karmada-kubeconfig",
+            "--set", "nats.existingAccountSecret=hnb-platform-nats",
+            "--set", "nats.existingClientTLSSecret=hnb-nats-tls",
+            "--set", "nats.streamReplicas=3",
+            "--set", "db.existingSecret=hnb-pg-platform",
+        ], capture_output=True, text=True, timeout=120)
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        deployment = next(d for d in yaml.safe_load_all(rendered.stdout)
+                          if d and d["kind"] == "Deployment")
+        env = {e["name"]: e for e in deployment["spec"]["template"]["spec"]["containers"][0]["env"]}
+        for name in ("NATS_CA_FILE", "NATS_CERT_FILE", "NATS_KEY_FILE", "KARMADA_KUBECONFIG", "NATS_STREAM_REPLICAS"):
+            self.assertIn(name, env)
+        self.assertEqual(env["NATS_STREAM_REPLICAS"]["value"], "3")
+        volumes = {v["name"]: v for v in deployment["spec"]["template"]["spec"]["volumes"]}
+        self.assertEqual(volumes["nats-client-tls"]["secret"]["secretName"], "hnb-nats-tls")
+        self.assertEqual(volumes["karmada-kubeconfig"]["secret"]["secretName"], "hnb-karmada-kubeconfig")
+
+        missing = subprocess.run(base + ["--set", "nats.existingAccountSecret=hnb-platform-nats"],
+                                 capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("karmada.kubeconfigSecret is required", missing.stderr)
+
+    def test_kubernetes_provider_routes_extra_target_kubeconfigs(self):
+        chart = CHART / "charts" / "kubernetes-provider"
+        base = ["helm", "template", "kp", str(chart),
+                "--set", "image.digest=sha256:" + "a" * 64,
+                "--set", "global.imageRegistry=",
+                "--set", "identity.issuer=https://hnb.example.internal",
+                "--set", "identity.existingManifestSecret=hnb-identity-keys",
+                "--set", "allowedNamespaces={hnb-app}"]
+        rendered = subprocess.run(base, capture_output=True, text=True, timeout=120)
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        deployment = next(d for d in yaml.safe_load_all(rendered.stdout)
+                          if d and d["kind"] == "Deployment")
+        env = {e["name"]: e for e in deployment["spec"]["template"]["spec"]["containers"][0]["env"]}
+        self.assertNotIn("TARGET_KUBECONFIG_DIR", env)
+        self.assertNotIn("DEFAULT_TARGET_ID", env)
+
+        rendered = subprocess.run(base + [
+            "--set", "hostNetwork=true",
+            "--set", "defaultTargetId=8b779d1f-8716-5fc8-9950-766ae626e70f",
+            "--set", "targetKubeconfigs[0].name=edge",
+            "--set", "targetKubeconfigs[0].targetId=47f3334e-54d1-5e6f-9bad-edb6fa4bbbfc",
+            "--set", "targetKubeconfigs[0].tenantId=tenant-b",
+            "--set", "tenantIsolation=true",
+            "--set", "targetKubeconfigs[0].secretName=hnb-edge-target-kubeconfig",
+        ], capture_output=True, text=True, timeout=120)
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        deployment = next(d for d in yaml.safe_load_all(rendered.stdout)
+                          if d and d["kind"] == "Deployment")
+        pod = deployment["spec"]["template"]["spec"]
+        self.assertTrue(pod["hostNetwork"])
+        self.assertEqual(pod["dnsPolicy"], "ClusterFirstWithHostNet")
+        env = {e["name"]: e for e in pod["containers"][0]["env"]}
+        self.assertEqual(env["TARGET_KUBECONFIG_DIR"]["value"], "/var/run/hnb-targets")
+        self.assertEqual(env["DEFAULT_TARGET_ID"]["value"], "8b779d1f-8716-5fc8-9950-766ae626e70f")
+        self.assertEqual(env["DEFAULT_TENANT_ID"]["value"], "default")
+        self.assertEqual(env["TARGET_TENANT_ISOLATION"]["value"], "true")
+        volumes = {v["name"]: v for v in pod["volumes"]}
+        self.assertEqual(volumes["target-edge"]["secret"]["secretName"], "hnb-edge-target-kubeconfig")
+        mounts = {m["name"]: m for m in pod["containers"][0]["volumeMounts"]}
+        self.assertEqual(mounts["target-edge"]["mountPath"],
+                         "/var/run/hnb-targets/47f3334e-54d1-5e6f-9bad-edb6fa4bbbfc/tenants/tenant-b")
+
     def test_chart_rejects_missing_required_and_optional_packs(self):
         for override, reason in (("edge-provider.enabled=true", "MINIMAL_OPTIONAL_PACK_ENABLED"),
                                  ("alert-manager.enabled=false", "MINIMAL_REQUIRED_COMPONENT_MISSING")):

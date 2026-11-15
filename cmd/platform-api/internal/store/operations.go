@@ -1109,6 +1109,8 @@ func intentKindToOperationType(kind engine.IntentKind) string {
 		return "delete"
 	case engine.IntentAddNodesRuntimeTarget:
 		return "deploy"
+	case engine.IntentManageNode:
+		return "config_change"
 	case engine.IntentImportStorageClassBinding, engine.IntentReconcileStorageClassBinding:
 		return "config_change"
 	case engine.IntentInstallStorageDriver:
@@ -1125,7 +1127,12 @@ func intentKindToOperationType(kind engine.IntentKind) string {
 }
 
 func intentIdemKey(base, stepID string) string {
-	return base + ":" + stepID
+	key := base + ":" + stepID
+	if len(key) <= MaxStepIdempotencyKeyLength {
+		return key
+	}
+	digest := sha256.Sum256([]byte(key))
+	return fmt.Sprintf("step:%x", digest[:])
 }
 
 func insertRuntimeIntent(ctx context.Context, tx *sql.Tx, cmd IntentSubmitCommand, intentID, opID, planID, digest, acceptedStatus string) error {

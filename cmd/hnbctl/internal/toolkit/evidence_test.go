@@ -44,19 +44,22 @@ func TestUpgradePathCertifiedForBacking(t *testing.T) {
 	}
 }
 
-func TestCurrentEvidenceDeclaresBlockedHAPaths(t *testing.T) {
+func TestCurrentEvidenceCertifiesLiteHAInCluster(t *testing.T) {
 	if CurrentEvidence.ProfileCertifiedFor(ProfileMinimal, "bundled") != true {
 		t.Fatal("Minimal/bundled must be certified")
 	}
-	for _, p := range []Profile{ProfileLiteHA, ProfileStandardHA, ProfileEnterprise} {
+	if !CurrentEvidence.ProfileCertifiedFor(ProfileLiteHA, "in-cluster-ha") {
+		t.Fatal("LiteHA/in-cluster-ha must be certified by the HA drill report")
+	}
+	for _, p := range []Profile{ProfileStandardHA, ProfileEnterprise} {
 		if CurrentEvidence.ProfileCertifiedFor(p, "in-cluster-ha") {
 			t.Fatalf("%s must remain uncertified", p)
 		}
 	}
-	if CurrentEvidence.UpgradePathCertifiedFor(ProfileMinimal, ProfileLiteHA, "in-cluster-ha") {
-		t.Fatal("Minimal->LiteHA in-cluster-ha must remain blocked")
+	if !CurrentEvidence.UpgradePathCertifiedFor(ProfileMinimal, ProfileLiteHA, "in-cluster-ha") {
+		t.Fatal("Minimal->LiteHA in-cluster-ha must be certified by the HA drill report")
 	}
-	if len(CurrentEvidence.ProfilePaths) == 0 {
-		t.Fatal("HA upgrade paths must be declared (even if blocked)")
+	if CurrentEvidence.UpgradePathCertifiedFor(ProfileLiteHA, ProfileStandardHA, "in-cluster-ha") {
+		t.Fatal("LiteHA->StandardHA must remain blocked until its own evidence")
 	}
 }

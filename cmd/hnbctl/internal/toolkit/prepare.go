@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -152,6 +153,27 @@ func (d *Downloader) fetch(ctx context.Context, dir, kind, name, source, digest 
 	return a, err
 }
 
+// safeReleasePath accepts a forward-slash relative path inside the release
+// package. Migration material is namespaced by owner (owner/name), while CLI and
+// chart artifacts stay at the package root. Absolute paths, traversal, empty
+// segments, backslashes and control characters are rejected before filesystem
+// access so a lock cannot escape the release directory.
+func safeReleasePath(rel string) bool {
+	if rel == "" || strings.HasPrefix(rel, "/") || strings.ContainsAny(rel, "\\:\r\n\x00") {
+		return false
+	}
+	cleaned := path.Clean(rel)
+	if cleaned != rel || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return false
+	}
+	for _, part := range strings.Split(cleaned, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
 func (d *Downloader) fetchAttempt(ctx context.Context, a PreparedArtifact, source string, expected int64, attempt int) (out PreparedArtifact, err error) {
 	var body io.ReadCloser
 	var total int64
@@ -208,10 +230,10 @@ func (d *Downloader) fetchAttempt(ctx context.Context, a PreparedArtifact, sourc
 		}
 		body, total = resp.Body, resp.ContentLength
 	} else {
-		if d.SourceDir == "" || source == "" || filepath.Base(source) != source || source == "." || source == ".." || strings.ContainsAny(source, "\\:\r\n\x00") {
-			return a, fmt.Errorf("local artifact requires a release-package basename")
+		if d.SourceDir == "" || !safeReleasePath(source) {
+			return a, fmt.Errorf("local artifact requires a safe release-package path")
 		}
-		path := filepath.Join(d.SourceDir, source)
+		path := filepath.Join(d.SourceDir, filepath.FromSlash(source))
 		fi, err := os.Lstat(path)
 		if err != nil || !fi.Mode().IsRegular() {
 			return a, fmt.Errorf("local release artifact unavailable or not regular")
@@ -370,7 +392,7 @@ func (d *Downloader) PrepareLock(ctx context.Context, lock *ReleaseLock, dir str
 		}
 		if len(m.Manifests) > 0 {
 			if image.Platform != "linux/amd64" || !digestPattern.MatchString(image.ManifestDigest) {
-				return r, fmt.Errorf("index needs locked linux/amd64 manifest")
+				return r, fmt.Errorf("index needs locked linux/amd64 manifest for %s", image.Name)
 			}
 			var selected []ociDescriptor
 			for _, desc := range m.Manifests {
@@ -379,7 +401,7 @@ func (d *Downloader) PrepareLock(ctx context.Context, lock *ReleaseLock, dir str
 				}
 			}
 			if len(selected) != 1 || selected[0].Digest != image.ManifestDigest || selected[0].Size <= 0 {
-				return r, fmt.Errorf("index platform differs from release lock")
+				return r, fmt.Errorf("index platform differs from release lock for %s: selected=%d expected=%s", image.Name, len(selected), image.ManifestDigest)
 			}
 			source, err = d.sourceURL(image, "/manifests/"+image.ManifestDigest)
 			if err != nil {
@@ -456,7 +478,7 @@ func (d *Downloader) PrepareLock(ctx context.Context, lock *ReleaseLock, dir str
 		}
 	}
 	for _, m := range lock.Migrations {
-		if _, err := add("migration", m.Owner+"/"+m.Name, m.Name, "sha256:"+m.Checksum, 0); err != nil {
+		if _, err := add("migration", m.Owner+"/"+m.Name, m.Owner+"/"+m.Name, "sha256:"+m.Checksum, 0); err != nil {
 			return r, err
 		}
 	}

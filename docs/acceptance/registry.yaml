@@ -1,10 +1,30 @@
 schema_version: 1
 policy:
-  levels: [unit, db_integration, real_e2e, production_ha]
-  allowed_statuses: [not_run, partial, blocked, passed, failed]
-  promotion: "A higher level is never inferred from a lower level. Passed requires a retained report and artifact identity."
-  report_fields: [run_id, commit, command, environment, started_at, finished_at, exit_code, assertions, artifact_digests]
-  legacy_results: "Prior chat/log summaries are historical traces only; do not promote without retained reports."
+  levels:
+  - unit
+  - db_integration
+  - real_e2e
+  - production_ha
+  allowed_statuses:
+  - not_run
+  - partial
+  - blocked
+  - passed
+  - failed
+  promotion: A higher level is never inferred from a lower level. Passed requires
+    a retained report and artifact identity.
+  report_fields:
+  - run_id
+  - commit
+  - command
+  - environment
+  - started_at
+  - finished_at
+  - exit_code
+  - assertions
+  - artifact_digests
+  legacy_results: Prior chat/log summaries are historical traces only; do not promote
+    without retained reports.
 features:
   s0_three_host_lab_infrastructure:
     real_e2e:
@@ -13,11 +33,27 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s2-s3-lab-infrastructure.md
       artifacts: reports/20261018-s2-s3-lab-infrastructure.json
-      commands: ["python3 scripts/lab/verify-environment.py --output docs/acceptance/reports/20261018-s2-s3-lab-infrastructure.json"]
-      scope: "three dedicated Ubuntu 24.04 hosts; independent 1-node management and 2-node target K3s, real TopoLVM and Traefik Gateway/TLS infrastructure only; HNB management was deployed later (see management_deployment); no S2 import/Agent E2E, S3 application, release qualification or HA"
-      assertions: [independent_cluster_identities, three_nodes_ready, csi_ready_both_clusters, cross_node_dns_service_read, persistent_data_after_pod_recreation_and_worker_reboot, gateway_programmed, route_accepted_and_resolved, external_http_and_verified_tls, minimum_seven_gib_free]
-      notes: "working tree source hashes in artifact; retained initial Job refusal, upstream Chart version rejection and verifier IP-SNI TLS failure; production budgets and HA unchanged"
-    production_ha: {status: blocked}
+      commands:
+      - python3 scripts/lab/verify-environment.py --output docs/acceptance/reports/20261018-s2-s3-lab-infrastructure.json
+      scope: three dedicated Ubuntu 24.04 hosts; independent 1-node management and
+        2-node target K3s, real TopoLVM and Traefik Gateway/TLS infrastructure only;
+        HNB management was deployed later (see management_deployment); no S2 import/Agent
+        E2E, S3 application, release qualification or HA
+      assertions:
+      - independent_cluster_identities
+      - three_nodes_ready
+      - csi_ready_both_clusters
+      - cross_node_dns_service_read
+      - persistent_data_after_pod_recreation_and_worker_reboot
+      - gateway_programmed
+      - route_accepted_and_resolved
+      - external_http_and_verified_tls
+      - minimum_seven_gib_free
+      notes: working tree source hashes in artifact; retained initial Job refusal,
+        upstream Chart version rejection and verifier IP-SNI TLS failure; production
+        budgets and HA unchanged
+    production_ha:
+      status: blocked
   management_deployment:
     real_e2e:
       status: passed
@@ -25,22 +61,57 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-management-deployment.md
       artifacts: reports/20261018-management-deployment.json
-      commands: ["python3 scripts/lab/build-management.py --output-dir /tmp/opencode/hnb-lab-build", "/home/ubuntu/deploy-management.sh /home/ubuntu/management-infra.yaml infra", "/tmp/hnb-migrate -owner platform|market|artifact -dir /tmp/migrations -dsn-file /tmp/dsn-*", "/home/ubuntu/deploy-management.sh /home/ubuntu/management-full.yaml full", "curl http://127.0.0.1:18080/api/v1/auth/login"]
-      scope: "management cluster startup deployment of 10 workloads from digest-pinned current checkout images, three-plane migrations, real admin login and authenticated reads; no lifecycle/kubernetes provider, target SecretReference, formal observer token issue/renew, independent-target import, Agent, S3 application, HA or production certification"
-      assertions: [thirteen_images_digest_pinned, three_plane_migrations_applied, ten_workloads_ready, admin_login_real, authenticated_reads, anonymous_rejected, service_identity_revoke_route_registered, credentials_not_in_report]
-      notes: "route registration bug fixed: Go 1.26 rejects wildcard+literal suffix {credentialId}:revoke; now /credentials/{credentialId}/revoke with regression test; management deployment is a prerequisite, not S2 completion"
-    production_ha: {status: blocked}
+      commands:
+      - python3 scripts/lab/build-management.py --output-dir /tmp/opencode/hnb-lab-build
+      - /home/ubuntu/deploy-management.sh /home/ubuntu/management-infra.yaml infra
+      - /tmp/hnb-migrate -owner platform|market|artifact -dir /tmp/migrations -dsn-file
+        /tmp/dsn-*
+      - /home/ubuntu/deploy-management.sh /home/ubuntu/management-full.yaml full
+      - curl http://127.0.0.1:18080/api/v1/auth/login
+      scope: management cluster startup deployment of 10 workloads from digest-pinned
+        current checkout images, three-plane migrations, real admin login and authenticated
+        reads; no lifecycle/kubernetes provider, target SecretReference, formal observer
+        token issue/renew, independent-target import, Agent, S3 application, HA or
+        production certification
+      assertions:
+      - thirteen_images_digest_pinned
+      - three_plane_migrations_applied
+      - ten_workloads_ready
+      - admin_login_real
+      - authenticated_reads
+      - anonymous_rejected
+      - service_identity_revoke_route_registered
+      - credentials_not_in_report
+      notes: 'route registration bug fixed: Go 1.26 rejects wildcard+literal suffix
+        {credentialId}:revoke; now /credentials/{credentialId}/revoke with regression
+        test; management deployment is a prerequisite, not S2 completion'
+    production_ha:
+      status: blocked
   observer_session_binding:
     unit:
       status: passed
       run_id: observer-session-binding-20261018
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-observer-session-binding.md
-      commands: ["go test ./pkg/iam/... ./cmd/apiserver/... ./cmd/cluster-agent/... ./cmd/platform-api/internal/observer/...", "go vet ./pkg/iam/... ./cmd/apiserver/... ./cmd/cluster-agent/..."]
-      scope: "local handler/HTTP/session-source tests and management deployment; observer token bound to persisted Agent session and rotated through exchange/renew; no independent target Agent"
-      assertions: [observer_token_bound_to_session, observer_token_reissued_on_renew, observer_token_file_private_and_rotated, provider_service_identity_created_via_api, worker_provider_route_bound, lifecycle_provider_ready, target_kubeconfig_registered_as_secret_reference, admin_login_still_200]
-    real_e2e: {status: blocked}
-    production_ha: {status: blocked}
+      commands:
+      - go test ./pkg/iam/... ./cmd/apiserver/... ./cmd/cluster-agent/... ./cmd/platform-api/internal/observer/...
+      - go vet ./pkg/iam/... ./cmd/apiserver/... ./cmd/cluster-agent/...
+      scope: local handler/HTTP/session-source tests and management deployment; observer
+        token bound to persisted Agent session and rotated through exchange/renew;
+        no independent target Agent
+      assertions:
+      - observer_token_bound_to_session
+      - observer_token_reissued_on_renew
+      - observer_token_file_private_and_rotated
+      - provider_service_identity_created_via_api
+      - worker_provider_route_bound
+      - lifecycle_provider_ready
+      - target_kubeconfig_registered_as_secret_reference
+      - admin_login_still_200
+    real_e2e:
+      status: blocked
+    production_ha:
+      status: blocked
   s2_import_agent_observation:
     real_e2e:
       status: partial
@@ -48,11 +119,27 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s2-import-agent-observation.md
       artifacts: reports/20261018-s2-import-agent-observation.json
-      commands: ["POST /api/v1/runtime-intents", "POST /api/v1/resources/clusters/{id}/agent-enrollments", "kubectl apply agent on target"]
-      scope: "independent 2-node target, formal API import, idempotent replay, single-use enrollment, session-bound observer token, tunnel and FRESH observation with 2 nodes; lab conformance report only; explicit lab cursor repair after generation jump; no 3.4/3.5 or production qualification"
-      assertions: [formal_api_import, operation_succeeded, idempotent_replay, real_agent_enrollment_and_tunnel, observer_token_session_bound, nodes_and_capability_observed, freshness_fresh_and_available, generation_fencing]
-      notes: "partial because source-reset and Agent sequence persistence are not wired; generation 2 required an explicit lab cursor repair; not promoted to passed"
-    production_ha: {status: blocked}
+      commands:
+      - POST /api/v1/runtime-intents
+      - POST /api/v1/resources/clusters/{id}/agent-enrollments
+      - kubectl apply agent on target
+      scope: independent 2-node target, formal API import, idempotent replay, single-use
+        enrollment, session-bound observer token, tunnel and FRESH observation with
+        2 nodes; lab conformance report only; explicit lab cursor repair after generation
+        jump; no 3.4/3.5 or production qualification
+      assertions:
+      - formal_api_import
+      - operation_succeeded
+      - idempotent_replay
+      - real_agent_enrollment_and_tunnel
+      - observer_token_session_bound
+      - nodes_and_capability_observed
+      - freshness_fresh_and_available
+      - generation_fencing
+      notes: partial because source-reset and Agent sequence persistence are not wired;
+        generation 2 required an explicit lab cursor repair; not promoted to passed
+    production_ha:
+      status: blocked
   s2_agent_reconnect:
     real_e2e:
       status: passed
@@ -60,9 +147,19 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s2-reconnect-portal-cli.md
       artifacts: reports/20261018-s2-reconnect-portal-cli.json
-      scope: "independent target Agent stopped 373s; stale preserved ACTIVE/HEALTHY/CONNECTED; re-enrollment generation 5; PVC generation 4 triggered source-reset; recovery FRESH/available with 2 nodes and no duplicate target"
-      assertions: [agent_state_persisted_on_pvc, agent_restart_resumes_sequence, stale_preserves_old_state, re_enrollment_new_generation, source_reset_used, recovery_fresh_and_available, no_duplicate_target]
-    production_ha: {status: blocked}
+      scope: independent target Agent stopped 373s; stale preserved ACTIVE/HEALTHY/CONNECTED;
+        re-enrollment generation 5; PVC generation 4 triggered source-reset; recovery
+        FRESH/available with 2 nodes and no duplicate target
+      assertions:
+      - agent_state_persisted_on_pvc
+      - agent_restart_resumes_sequence
+      - stale_preserves_old_state
+      - re_enrollment_new_generation
+      - source_reset_used
+      - recovery_fresh_and_available
+      - no_duplicate_target
+    production_ha:
+      status: blocked
   s2_portal_cli:
     real_e2e:
       status: partial
@@ -70,10 +167,16 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s2-reconnect-portal-cli.md
       artifacts: reports/20261018-s2-reconnect-portal-cli.json
-      scope: "same admin token sees the same target via Portal BFF and hnbctl cluster list; CLI contract fixed to /api/v1/resources/clusters; lab TLS proxy only"
-      assertions: [portal_and_cli_same_target, portal_and_cli_same_import_replay]
-      partial: ["cross-tenant rejection with a second tenant token", "late-response isolation"]
-    production_ha: {status: blocked}
+      scope: same admin token sees the same target via Portal BFF and hnbctl cluster
+        list; CLI contract fixed to /api/v1/resources/clusters; lab TLS proxy only
+      assertions:
+      - portal_and_cli_same_target
+      - portal_and_cli_same_import_replay
+      partial:
+      - cross-tenant rejection with a second tenant token
+      - late-response isolation
+    production_ha:
+      status: blocked
   s3_application_delivery_binding:
     db_integration:
       status: passed
@@ -81,11 +184,23 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s3-4.1-application-delivery-bindings.md
       artifacts: reports/20261018-s3-4.1-application-delivery-bindings.json
-      commands: ["/tmp/hnb-migrate -owner platform -dir /tmp/migrations -dsn-file /tmp/dsn-106", "GET /api/v1/application-deliveries?targetId=…"]
-      scope: "additive migration on existing platform schema, tenant-scoped latest-revision query, fixed release/target/namespace/revision/UID/PVC/ingress/operation/observation fields; no application write"
-      assertions: [additive_migration_on_existing_schema, tenant_scoped_query, latest_revision_selected, invalid_target_rejected_before_query, pvc_ingress_uid_operation_observation_fields_recorded, no_credentials_recorded]
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - /tmp/hnb-migrate -owner platform -dir /tmp/migrations -dsn-file /tmp/dsn-106
+      - "GET /api/v1/application-deliveries?targetId=\u2026"
+      scope: additive migration on existing platform schema, tenant-scoped latest-revision
+        query, fixed release/target/namespace/revision/UID/PVC/ingress/operation/observation
+        fields; no application write
+      assertions:
+      - additive_migration_on_existing_schema
+      - tenant_scoped_query
+      - latest_revision_selected
+      - invalid_target_rejected_before_query
+      - pvc_ingress_uid_operation_observation_fields_recorded
+      - no_credentials_recorded
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   s3_composition_planning:
     real_e2e:
       status: passed
@@ -93,10 +208,25 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s3-4.2-composition-planning.md
       artifacts: reports/20261018-s3-4.2-composition-planning.json
-      commands: ["POST /api/v1/application-plans:preview"]
-      scope: "strict application composition schema, deterministic dependency ordering, namespace/secret/quota/fixed capability snapshot checks; preview only"
-      assertions: [strict_unknown_field_rejection, unknown_manifest_rejected, dependency_order_stable, dependency_cycle_rejected, namespace_ownership_checked, secret_reference_ownership_checked, namespace_quota_checked, fixed_snapshot_checked, storage_capability_checked, gateway_capability_checked, unpinned_image_rejected, tenant_scoped_sql]
-    production_ha: {status: not_run}
+      commands:
+      - POST /api/v1/application-plans:preview
+      scope: strict application composition schema, deterministic dependency ordering,
+        namespace/secret/quota/fixed capability snapshot checks; preview only
+      assertions:
+      - strict_unknown_field_rejection
+      - unknown_manifest_rejected
+      - dependency_order_stable
+      - dependency_cycle_rejected
+      - namespace_ownership_checked
+      - secret_reference_ownership_checked
+      - namespace_quota_checked
+      - fixed_snapshot_checked
+      - storage_capability_checked
+      - gateway_capability_checked
+      - unpinned_image_rejected
+      - tenant_scoped_sql
+    production_ha:
+      status: not_run
   s3_service_workload_action:
     unit:
       status: passed
@@ -104,11 +234,26 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s3-4.3-service-workload-actions.md
       artifacts: reports/20261018-s3-4.3-service-workload-actions.json
-      commands: ["go test ./cmd/kubernetes-provider/internal/provider -run TestService", "kubectl auth can-i --as=system:serviceaccount:hnb-app:hnb-provider"]
-      scope: "provider service.deploy with workload association, ownership annotations, idempotency, CAS retries, fencing and partial-failure prevention; minimal lab RBAC allow/deny checks"
-      assertions: [typed_service_deploy, associated_workload_ownership, tenant_ownership_annotations, idempotent_replay, cas_conflict_retry, fencing_reject, no_partial_service_without_workload, invalid_port_rejected, minimal_target_rbac]
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - go test ./cmd/kubernetes-provider/internal/provider -run TestService
+      - kubectl auth can-i --as=system:serviceaccount:hnb-app:hnb-provider
+      scope: provider service.deploy with workload association, ownership annotations,
+        idempotency, CAS retries, fencing and partial-failure prevention; minimal
+        lab RBAC allow/deny checks
+      assertions:
+      - typed_service_deploy
+      - associated_workload_ownership
+      - tenant_ownership_annotations
+      - idempotent_replay
+      - cas_conflict_retry
+      - fencing_reject
+      - no_partial_service_without_workload
+      - invalid_port_rejected
+      - minimal_target_rbac
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   s3_pvc_secret_mounts:
     unit:
       status: passed
@@ -116,18 +261,37 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s3-4.4-pvc-secret-mounts.md
       artifacts: reports/20261018-s3-4.4-pvc-secret-mounts.json
-      commands: ["go test ./cmd/kubernetes-provider/..."]
-      scope: "provider pvc.deploy bound wait/ownership/fencing and typed Deployment PVC/Secret mounts; no real target execution"
-      assertions: [pvc_create_and_bound_wait_implemented, pvc_owner_idempotency_fencing, invalid_size_rejected, deployment_pvc_secret_mounts_implemented, secret_read_not_required]
+      commands:
+      - go test ./cmd/kubernetes-provider/...
+      scope: provider pvc.deploy bound wait/ownership/fencing and typed Deployment
+        PVC/Secret mounts; no real target execution
+      assertions:
+      - pvc_create_and_bound_wait_implemented
+      - pvc_owner_idempotency_fencing
+      - invalid_size_rejected
+      - deployment_pvc_secret_mounts_implemented
+      - secret_read_not_required
     real_e2e:
       status: passed
       run_id: s3-4.4-pvc-secret-20261018
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s3-4.4-pvc-secret-mounts.md
       artifacts: reports/20261018-s3-4.4-pvc-secret-mounts.json
-      scope: "real TopoLVM PVC Bound, Redis PVC/Secret mounts, marker read/write, Secret mount without echo, workload delete retains PVC; provider unit tests and minimal RBAC"
-      assertions: [pvc_create, pvc_bound, real_volume_read_write, secret_mount_verified, secret_value_not_echoed, workload_delete_retains_pvc, pvc_replay, fencing, minimal_target_rbac]
-    production_ha: {status: blocked}
+      scope: real TopoLVM PVC Bound, Redis PVC/Secret mounts, marker read/write, Secret
+        mount without echo, workload delete retains PVC; provider unit tests and minimal
+        RBAC
+      assertions:
+      - pvc_create
+      - pvc_bound
+      - real_volume_read_write
+      - secret_mount_verified
+      - secret_value_not_echoed
+      - workload_delete_retains_pvc
+      - pvc_replay
+      - fencing
+      - minimal_target_rbac
+    production_ha:
+      status: blocked
   s3_gateway_route:
     real_e2e:
       status: passed
@@ -135,10 +299,22 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s3-4.5-gateway-route.md
       artifacts: reports/20261018-s3-4.5-gateway-route.json
-      commands: ["/home/ubuntu/lab-route -kubeconfig provider-kubeconfig ...", "curl -H Host: app2.hnb.test http://10.9.14.115/"]
-      scope: "actual Traefik Gateway/HTTPRoute route binding, Accepted/ResolvedRefs/Programmed checks, external probe, and negative backend/controller/CRD/network cases"
-      assertions: [route_accepted, route_resolved, gateway_programmed, external_probe_passed, missing_backend_fails, missing_controller_fails, unreachable_entry_fails, missing_crd_fails]
-    production_ha: {status: not_run}
+      commands:
+      - /home/ubuntu/lab-route -kubeconfig provider-kubeconfig ...
+      - 'curl -H Host: app2.hnb.test http://10.9.14.115/'
+      scope: actual Traefik Gateway/HTTPRoute route binding, Accepted/ResolvedRefs/Programmed
+        checks, external probe, and negative backend/controller/CRD/network cases
+      assertions:
+      - route_accepted
+      - route_resolved
+      - gateway_programmed
+      - external_probe_passed
+      - missing_backend_fails
+      - missing_controller_fails
+      - unreachable_entry_fails
+      - missing_crd_fails
+    production_ha:
+      status: not_run
   s3_application_readiness:
     db_integration:
       status: passed
@@ -146,18 +322,40 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s3-4.6-readiness-aggregation.md
       artifacts: reports/20261018-s3-4.6-readiness-aggregation.json
-      commands: ["POST /api/v1/application-deliveries/{id}/verification", "GET /api/v1/application-deliveries/{id}/readiness"]
-      scope: "four-dimension readiness aggregation with binding revision/UID/observation generation/revision; execution success separated from failed verification; DB/API integration only"
-      assertions: [revision_bound, resource_uid_bound, observation_generation_revision_bound, execution_observation_external_volume_separate, ready_requires_all, execution_succeeded_but_verification_failed_not_ready, operation_terminal_state_not_rewritten, readiness_query_returns_latest]
+      commands:
+      - POST /api/v1/application-deliveries/{id}/verification
+      - GET /api/v1/application-deliveries/{id}/readiness
+      scope: four-dimension readiness aggregation with binding revision/UID/observation
+        generation/revision; execution success separated from failed verification;
+        DB/API integration only
+      assertions:
+      - revision_bound
+      - resource_uid_bound
+      - observation_generation_revision_bound
+      - execution_observation_external_volume_separate
+      - ready_requires_all
+      - execution_succeeded_but_verification_failed_not_ready
+      - operation_terminal_state_not_rewritten
+      - readiness_query_returns_latest
     real_e2e:
       status: partial
       run_id: s4-s3-readiness-20261108
       commit: 43d12328e4a01637da6bfcf4c09f4c0e580532c7
       report: reports/20261108-s4-candidate-0.1.1-kind-install.md
-      scope: "readiness verification row auto-upserted on S3 delete Operation terminal in the 0.1.1 kind candidate; observation remained UNKNOWN and external/volume checks did not pass"
-      assertions: [auto_upsert_on_operation_terminal, operation_id_linked, execution_status_succeeded, reasons_mirror_apiserver_rules]
-      partial: ["observation_freshness UNKNOWN; FRESH not proven on the candidate", "external probe and volume read/write recorded as failed/not_run", "ready=false; value is auto-link evidence, not a passed readiness journey"]
-    production_ha: {status: not_run}
+      scope: readiness verification row auto-upserted on S3 delete Operation terminal
+        in the 0.1.1 kind candidate; observation remained UNKNOWN and external/volume
+        checks did not pass
+      assertions:
+      - auto_upsert_on_operation_terminal
+      - operation_id_linked
+      - execution_status_succeeded
+      - reasons_mirror_apiserver_rules
+      partial:
+      - observation_freshness UNKNOWN; FRESH not proven on the candidate
+      - external probe and volume read/write recorded as failed/not_run
+      - ready=false; value is auto-link evidence, not a passed readiness journey
+    production_ha:
+      status: not_run
   s3_application_upgrade:
     real_e2e:
       status: passed
@@ -165,10 +363,27 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s3-4.7-upgrade.md
       artifacts: reports/20261018-s3-4.7-upgrade.json
-      commands: ["provider workload.upgrade v1->v2", "lab-route app4.hnb.test probe", "POST /application-deliveries/{id}/verification"]
-      scope: "real Nginx v1-to-v2 digest upgrade with source/target/UID/compatibility/backup checks, PVC/Secret preservation, route probe and readiness revision 2"
-      assertions: [source_target_digest_pinned, uid_checked, data_compatible_checked, backup_ref_required, generation_fencing, image_upgraded, pvc_data_preserved, secret_mount_preserved, external_probe_passed, observation_fresh, readiness_ready, incompatible_rejected]
-    production_ha: {status: not_run}
+      commands:
+      - provider workload.upgrade v1->v2
+      - lab-route app4.hnb.test probe
+      - POST /application-deliveries/{id}/verification
+      scope: real Nginx v1-to-v2 digest upgrade with source/target/UID/compatibility/backup
+        checks, PVC/Secret preservation, route probe and readiness revision 2
+      assertions:
+      - source_target_digest_pinned
+      - uid_checked
+      - data_compatible_checked
+      - backup_ref_required
+      - generation_fencing
+      - image_upgraded
+      - pvc_data_preserved
+      - secret_mount_preserved
+      - external_probe_passed
+      - observation_fresh
+      - readiness_ready
+      - incompatible_rejected
+    production_ha:
+      status: not_run
   s3_application_rollback:
     real_e2e:
       status: passed
@@ -176,10 +391,26 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s3-4.8-rollback.md
       artifacts: reports/20261018-s3-4.8-rollback.json
-      commands: ["provider workload.upgrade to bad digest", "provider workload.rollback to v2", "lab-route app4.hnb.test probe"]
-      scope: "real failed upgrade detected by strict rolled-out condition, old pods preserved, typed rollback restored v2 with PVC/Secret/route, irreversible rollback rejected, revision 2/3 history preserved; provider-level not platform Operation"
-      assertions: [upgrade_failure_detected, old_pods_preserved_before_rollback, rollback_restores_v2, pvc_data_preserved, secret_preserved, external_probe_passed_after_rollback, observation_fresh, irreversible_rollback_rejected, history_not_overwritten]
-    production_ha: {status: not_run}
+      commands:
+      - provider workload.upgrade to bad digest
+      - provider workload.rollback to v2
+      - lab-route app4.hnb.test probe
+      scope: real failed upgrade detected by strict rolled-out condition, old pods
+        preserved, typed rollback restored v2 with PVC/Secret/route, irreversible
+        rollback rejected, revision 2/3 history preserved; provider-level not platform
+        Operation
+      assertions:
+      - upgrade_failure_detected
+      - old_pods_preserved_before_rollback
+      - rollback_restores_v2
+      - pvc_data_preserved
+      - secret_preserved
+      - external_probe_passed_after_rollback
+      - observation_fresh
+      - irreversible_rollback_rejected
+      - history_not_overwritten
+    production_ha:
+      status: not_run
   s3_deletion_retention:
     real_e2e:
       status: passed
@@ -187,22 +418,56 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s3-4.9-deletion.md
       artifacts: reports/20261018-s3-4.9-deletion.json
-      commands: ["GET /application-deliveries/{id}/deletion-preview", "provider workload delete", "provider pvc.delete"]
-      scope: "deletion preview, tombstone generation fencing, late deploy rejection, default PVC retention, explicit data cleanup authorization, unmanaged PVC rejection"
-      assertions: [deletion_preview, pvc_default_retain, tombstone_written, late_deploy_fenced, cleanup_requires_authorization, authorized_cleanup_deletes, unmanaged_rejected]
-    production_ha: {status: not_run}
+      commands:
+      - GET /application-deliveries/{id}/deletion-preview
+      - provider workload delete
+      - provider pvc.delete
+      scope: deletion preview, tombstone generation fencing, late deploy rejection,
+        default PVC retention, explicit data cleanup authorization, unmanaged PVC
+        rejection
+      assertions:
+      - deletion_preview
+      - pvc_default_retain
+      - tombstone_written
+      - late_deploy_fenced
+      - cleanup_requires_authorization
+      - authorized_cleanup_deletes
+      - unmanaged_rejected
+    production_ha:
+      status: not_run
   s3_action_conformance:
     real_e2e:
       status: passed
       run_id: s3-4.10-action-conformance-20261018
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s3-4.10-action-conformance.md
-      artifacts: reports/20261018-s3-4.10-action-conformance.json, reports/20261018-s3-4.10-action-matrix.json, reports/20261018-s3-4.10-performance-budget.json, reports/20261018-s3-4.10-performance-result.json
-      commands: ["provider action tests", "kubectl auth can-i", "ResourceQuota allow/deny", "NetworkPolicy namespace allow/deny", "BFF latency/concurrency measurement"]
-      scope: "new action evidence matrix, RBAC, hard quota, NetworkPolicy and lab performance budgets; production matrix not promoted"
-      assertions: [service_contract_security_idempotency_fencing, pvc_contract_security_idempotency_quota, upgrade_rollback_contract_security_idempotency_fencing, delete_authorization_owner, gateway_contract_controller_network_negatives, rbac_allow_deny, hard_quota_allow_deny, network_isolation_allow_deny, performance_budget_measured, performance_conformance]
-      partial: ["lab performance only; not S0 production capacity", "gateway.route not individually timed", "platform-api production-ready matrix promotion not granted"]
-    production_ha: {status: not_run}
+      artifacts: reports/20261018-s3-4.10-action-conformance.json, reports/20261018-s3-4.10-action-matrix.json,
+        reports/20261018-s3-4.10-performance-budget.json, reports/20261018-s3-4.10-performance-result.json
+      commands:
+      - provider action tests
+      - kubectl auth can-i
+      - ResourceQuota allow/deny
+      - NetworkPolicy namespace allow/deny
+      - BFF latency/concurrency measurement
+      scope: new action evidence matrix, RBAC, hard quota, NetworkPolicy and lab performance
+        budgets; production matrix not promoted
+      assertions:
+      - service_contract_security_idempotency_fencing
+      - pvc_contract_security_idempotency_quota
+      - upgrade_rollback_contract_security_idempotency_fencing
+      - delete_authorization_owner
+      - gateway_contract_controller_network_negatives
+      - rbac_allow_deny
+      - hard_quota_allow_deny
+      - network_isolation_allow_deny
+      - performance_budget_measured
+      - performance_conformance
+      partial:
+      - lab performance only; not S0 production capacity
+      - gateway.route not individually timed
+      - platform-api production-ready matrix promotion not granted
+    production_ha:
+      status: not_run
   s3_portal_cli_application:
     real_e2e:
       status: passed
@@ -210,11 +475,569 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s3-4.11-portal-cli.md
       artifacts: reports/20261018-s3-4.11-portal-cli.json
-      commands: ["Portal /application/delivery", "hnbctl application deploy/upgrade/rollback/delete", "POST /api/v1/application-deliveries/{id}/actions"]
-      scope: "Portal page and CLI plan/status/preview plus deploy/upgrade/rollback/delete through real Operations"
-      assertions: [cli_plan, portal_bff_plan, cli_status, portal_bff_status, cli_deletion_preview, portal_bff_deletion_preview, portal_action_page, portal_deploy_operation, cli_deploy_operation, cli_upgrade_operation, cli_rollback_operation, cli_delete_operation, bff_operation_execution, operation_worker_provider_route, high_risk_requires_approval, duplicate_replay_same_operation, tenant_scope_guard]
-      partial: ["readiness verification auto-trigger now proven in the 0.1.1 kind candidate; lab images are still not release artifacts", "Portal/CLI full journey was lab-only; 0.1.1 candidate re-ran deploy/delete only"]
-    production_ha: {status: not_run}
+      commands:
+      - Portal /application/delivery
+      - hnbctl application deploy/upgrade/rollback/delete
+      - POST /api/v1/application-deliveries/{id}/actions
+      scope: Portal page and CLI plan/status/preview plus deploy/upgrade/rollback/delete
+        through real Operations
+      assertions:
+      - cli_plan
+      - portal_bff_plan
+      - cli_status
+      - portal_bff_status
+      - cli_deletion_preview
+      - portal_bff_deletion_preview
+      - portal_action_page
+      - portal_deploy_operation
+      - cli_deploy_operation
+      - cli_upgrade_operation
+      - cli_rollback_operation
+      - cli_delete_operation
+      - bff_operation_execution
+      - operation_worker_provider_route
+      - high_risk_requires_approval
+      - duplicate_replay_same_operation
+      - tenant_scope_guard
+      partial:
+      - readiness verification auto-trigger now proven in the 0.1.1 kind candidate;
+        lab images are still not release artifacts
+      - Portal/CLI full journey was lab-only; 0.1.1 candidate re-ran deploy/delete
+        only
+    production_ha:
+      status: not_run
+  s3_gateway_service_0_1_2_independent_target:
+    real_e2e:
+      status: partial
+      run_id: s3-gateway-service-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s3-0.1.2-gateway-service.md
+      scope: independent target kind; manually deployed Traefik Gateway controller;
+        HTTPRoute external GET/PUT; provider-managed Service deploy/delete; provider
+        HTTPRoute delete; external 404 after delete
+      assertions:
+      - gatewayclass_accepted
+      - gateway_programmed
+      - httproute_accepted_resolvedrefs
+      - external_get_put_via_gateway
+      - readiness_all_dimensions_ready
+      - provider_service_deploy_delete
+      - provider_httproute_delete
+      - external_404_after_delete
+      partial:
+      - Traefik is manually deployed with experimental Gateway API v1.5 CRDs
+      - HTTPRoute was created via kubectl in this run; provider httproute.deploy is
+        implemented in source with unit tests but not in the running image/candidate
+      - the application action does not create a Service
+      - entry is a NodePort with no public DNS/TLS
+      - binding and observation watermarks still maintained by lab SQL
+    production_ha:
+      status: not_run
+  s3_golden_path_0_1_2_independent_target:
+    real_e2e:
+      status: partial
+      run_id: s3-golden-path-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s3-0.1.2-golden-path.md
+      scope: independent target kind; PVC-backed reference app; external PUT/GET via
+        NodePort; upgrade/failed-upgrade/rollback/delete with data retention and operator-supplied
+        readiness verification
+      assertions:
+      - external_write_read_marker
+      - volume_marker_sha256
+      - readiness_all_dimensions_ready
+      - upgrade_preserves_data
+      - failed_upgrade_old_pod_serves
+      - rollback_restores_v2
+      - delete_tombstone_retains_pvc
+      - reader_reads_marker_after_delete
+      - delete_readiness_external_not_run_volume_passed
+      partial:
+      - external entry is a NodePort; no Gateway controller or HTTPRoute programmed
+        path
+      - Service was created by kubectl and the provider refused deletion because it
+        was not provider-owned
+      - binding creation and observation watermarks still maintained by lab SQL
+      - provider target kubeconfig is an admin certificate applied as a post-install
+        patch
+      - failed upgrade retry reported source_image mismatch rather than a rollout
+        timeout
+    production_ha:
+      status: not_run
+  s3_application_lifecycle_0_1_2_independent_target:
+    real_e2e:
+      status: partial
+      run_id: s3-app-lifecycle-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s3-0.1.2-independent-target.md
+      scope: 0.1.2 management kind plus independent target kind; provider pointed
+        at the target kubeconfig; deploy/upgrade/failed-upgrade/rollback/delete executed
+        as real Operations against workload demo-s3
+      assertions:
+      - typed_deploy_operation
+      - deploy_without_secret_no_failed_mount
+      - provider_uses_target_kubeconfig
+      - upgrade_operation
+      - failed_upgrade_detected_old_pod_preserved
+      - rollback_requires_approval_and_restores
+      - delete_requires_approval_and_tombstones
+      - readiness_auto_linked_after_operation
+      partial:
+      - binding was inserted by lab SQL because no public create-binding API exists
+      - external entry/Gateway controller not installed; Service/HTTPRoute not exercised
+      - PVC/volume and external read/write probes not_run
+      - provider target kubeconfig is a post-install patch and uses the target admin
+        certificate
+      - operation does not project binding status/resource_uid after actions
+      - failed upgrade retry reported source_image mismatch rather than a rollout
+        timeout
+    production_ha:
+      status: not_run
+  s2_disconnect_reconnect_0_1_2:
+    real_e2e:
+      status: partial
+      run_id: s2-disconnect-reconnect-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s2-disconnect-reconnect.md
+      scope: target cluster agent scaled to zero for 420 seconds; read model went
+        STALE at 300s and recovered FRESH after a new enrollment
+      assertions:
+      - stale_transition_at_300s
+      - manual_reenrollment_recovers_fresh
+      - target_not_duplicated
+      - session_generation_used_for_observations
+      - source_reset_after_generation_bump
+      partial:
+      - old session restart logged durable identity revoked/rejected and required
+        a new enrollment; long-outage automatic re-enrollment/session renewal was
+        not observed
+      - generation 4 enrollment was created but not consumed; the expired-session
+        restart path still needs re-enrollment
+    production_ha:
+      status: not_run
+  s2_independent_target_0_1_2:
+    real_e2e:
+      status: partial
+      run_id: s2-independent-target-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s2-0.1.2-independent-target.md
+      scope: kind hnb-s4-target imported through the formal RuntimeIntent API and
+        observed FRESH by a real cluster-agent; same-key replay returned the same
+        operation
+      assertions:
+      - formal_api_import
+      - operation_succeeded
+      - idempotent_replay
+      - agent_enrollment_and_tunnel
+      - observer_generation_bound
+      - nodes_and_capability_observed
+      - freshness_fresh_and_available
+      partial:
+      - disconnect/reconnect timeline not rerun
+      - cross-tenant/late-response isolation not rerun
+      - import kubeconfig is an admin certificate, not the least-privilege target
+        SA
+      - source-reset and observation sequence persistence not proven
+      - target agent reaches the management plane through host port-forwards
+    production_ha:
+      status: not_run
+  installer_automation_0_1_8:
+    real_e2e:
+      status: partial
+      run_id: installer-automation-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-installer-automation.md
+      scope: installer-owned PostgreSQL port-forward and DSN rewrite, apiserver pause/restore
+        around migrations, empty-users baseline reset, conformance-trust/agent-token
+        secret preparation, kind Harbor registry helper; upgrade path live verified
+      assertions:
+      - dsn_rewrite_unit
+      - forward_port_parse_unit
+      - fresh_schema_guard_unit
+      - auto_port_forward_upgrade_run
+      - apiserver_pause_restore_upgrade_run
+      - prepare_secrets_conformance_and_agent
+      - kind_registry_helper
+      - lock_regenerated_with_tested_cli
+      partial:
+      - fresh clean install not re-run end-to-end with automation
+      - kind registry helper is lab-specific and IP-volatile
+      - agent token still requires post-install onboarding
+      - brief apiserver outage during migrations
+    production_ha:
+      status: not_run
+  agent_auto_reenrollment_0_1_8:
+    real_e2e:
+      status: partial
+      run_id: agent-auto-reenrollment-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-agent-auto-reenrollment.md
+      scope: single-use enrollment preserved; operator-rotated enrollment secret triggers
+        ForceReenroll, persisted session and generation-aware observer restart; unchanged
+        secret fails closed
+      assertions:
+      - single_use_secret_preserved
+      - rotated_secret_force_reenroll
+      - generation_aware_observer_restart
+      - unchanged_secret_fails_closed
+      - unit_tests_passed
+      partial:
+      - live target re-enrollment E2E not run on 0.1.8 (target cluster removed)
+      - not yet built into a released cluster-agent image/lock
+      - operator must rotate AGENT_ENROLLMENT_SECRET_FILE
+      - no renewable enrollment grant
+    production_ha:
+      status: not_run
+  agent_reenrollment_live_0_1_5:
+    real_e2e:
+      status: passed
+      run_id: agent-reenrollment-live-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s2-agent-reenrollment-live.md
+      artifact_digests:
+      - cluster-agent:sha256:07e67801c4e5d2b8a1bfe6b764257011f1cfb78653f59e3cb1276d4dabbe32d8
+      - cluster-agent:sha256:4efaff96ed9658c9824cc6abd6c7882240ec678d731c9c1e6883a29965888370
+      scope: independent kind target; real enrollment exchange, tunnel reconnect,
+        operator-rotated secret, in-process ForceReenroll, generation-aware observer
+        restart and source-reset; unchanged secret fails closed
+      assertions:
+      - independent_target_import
+      - initial_fresh_gen1
+      - rotated_secret_auto_reenroll_gen4
+      - in_process_reconnect_without_pod_restart
+      - observer_generation_restart_source_reset
+      - unchanged_secret_fails_closed
+      - recovery_after_new_enrollment_gen5
+      - target_not_duplicated
+      partial:
+      - 0.1.5 image not yet in release lock/candidate
+      - apiserver RevokeSessions does not close the split tunnel-server WebSocket;
+        reconnect was forced by restarting tunnel-server
+      - observer token stays valid until expiry after session revocation
+      - lab sidecar syncs rotated secret; stock chart staging requires pod restart
+      - operator must rotate enrollment secret
+    production_ha:
+      status: not_run
+  s2_portal_0_1_8_partial:
+    real_e2e:
+      status: partial
+      run_id: s2-portal-0.1.8-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s2-portal-0.1.8-partial.md
+      artifact_digests:
+      - portal:sha256:1339a884d303f5dfddeb859c6130b21ee9082c81d14bc9be46e5f9d26b7d87a0
+      scope: real Portal login, workspace selection, cluster list and target detail
+        against 0.1.8 apiserver; target shown RUNNING v1.36.4 with one node
+      assertions:
+      - real_login_redirect
+      - workspace_enter
+      - cluster_list_shows_target
+      - target_detail_shows_id_version_node
+      - no_api_mocks
+      - delivery_page_lab_route
+      - delivery_status_api
+      - delivery_deletion_preview_api
+      partial:
+      - /application/delivery route was added by lab SQL; candidate migration does
+        not seed it
+      - portal image remains 0.1.1
+      - no Portal deploy/upgrade/rollback/delete journey
+      - tenant-b UI not rerun on 0.1.8
+    production_ha:
+      status: not_run
+  cloud_hnb_hlvm_real_20261113:
+    real_e2e:
+      status: partial
+      run_id: cloud-hnb-hlvm-20261113
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261113-cloud-hnb-hlvm-real.md
+      artifact_digests:
+      - release.lock-0.1.9.yaml:sha256:efab6188ee3eb20fdb2e01c969d851651b600c6ca12cd1b37205bd24074185f8
+      - chart:sha256:73c332156d73c9f308b52c239cffed173fea5c8536c7778b68a2a4d830b22472
+      - cluster-agent:sha256:7205e7105fa5c8f2a244698e49c54f061fe01a10c849a35289514c8105192ba7
+      scope: 3 cloud hosts converted in-place to 3 control-plane+worker; kube-vip
+        private VIP with automatic route-manager failover; HNB 0.1.9 Minimal on existing
+        cluster with hlvm-b; enrollment host target FRESH; HNB PG/NATS/agent/app PVCs
+        on HLVM TopoLVM; app deploy/upgrade/delete with retained PVC and marker; second
+        binding Ready with execution/external/volume/FRESH; Portal cluster list and
+        delivery Ready/deletion preview via SPA
+      assertions:
+      - three_control_plane_etcd_quorum
+      - private_vip_active
+      - vip_failover_via_route_manager
+      - hnb_minimal_18_running
+      - images_preloaded_without_registry
+      - host_target_fresh_gen1_rev42_nodes3
+      - postgresql_nats_agent_app_pvcs_on_hlvm_b
+      - topolvm_logicalvolume_pv_lv_mapping
+      - app_deploy_upgrade_delete
+      - pvc_retained_after_delete
+      - reader_reads_marker_after_delete
+      - hlvm_io_disk_vdc_only_all_nodes
+      - readiness_ready_true
+      - portal_cluster_list_via_spa
+      - portal_delivery_ready_preview
+      - hlvm_device_plugin_alloc_read
+      - hlvm_device_plugin_excludes_vg_disk_vdc_only
+      partial:
+      - HNB in-cluster HA backings not installed/tested; LiteHA upgrade blocked by
+        UPGRADE_PATH_UNDECLARED/TARGET_PROFILE_NOT_CERTIFIED/UPGRADE_PATH_NOT_CERTIFIED
+      - VIP failover tested with lab route manager; CP1 kube-vip restored but lease
+        remained on CP2; not a cloud CLB/production SLI
+      - target is same-cluster host, not independent ImportRuntimeTarget
+      - no Gateway/external DNS/TLS
+      - Portal delivery route/navigation is lab SQL seed; SPA full module load ~60s
+      - deleted binding auto verification resourceUid pending (new binding Ready)
+      - HLVM A-link device plugin fixed to exclude /dev/vdb (HLVM VG PV) via HLVM_PLUGIN_EXCLUDE_BY_ID_PREFIXES;
+        capacity now 1, vdc read-only test passed; collector/SMART not run
+      - external backing/offline not tested
+    production_ha:
+      status: not_run
+  s3_live_0_1_9_journey:
+    real_e2e:
+      status: partial
+      run_id: s3-live-0.1.9-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s3-live-0.1.9-journey.md
+      scope: 0.1.9 independent target; deploy Deployment+Service with PVC, external
+        HTTP 200, v1->v2 upgrade preserves marker, bad-digest upgrade leaves old pod
+        serving, approved rollback restores v2, approved delete retains PVC and reader
+        re-reads marker
+      assertions:
+      - deploy_operation_succeeded
+      - external_http_200
+      - pvc_marker_written
+      - upgrade_preserves_data
+      - failed_upgrade_old_pod_serves
+      - rollback_requires_approval_and_succeeds
+      - delete_requires_approval_and_succeeds
+      - pvc_retained_after_delete
+      - reader_reads_marker_after_delete
+      - binding_deleted_keeps_uid
+      - portal_status_and_preview
+      - portal_ui_deploy
+      - portal_ui_approved_delete
+      - cli_status_and_delete_preview
+      - cli_deploy
+      - cli_approved_delete
+      partial:
+      - readiness not_run mapped to *_FAILED reasons
+      - delete preview shows dataCleanup=true but no pvc.delete step
+      - portal route is lab SQL; upgrade/rollback were not executed via UI/CLI
+      - provider target kubeconfig is admin cert
+      - no Gateway/HTTPRoute external path
+    production_ha:
+      status: not_run
+  s4_0_1_9_upgrade:
+    real_e2e:
+      status: partial
+      run_id: s4-0.1.9-upgrade-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s4-0.1.9-upgrade.md
+      artifact_digests:
+      - release.lock-0.1.9.yaml:sha256:efab6188ee3eb20fdb2e01c969d851651b600c6ca12cd1b37205bd24074185f8
+      - chart:sha256:73c332156d73c9f308b52c239cffed173fea5c8536c7778b68a2a4d830b22472
+      - cluster-agent:sha256:7205e7105fa5c8f2a244698e49c54f061fe01a10c849a35289514c8105192ba7
+      scope: 0.1.9 candidate lock/chart adds cluster-agent 0.1.5; in-place upgrade
+        on 0.1.8 install runs all phases, keeps target FRESH gen5, delivery binding
+        and lab route
+      assertions:
+      - lock_0_1_9_generated
+      - chart_0_1_9_packaged
+      - cluster_agent_0_1_5_in_lock
+      - inplace_upgrade_succeeded
+      - nineteen_pods_running
+      - target_fresh_after_upgrade
+      - delivery_binding_preserved
+      - session_renewal_reconnect
+      partial:
+      - no controlled install interruption/resume or failed rollback
+      - no maintenance-window or continuous business probe SLI
+      - no clean 0.1.9 install or conformance re-sign
+      - portal remains 0.1.1 and delivery route is lab SQL
+      - kubernetes matrix still 1.36.4 vs kind 1.36.1
+    production_ha:
+      status: not_run
+  s4_5_1_material_consistency_0_1_8:
+    real_e2e:
+      status: partial
+      run_id: s4-5.1-material-consistency-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s4-5.1-material-consistency.md
+      artifacts: reports/20261112-s4-5.1-material-consistency.json
+      artifact_digests:
+      - release.lock.yaml:sha256:51a584196612a3d7fe1d8a2bfc2d80bd6daaca16081a0ab48f5928e8ffcffe6c
+      - chart:sha256:e04ffea9dc4f516d914c8f3206d7f717d21ff716ae0f3efb72fc5e7032719577
+      - cli:sha256:7d00b73db0c98f961964f215a194d8b735607fecbe37f3b7cf33950a5971cef4
+      scope: 0.1.8 lock/chart/CLI file digests, 19/19 running image manifest digests,
+        321/321 migration checksums, provider conformance identity
+      assertions:
+      - lock_chart_cli_digests_match
+      - nineteen_running_images_match_lock
+      - three_hundred_twenty_one_migrations_match
+      - provider_conformance_production_ready
+      partial:
+      - lock declares 1.36.4 but clean install ran kind 1.36.1
+      - no Ubuntu/Rocky 0.1.8 compatibility reports
+      - portal remains 0.1.1 and lacks /application/delivery
+      - cluster-agent 0.1.5 re-enrollment fix not in lock
+      - app actions not all production-ready
+    production_ha:
+      status: not_run
+  s4_final_support_matrix_0_1_8:
+    real_e2e:
+      status: passed
+      run_id: s4-final-support-0.1.8-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s4-final-support-matrix.md
+      scope: 'S4/S0 support matrix published: verified baseline on automated 0.1.8
+        clean install and conformance, with HA/offline/target re-enrollment/portal
+        separately labeled partial or blocked'
+      assertions:
+      - support_matrix_published
+      - verified_and_partial_areas_separated
+      - automated_clean_install_referenced
+      - production_ready_conformance_referenced
+      - s0_1_4_pending_labeled
+      limitations:
+      - production HA, external backings and offline/air-gap remain partial/blocked
+      - S2 3.5 and S3 target paths not re-run on the 0.1.8 fresh cluster
+      - portal UI journey not re-accepted on 0.1.8
+      - provider conformance expires 2026-11-16
+      - S0 1.4 budgets remain pending
+    production_ha:
+      status: not_run
+  s4_clean_install_0_1_8:
+    real_e2e:
+      status: partial
+      run_id: s4-clean-install-0.1.8-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s4-candidate-0.1.8-clean-install.md
+      artifact_digests:
+      - release.lock.yaml:sha256:3e5f8930fb7554a9e4c7d4da70ca4cf9edc49d274e907eb4476148ebeb649281
+      - chart:sha256:e04ffea9dc4f516d914c8f3206d7f717d21ff716ae0f3efb72fc5e7032719577
+      - apiserver:sha256:3a306a85d9973a40c93af106aef352efb68392f2be6662da3c862d75f6ad2142
+      - operation-worker:sha256:fbf0671e678ca8a7fd20f08cfcbcc98e81adfdf3b37c9a4c4da04671b5e3b86e
+      scope: fresh kind cluster, secrets bootstrap, 0.1.8 install run succeeded across
+        planning/platform-release/database-migration/platform-verified, 19 pods Running,
+        admin login 200, 136 platform tables
+      assertions:
+      - clean_kind_cluster_created
+      - install_run_succeeded
+      - four_phases_succeeded
+      - nineteen_pods_running
+      - admin_login_200
+      - platform_schema_136_tables
+      - apiserver_worker_0_1_8
+      - provider_manifest_registered_201
+      - manifest_identity_digest_e169c096
+      - production_ready_conformance_accepted_201
+      - conformance_expires_2026_11_16
+      partial:
+      - manual Harbor registry host (172.20.0.3:8443) prerequisite
+      - manual host postgresql port-forward for installer migrations
+      - apiserver self-migration baseline race required scale-to-zero and schema reset
+      - manual hnb-conformance-trust and hnb-agent-token post-install secrets
+      - production HA not tested
+    production_ha:
+      status: not_run
+  s4_candidate_0_1_8_binding:
+    real_e2e:
+      status: partial
+      run_id: s4-candidate-0.1.8-binding-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s4-candidate-0.1.8-binding.md
+      artifact_digests:
+      - release.lock.yaml:sha256:3e5f8930fb7554a9e4c7d4da70ca4cf9edc49d274e907eb4476148ebeb649281
+      - chart:sha256:e04ffea9dc4f516d914c8f3206d7f717d21ff716ae0f3efb72fc5e7032719577
+      - apiserver:sha256:3a306a85d9973a40c93af106aef352efb68392f2be6662da3c862d75f6ad2142
+      - operation-worker:sha256:fbf0671e678ca8a7fd20f08cfcbcc98e81adfdf3b37c9a4c4da04671b5e3b86e
+      scope: 0.1.8 in-place install; live binding create, deploy/delete write-back
+        of status and UID, readiness Ready promotion, external 200 then 404, tenant
+        B create 403
+      assertions:
+      - release_lock_0_1_8_generated
+      - inplace_install_succeeded
+      - nineteen_pods_running
+      - binding_create_201_revision_1
+      - deploy_writeback_deploying_uid_watermarks
+      - readiness_verification_ready
+      - binding_status_ready
+      - delete_writeback_deleted_keeps_uid
+      - external_200_then_404
+      - tenant_b_create_403
+      partial:
+      - in-place update, not a clean 0.1.8 install
+      - conformance was not re-signed for 0.1.8
+      - upgrade/rollback does not update releaseVersion or cut a new revision
+      - api8b volume evidence is simulated
+      - intermediate stuck operations remain
+    production_ha:
+      status: not_run
+  application_binding_api_writeback:
+    real_e2e:
+      status: passed
+      run_id: application-binding-api-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-binding-create-writeback.md
+      scope: tenant-scoped POST binding create with server-side revision/defaults;
+        terminal Operation write-back of status, operation id, deployed UID and observation
+        watermarks; readiness promotion to Ready
+      assertions:
+      - create_api_tenant_scoped
+      - revision_assigned_server_side
+      - planned_and_pending_defaults
+      - duplicate_409
+      - foreign_target_400
+      - list_exposes_workload_service
+      - deploy_writeback_deploying_uid_watermarks
+      - delete_writeback_deleted_keeps_uid
+      - failed_writeback_failed
+      - readiness_promotes_ready
+      - postgres16_create_list_passed
+      - postgres16_writeback_passed
+      - live_http_create_201
+      - live_tenant_b_create_403
+      - live_readiness_ready
+      - live_external_200_then_404
+      partial:
+      - upgrade/rollback does not update releaseVersion or cut a new revision
+    production_ha:
+      status: not_run
+  s2_cross_tenant_0_1_7:
+    real_e2e:
+      status: passed
+      run_id: s2-3.5-cross-tenant-0.1.7-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s2-3.5-cross-tenant-0.1.7.md
+      artifacts: reports/20261112-s2-3.5-cross-tenant-0.1.7.json
+      artifact_digests:
+      - release.lock.yaml:sha256:429fddc2aea523d09d75f95b6523d18775c4b396ae43e8ef57a9e22accc3aa88
+      - apiserver:sha256:c4888d45c375e4c8cd7074107a855c3e4771daddc11eed98219bc6005871e07e
+      commands:
+      - POST /api/v1/tenants
+      - POST /api/v1/users
+      - lab SQL identity bridge/membership/policy/scoped role
+      - interleaved tenant A/B reads and readiness
+      scope: second tenant sees empty clusters/deliveries and 404 on tenant A target/readiness,
+        403 on tenant A action; tenant A remains 200; 20 interleaved rounds show no
+        cache bleed
+      assertions:
+      - tenant_b_clusters_empty
+      - tenant_b_target_404
+      - tenant_b_deliveries_empty
+      - tenant_b_readiness_404
+      - tenant_b_action_403
+      - tenant_a_target_200
+      - tenant_a_readiness_200
+      - twenty_interleaved_runs_no_bleed
+      limitations:
+      - lab SQL provisioning for identity bridge/membership/scoped role
+      - tenant B read/list only
+      - 2-node lab, no production HA
+      - reused demo-s3 binding
+    production_ha:
+      status: not_run
   s2_cross_tenant_portal_cli:
     real_e2e:
       status: passed
@@ -222,10 +1045,21 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s2-3.5-cross-tenant.md
       artifacts: reports/20261018-s2-3.5-cross-tenant.json
-      commands: ["Portal Resource -> Clusters as tenantb", "hnbctl cluster list --token-file hnb-token-b", "interleaved A/B HTTP"]
-      scope: "second tenant Portal/CLI empty list, cross-tenant target/readiness 404, action 403, late response isolation"
-      assertions: [portal_tenant_b_empty, cli_tenant_b_empty, cross_tenant_read_denied, cross_tenant_action_denied, late_response_isolated, no_cache_bleed_20_runs]
-    production_ha: {status: not_run}
+      commands:
+      - Portal Resource -> Clusters as tenantb
+      - hnbctl cluster list --token-file hnb-token-b
+      - interleaved A/B HTTP
+      scope: second tenant Portal/CLI empty list, cross-tenant target/readiness 404,
+        action 403, late response isolation
+      assertions:
+      - portal_tenant_b_empty
+      - cli_tenant_b_empty
+      - cross_tenant_read_denied
+      - cross_tenant_action_denied
+      - late_response_isolated
+      - no_cache_bleed_20_runs
+    production_ha:
+      status: not_run
   s4_candidate_inventory:
     real_e2e:
       status: blocked
@@ -233,11 +1067,22 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s4-5.1-candidate-inventory.md
       artifacts: reports/20261018-s4-5.1-candidate-inventory.json
-      commands: ["kubectl get deploy", "ctr images ls", "sha256sum Chart/lock/values", "git status"]
-      scope: "S4 candidate material inventory and entry blockers"
-      assertions: [inventory_recorded, blockers_recorded]
-      partial: ["no release lock/package", "dirty worktree", "lab runtime images", "no independent clean install"]
-    production_ha: {status: not_run}
+      commands:
+      - kubectl get deploy
+      - ctr images ls
+      - sha256sum Chart/lock/values
+      - git status
+      scope: S4 candidate material inventory and entry blockers
+      assertions:
+      - inventory_recorded
+      - blockers_recorded
+      partial:
+      - no release lock/package
+      - dirty worktree
+      - lab runtime images
+      - no independent clean install
+    production_ha:
+      status: not_run
   s4_candidate_0_1_1_kind_install:
     real_e2e:
       status: partial
@@ -245,12 +1090,223 @@ features:
       install_run_id: 2fb558ed0c9b6e5410a5709827c161a0
       commit: 43d12328e4a01637da6bfcf4c09f4c0e580532c7
       report: reports/20261108-s4-candidate-0.1.1-kind-install.md
-      artifact_digests: ["release.lock.yaml:sha256:2589866a72deb1d0728d1160e3c413f7a28390cb6718339050dcd5439245463d", "manifest:sha256:e169c0964a03979c3757d0c27470d6a62cf8a2a14a7c0063521a51f35d92403b"]
-      commands: ["hnbctl lock generate", "hnbctl install --execute", "install smoke 19/19", "POST /v1/providers/runtime-target.lifecycle.kubernetes/manifest", "signed conformance report upload"]
-      scope: "clean kind cluster hnb-s4-clean, Minimal/bundled existing route, candidate 0.1.1 lock; host-cluster target; S3 deploy/delete Operations; no independent implementer, Ubuntu/Rocky, offline or HA"
-      assertions: [release_lock_generated, install_run_succeeded, install_smoke_19_of_19, conformance_six_categories_passed, ed25519_trust_chain, manifest_registered_production_ready, post_install_provider_wiring, s3_deploy_operation_succeeded, s3_delete_three_steps_succeeded, service_and_httproute_removed, readiness_verification_auto_upserted]
-      partial: ["kind-only clean install; no independent implementer", "readiness observation UNKNOWN (OBSERVATION_STALE/EXTERNAL_PROBE_FAILED/VOLUME_READ_WRITE_FAILED)", "signed conformance expires 2026-11-12", "ten install gaps recorded; executor RBAC and implicit demo-secret default fixed in this worktree", "not Ubuntu/Rocky, offline or HA"]
-    production_ha: {status: not_run}
+      artifact_digests:
+      - release.lock.yaml:sha256:2589866a72deb1d0728d1160e3c413f7a28390cb6718339050dcd5439245463d
+      - manifest:sha256:e169c0964a03979c3757d0c27470d6a62cf8a2a14a7c0063521a51f35d92403b
+      commands:
+      - hnbctl lock generate
+      - hnbctl install --execute
+      - install smoke 19/19
+      - POST /v1/providers/runtime-target.lifecycle.kubernetes/manifest
+      - signed conformance report upload
+      scope: clean kind cluster hnb-s4-clean, Minimal/bundled existing route, candidate
+        0.1.1 lock; host-cluster target; S3 deploy/delete Operations; no independent
+        implementer, Ubuntu/Rocky, offline or HA
+      assertions:
+      - release_lock_generated
+      - install_run_succeeded
+      - install_smoke_19_of_19
+      - conformance_six_categories_passed
+      - ed25519_trust_chain
+      - manifest_registered_production_ready
+      - post_install_provider_wiring
+      - s3_deploy_operation_succeeded
+      - s3_delete_three_steps_succeeded
+      - service_and_httproute_removed
+      - readiness_verification_auto_upserted
+      partial:
+      - kind-only clean install; no independent implementer
+      - readiness observation UNKNOWN (OBSERVATION_STALE/EXTERNAL_PROBE_FAILED/VOLUME_READ_WRITE_FAILED)
+      - signed conformance expires 2026-11-12
+      - ten install gaps recorded; executor RBAC and implicit demo-secret default
+        fixed in this worktree
+      - not Ubuntu/Rocky, offline or HA
+    production_ha:
+      status: not_run
+  s4_candidate_0_1_7_lock:
+    real_e2e:
+      status: partial
+      run_id: s4-candidate-0.1.7-lock-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s4-candidate-0.1.7-lock.md
+      artifact_digests:
+      - release.lock.yaml:sha256:429fddc2aea523d09d75f95b6523d18775c4b396ae43e8ef57a9e22accc3aa88
+      - chart:sha256:68438eaccc8fce354da0d870a9a90c68e51ec4b470edc6314787d517c6616dce
+      - apiserver:sha256:c4888d45c375e4c8cd7074107a855c3e4771daddc11eed98219bc6005871e07e
+      - operation-worker:sha256:25d1ca3374d2ddcbe735fec5013efc0d1b8d49c7336537afe8f97f81cf6cf40e
+      - kubernetes-provider:sha256:9ae851b30d7f2fa367d830a94d501877b563abbe34001a5dd4d87bc2e5cbc3d2
+      - cluster-agent:sha256:ff5593fd105853a0a1599b605247a37b15160f1dc9f12b0d6dcde58f73ac000a
+      scope: 0.1.7 lock/chart installed in place; target re-enrolled at session generation
+        4 FRESH; action deploy and delete executed three dependent steps in order
+        with external HTTP 200 then 404
+      assertions:
+      - release_lock_0_1_7_generated
+      - inplace_install_succeeded
+      - nineteen_pods_running
+      - target_generation_4_fresh
+      - app_action_deploy_three_steps
+      - httproute_accepted_resolvedrefs
+      - external_200_before_delete
+      - app_action_delete_three_steps
+      - external_404_after_delete
+      partial:
+      - in-place update, not a clean 0.1.7 install
+      - conformance was not re-signed for 0.1.7
+      - S2 3.5 cross-tenant was not rerun on 0.1.7
+      - binding still created via lab SQL
+      - intermediate stuck operations from earlier builds remain
+    production_ha:
+      status: not_run
+  worker_dag_dispatch_0_1_7:
+    real_e2e:
+      status: partial
+      run_id: worker-dag-dispatch-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-worker-dag-dispatch-fix.md
+      artifact_digests:
+      - operation-worker:sha256:25d1ca3374d2ddcbe735fec5013efc0d1b8d49c7336537afe8f97f81cf6cf40e
+      - apiserver:sha256:c4888d45c375e4c8cd7074107a855c3e4771daddc11eed98219bc6005871e07e
+      scope: operation-worker dispatches dependent steps after a prerequisite succeeds;
+        apiserver 0.1.7 app action restored dependsOn; live deploy/delete executed
+        three steps in dependency order
+      assertions:
+      - store_integration_dispatch_test
+      - dependent_dispatch_idempotent
+      - live_deploy_three_steps_in_dependency_order
+      - httproute_accepted_resolvedrefs
+      - external_200_before_delete
+      - live_delete_three_steps
+      - external_404_after_delete
+      partial:
+      - worker and apiserver 0.1.7 images are not in a release lock
+      - intermediate stuck operations from 0.1.5/0.1.6 remain in the environment
+      - no clean 0.1.7 install
+      - binding still created via lab SQL
+    production_ha:
+      status: not_run
+  s3_app_action_service_route_0_1_6:
+    real_e2e:
+      status: partial
+      run_id: s3-app-action-service-route-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s3-app-action-service-route.md
+      scope: apiserver 0.1.6 action deploy created Deployment, Service and HTTPRoute
+        in one Operation; external GET succeeded; action delete required approval
+        and removed all three
+      assertions:
+      - action_deploy_creates_service_and_httproute
+      - operation_three_steps_succeeded
+      - httproute_accepted_resolvedrefs
+      - external_get_after_action_deploy
+      - action_delete_requires_approval
+      - operation_delete_three_steps_succeeded
+      - service_and_httproute_removed
+      - external_404_after_delete
+      partial:
+      - apiserver 0.1.6 is a standalone image, not in a release lock
+      - binding created via lab SQL
+      - Traefik is manual with experimental Gateway API CRDs
+      - dependsOn was removed because dependent steps stalled in the worker
+      - no clean 0.1.6 install
+    production_ha:
+      status: not_run
+  s4_candidate_0_1_4_provider_httproute:
+    real_e2e:
+      status: partial
+      run_id: s4-candidate-0.1.4-httproute-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s4-candidate-0.1.4-httproute.md
+      artifact_digests:
+      - release.lock.yaml:sha256:1bdc79afec64a27bcef8373b7a197a07b1690536e8f3ed2876630700bc8abcab
+      - chart:sha256:3f1777581177c4a1bf589fdac866c68d2ffd3e4f05cb31b4fa7070c05442b2ed
+      - kubernetes-provider:sha256:9ae851b30d7f2fa367d830a94d501877b563abbe34001a5dd4d87bc2e5cbc3d2
+      scope: 0.1.4 lock/chart plus provider 0.1.4; service.deploy and httproute.deploy
+        created a provider-managed endpoint; external GET via Traefik; both deleted
+        and external returned 404
+      assertions:
+      - release_lock_0_1_4_generated
+      - provider_httproute_deploy_unit_tests
+      - service_deploy_succeeded
+      - httproute_deploy_succeeded
+      - httproute_accepted_resolvedrefs
+      - external_get_via_provider_route
+      - httproute_delete
+      - service_delete
+      - external_404_after_delete
+      partial:
+      - in-place image update, not a clean 0.1.4 install
+      - conformance was not re-signed for 0.1.4
+      - the application action does not create Service/HTTPRoute
+      - binding and watermarks still maintained by lab SQL
+      - Traefik is manual and the entry is a NodePort
+    production_ha:
+      status: not_run
+  s4_candidate_0_1_3_lock:
+    real_e2e:
+      status: partial
+      run_id: s4-candidate-0.1.3-lock-20261112
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s4-candidate-0.1.3-lock.md
+      artifact_digests:
+      - release.lock.yaml:sha256:bb298964237c06da1e73ef09897232586b44589fd3cea78110c48d06744b7929
+      - chart:sha256:a89446cf427f208f05f77791e4d394a07099c969cc8990ee087fb0e8730141eb
+      - cluster-agent:sha256:ff5593fd105853a0a1599b605247a37b15160f1dc9f12b0d6dcde58f73ac000a
+      scope: 0.1.3 lock and chart generated; cluster-agent 0.1.3 validated for session-generation
+        observations; in-place 0.1.3 update succeeded; no clean 0.1.3 install
+      assertions:
+      - release_lock_0_1_3_generated
+      - chart_contains_executor_rbac
+      - cluster_agent_0_1_3_generation_fix_validated
+      - inplace_update_succeeded
+      - cluster_agent_0_1_3_running
+      - provider_service_deploy_delete_after_update
+      partial:
+      - cluster-agent fix is in the working tree, not a committed release
+      - in-place update, not a clean 0.1.3 install
+      - conformance was not re-signed for 0.1.3
+      - S2/S3 journeys were not rerun on 0.1.3
+    production_ha:
+      status: not_run
+  s4_candidate_0_1_2_kind_rebuild:
+    real_e2e:
+      status: partial
+      run_id: s4-candidate-0.1.2-kind-20261112
+      install_run_ids:
+      - bc457281951ffd51325d36ff9007152b
+      - 1ee34c954f8febb337401b023535de60
+      commit: d7d8fa48f6af1ea77da2f1ecd9485ff18dad4366
+      report: reports/20261112-s4-candidate-0.1.2-kind-rebuild.md
+      artifact_digests:
+      - release.lock.yaml:sha256:b372b84c61597cc71d73fc42905b1330d47cc0f84b4d550d7961f9d38b8d092e
+      - chart:sha256:70511f681e47bf0e9218acd7126172d10b70a105b2a9c457a1ca5935165347ad
+      - apiserver:sha256:8adbed87fcf326fccb69a9820d78059641fe81862abf320f7563d116ab82b427
+      scope: 0.1.2 chart + apiserver rebuilt from the working tree; clean kind v1.36.4
+        install after manual schema pre-migration; executor RBAC/SA applied; provider
+        deploy/delete through service identity; no implicit demo secret
+      assertions:
+      - release_lock_0_1_2_generated
+      - chart_contains_executor_rbac
+      - sa_and_role_applied
+      - install_run_succeeded
+      - nineteen_pods_running
+      - service_identity_auth_accepted
+      - provider_deploy_succeeded
+      - deploy_without_secret_no_failed_mount
+      - provider_delete_tombstone
+      - manifest_registered_201
+      - signed_conformance_accepted_201
+      - provider_production_ready
+      partial:
+      - chart version bump is uncommitted; only apiserver image was rebuilt, other
+        images remain 0.1.1
+      - 'schema pre-migration was manual: apiserver self-migration raced the installer'
+      - renderer rewrites namespaces to the install namespace, so the executor Role
+        landed in hnb-system instead of default
+      - service subjects/identities/tokens/bindings still wired manually
+      - Harbor hosts/no_proxy and postgres port-forward were manual lab fixes
+      - S2 independent target/FRESH and S3 full journey not rerun
+    production_ha:
+      status: not_run
   s4_implementation_runbook:
     real_e2e:
       status: partial
@@ -258,190 +1314,456 @@ features:
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: ../deployment/s4-implementation-runbook.md
       commands: []
-      scope: "draft implementation cards: install, onboarding, application, upgrade/recovery, retention/uninstall"
-      assertions: [prerequisites_ports_cache_window, identity_storage_retention, capability_tier_software_upgrade_distinction]
-      partial: ["not validated by independent implementer", "formal release package absent"]
-    production_ha: {status: not_run}
+      scope: 'draft implementation cards: install, onboarding, application, upgrade/recovery,
+        retention/uninstall'
+      assertions:
+      - prerequisites_ports_cache_window
+      - identity_storage_retention
+      - capability_tier_software_upgrade_distinction
+      partial:
+      - not validated by independent implementer
+      - formal release package absent
+    production_ha:
+      status: not_run
   provider_conformance_gate:
     real_e2e:
       status: partial
       run_id: s4-import-conformance-20261112
       report: reports/20261108-s4-candidate-0.1.1-kind-install.md
-      scope: "Ed25519 trust anchor mounted, lifecycle manifest registered, signed six-category conformance accepted and provider_manifests promoted to production_ready in the 0.1.1 kind candidate; renewed 2026-11-12 on a rebuilt clean install (run 2d7eff21dd01a2a481d48b76fbcc59fc) with identical manifest/artifact/source digests"
-      assertions: [trust_anchor_mounted, manifest_registered_201, signed_report_accepted_201, provider_manifests_production_ready, renewal_accepted_201_after_reinstall]
-      partial: ["production_ready valid until 2026-11-16; a fresh signed report is required after expiry", "kind lab only; no independent target", "renewal required full environment rebuild after host restart destroyed the lab; evidence ref sha256:e87b618903914a39ddad2e642bbbe899f16666703bbb2cddb6285b793f5c67d3"]
-      blocked: ["formal service-subject provisioning API is absent; candidate inserted identity_subjects rows directly", "no Agent on an independent business target in this run"]
-    production_ha: {status: blocked}
+      scope: Ed25519 trust anchor mounted, lifecycle manifest registered, signed six-category
+        conformance accepted and provider_manifests promoted to production_ready in
+        the 0.1.1 kind candidate; renewed 2026-11-12 on a rebuilt clean install (run
+        2d7eff21dd01a2a481d48b76fbcc59fc) with identical manifest/artifact/source
+        digests
+      assertions:
+      - trust_anchor_mounted
+      - manifest_registered_201
+      - signed_report_accepted_201
+      - provider_manifests_production_ready
+      - renewal_accepted_201_after_reinstall
+      partial:
+      - production_ready valid until 2026-11-16; a fresh signed report is required
+        after expiry
+      - kind lab only; no independent target
+      - renewal required full environment rebuild after host restart destroyed the
+        lab; evidence ref sha256:e87b618903914a39ddad2e642bbbe899f16666703bbb2cddb6285b793f5c67d3
+      blocked:
+      - formal service-subject provisioning API is absent; candidate inserted identity_subjects
+        rows directly
+      - no Agent on an independent business target in this run
+    production_ha:
+      status: blocked
   service_identity_renewal_wire_contract:
     unit:
       status: passed
       run_id: service-identity-renewal-wire-20261018
       commit: 533d8ae41b386d9ae738528f73641720d40f997f
       report: reports/20261018-s2-s3-lab-infrastructure.md
-      commands: ["go test -race ./pkg/iam/... ./cmd/apiserver/internal/handler/...", "python3 deploy/charts/hnb/test_candidate_components.py", "python3 deploy/charts/hnb/test_profiles.py"]
-      scope: "real HTTP client against actual renewal handler with in-memory store; recognizes existing response metadata; Chart renewal env/public-key bindings; no cloud HNB worker rollout or cross-TTL production acceptance"
-      assertions: [regression_failed_before_fix, full_wire_response_accepted, repeated_credential_rotation, authoritative_verification, revoked_identity_rejected, chart_identity_env_and_public_keys, missing_identity_inputs_rejected, legacy_render_compatible]
-    db_integration: {status: not_run}
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - go test -race ./pkg/iam/... ./cmd/apiserver/internal/handler/...
+      - python3 deploy/charts/hnb/test_candidate_components.py
+      - python3 deploy/charts/hnb/test_profiles.py
+      scope: real HTTP client against actual renewal handler with in-memory store;
+        recognizes existing response metadata; Chart renewal env/public-key bindings;
+        no cloud HNB worker rollout or cross-TTL production acceptance
+      assertions:
+      - regression_failed_before_fix
+      - full_wire_response_accepted
+      - repeated_credential_rotation
+      - authoritative_verification
+      - revoked_identity_rejected
+      - chart_identity_env_and_public_keys
+      - missing_identity_inputs_rejected
+      - legacy_render_compatible
+    db_integration:
+      status: not_run
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   s0_portal_api_boundary:
     unit:
       status: passed
       run_id: s0-portal-api-boundary-20261017
       commit: 51ab3c4
       report: reports/20261017-s0-portal-api-boundary.md
-      commands: ["pnpm -C web typecheck", "pnpm -C web test:run", "pnpm -C web build", "pnpm -C web boundary:check"]
-      scope: "Portal repository/owner/version/test entry and static API entry boundary; web unit/typecheck/build only; Playwright E2E, Portal image/deploy and CODEOWNERS not executed; no S2/S3 UI or production acceptance"
-      assertions: [portal_repo_confirmed, maintainer_recorded, web_version_fixed, typecheck_passed, sixty_five_test_files_342_tests_passed, web_build_passed, dashboard_direct_fetch_removed, business_fetch_boundary_guard_passed]
-      notes: "commit is the baseline; boundary docs/guard/ApprovalList changes are after the commit and retained in the working tree"
-    db_integration: {status: not_run}
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - pnpm -C web typecheck
+      - pnpm -C web test:run
+      - pnpm -C web build
+      - pnpm -C web boundary:check
+      scope: Portal repository/owner/version/test entry and static API entry boundary;
+        web unit/typecheck/build only; Playwright E2E, Portal image/deploy and CODEOWNERS
+        not executed; no S2/S3 UI or production acceptance
+      assertions:
+      - portal_repo_confirmed
+      - maintainer_recorded
+      - web_version_fixed
+      - typecheck_passed
+      - sixty_five_test_files_342_tests_passed
+      - web_build_passed
+      - dashboard_direct_fetch_removed
+      - business_fetch_boundary_guard_passed
+      notes: commit is the baseline; boundary docs/guard/ApprovalList changes are
+        after the commit and retained in the working tree
+    db_integration:
+      status: not_run
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   product_loop_readiness_validation:
     unit:
       status: passed
       run_id: product-loop-s0-development-20261016
       commit: 5e7fc07edd3eb4c1d627ef4c463f9d527676cc93
       report: reports/20261016-product-loop-s0-development.md
-      commands: ["npm run readiness:test", "npm run contracts:test", "pnpm --dir web exec vitest run packages/api-client/src/__tests__/api-client.test.ts packages/schema-engine/src/__tests__/closure.test.ts"]
-      scope: "offline manifest validator and local contract/UI boundary tests only; working tree differs from commit and source file hashes are retained in report; no S0 exit, identity lifecycle, business E2E, installation authority or HA certification"
-      assertions: [forty_four_readiness_tests_passed, identity_and_configuration_scope_match, independent_target_and_evidence_level_checks, retained_report_content_hashes, approved_numeric_budget_samples, cli_read_only_and_redacted, twenty_five_existing_contract_tests_passed, eighteen_web_boundary_tests_passed]
-      blocked: ["resolved 2026-10-16; see contract_gate_runtime_intent"]
-    db_integration: {status: not_run}
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - npm run readiness:test
+      - npm run contracts:test
+      - pnpm --dir web exec vitest run packages/api-client/src/__tests__/api-client.test.ts
+        packages/schema-engine/src/__tests__/closure.test.ts
+      scope: offline manifest validator and local contract/UI boundary tests only;
+        working tree differs from commit and source file hashes are retained in report;
+        no S0 exit, identity lifecycle, business E2E, installation authority or HA
+        certification
+      assertions:
+      - forty_four_readiness_tests_passed
+      - identity_and_configuration_scope_match
+      - independent_target_and_evidence_level_checks
+      - retained_report_content_hashes
+      - approved_numeric_budget_samples
+      - cli_read_only_and_redacted
+      - twenty_five_existing_contract_tests_passed
+      - eighteen_web_boundary_tests_passed
+      blocked:
+      - resolved 2026-10-16; see contract_gate_runtime_intent
+    db_integration:
+      status: not_run
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   contract_gate_runtime_intent:
     unit:
       status: passed
       run_id: contract-gate-runtime-intent-20261016
       commit: 5e7fc07edd3eb4c1d627ef4c463f9d527676cc93
       report: reports/20261016-contract-gate-runtime-intent.md
-      commands: ["node scripts/validate-contracts.mjs", "node scripts/generate-contracts.mjs --check", "npm run contracts:test"]
-      scope: "uncommitted RuntimeIntent node-add contract remodeled additively so the whole-repository contract gate passes on origin/main=e6603d3; working tree differs from commit; not an HTTP API, runtime validation, HA or production certification"
-      assertions: [contract_gate_compatibility_checked, generated_contracts_drift_clean, twenty_five_contract_tests_passed, node_add_fixtures_accepted_and_rejected, engine_still_enforces_node_shape, engine_rejects_nested_parameters]
-      notes: "parameters scalar-union loosened to additive modeling; engine validateScalarParameters rejects nested parameter values for all kinds and validateNodeAdditions retains node shape enforcement"
-    db_integration: {status: not_run}
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - node scripts/validate-contracts.mjs
+      - node scripts/generate-contracts.mjs --check
+      - npm run contracts:test
+      scope: uncommitted RuntimeIntent node-add contract remodeled additively so the
+        whole-repository contract gate passes on origin/main=e6603d3; working tree
+        differs from commit; not an HTTP API, runtime validation, HA or production
+        certification
+      assertions:
+      - contract_gate_compatibility_checked
+      - generated_contracts_drift_clean
+      - twenty_five_contract_tests_passed
+      - node_add_fixtures_accepted_and_rejected
+      - engine_still_enforces_node_shape
+      - engine_rejects_nested_parameters
+      notes: parameters scalar-union loosened to additive modeling; engine validateScalarParameters
+        rejects nested parameter values for all kinds and validateNodeAdditions retains
+        node shape enforcement
+    db_integration:
+      status: not_run
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   service_credential_renewal:
     unit:
       status: passed
       run_id: service-credential-renewal-20261017
       commit: 5e7fc07edd3eb4c1d627ef4c463f9d527676cc93
       report: reports/20261017-service-credential-renewal.md
-      commands: ["go test -race ./pkg/iam/... -count=1", "go test ./pkg/iam/ -run TestRenewingTokenSource -v -count=1", "go vet ./pkg/iam/...", "npm run contracts:test", "node scripts/validate-contracts.mjs"]
-      scope: "in-process renewing TokenSource and exact service-credential consumer scope; working tree differs from commit and tested file hashes are in report; no online issue/renew/revoke API, worker wiring, atomic enrollment store, 5s revocation measurement, real_e2e or HA"
-      assertions: [thirty_three_renewal_tests_passed, idle_renewal_across_ttls, coalesced_cold_start, bounded_backoff_and_hard_cap, fail_closed_after_expiry, ignore_wider_or_unverifiable_credentials, permanent_rejection_invalidates_cache, close_cancels_shared_issuance, scope_schema_accepts_exact_and_rejects_unbounded]
-    db_integration: {status: not_run}
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - go test -race ./pkg/iam/... -count=1
+      - go test ./pkg/iam/ -run TestRenewingTokenSource -v -count=1
+      - go vet ./pkg/iam/...
+      - npm run contracts:test
+      - node scripts/validate-contracts.mjs
+      scope: in-process renewing TokenSource and exact service-credential consumer
+        scope; working tree differs from commit and tested file hashes are in report;
+        no online issue/renew/revoke API, worker wiring, atomic enrollment store,
+        5s revocation measurement, real_e2e or HA
+      assertions:
+      - thirty_three_renewal_tests_passed
+      - idle_renewal_across_ttls
+      - coalesced_cold_start
+      - bounded_backoff_and_hard_cap
+      - fail_closed_after_expiry
+      - ignore_wider_or_unverifiable_credentials
+      - permanent_rejection_invalidates_cache
+      - close_cancels_shared_issuance
+      - scope_schema_accepts_exact_and_rejects_unbounded
+    db_integration:
+      status: not_run
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   service_identity_lifecycle:
     unit:
       status: passed
       run_id: service-identity-api-20261017
       commit: 5e7fc07edd3eb4c1d627ef4c463f9d527676cc93
       report: reports/20261017-service-identity-lifecycle.md
-      commands: ["go test -race ./pkg/iam/... -count=1", "go test -race ./cmd/apiserver/internal/handler/ -run TestServiceIdentityHandler -count=1", "go vet ./pkg/iam/...", "npm run contracts:test", "node scripts/validate-contracts.mjs"]
-      scope: "in-process authority/handler and contract tests only; working tree differs from commit and tested file hashes are in report; no deployment wiring, real issuer, BFF actor verification, 5s/60s revocation or HA"
-      assertions: [exact_scope_reissued_from_store, revoked_identity_rejected_before_jwt_expiry, cross_tenant_and_scope_rejected, audit_actor_and_service_subject, no_credential_leak, contract_schemas_and_tests, contract_gate_passed]
+      commands:
+      - go test -race ./pkg/iam/... -count=1
+      - go test -race ./cmd/apiserver/internal/handler/ -run TestServiceIdentityHandler
+        -count=1
+      - go vet ./pkg/iam/...
+      - npm run contracts:test
+      - node scripts/validate-contracts.mjs
+      scope: in-process authority/handler and contract tests only; working tree differs
+        from commit and tested file hashes are in report; no deployment wiring, real
+        issuer, BFF actor verification, 5s/60s revocation or HA
+      assertions:
+      - exact_scope_reissued_from_store
+      - revoked_identity_rejected_before_jwt_expiry
+      - cross_tenant_and_scope_rejected
+      - audit_actor_and_service_subject
+      - no_credential_leak
+      - contract_schemas_and_tests
+      - contract_gate_passed
     db_integration:
       status: passed
       run_id: service-identity-lifecycle-20261017
       commit: 5e7fc07edd3eb4c1d627ef4c463f9d527676cc93
       report: reports/20261017-service-identity-lifecycle.md
-      commands: ["HNB_TEST_DATABASE_URL=... go test -tags integration ./pkg/iam/ -run TestServiceIdentityStoreAtomicConsumptionAndRevocation -count=1 -v"]
-      scope: "ephemeral PostgreSQL 16.15 via Docker on 127.0.0.1:55432; migration and three new tables only; not a cloud host, production database or HA drill"
-      assertions: [repeated_migration_idempotent, one_hundred_concurrent_consumptions_one_success, enrollment_replay_rejected, version_conflict_rejected, cross_tenant_rejected, idempotent_revocation, expired_enrollment_rejected]
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - HNB_TEST_DATABASE_URL=... go test -tags integration ./pkg/iam/ -run TestServiceIdentityStoreAtomicConsumptionAndRevocation
+        -count=1 -v
+      scope: ephemeral PostgreSQL 16.15 via Docker on 127.0.0.1:55432; migration and
+        three new tables only; not a cloud host, production database or HA drill
+      assertions:
+      - repeated_migration_idempotent
+      - one_hundred_concurrent_consumptions_one_success
+      - enrollment_replay_rejected
+      - version_conflict_rejected
+      - cross_tenant_rejected
+      - idempotent_revocation
+      - expired_enrollment_rejected
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   service_identity_worker_renewal:
     unit:
       status: passed
       run_id: operation-worker-tenant-identity-20261017
       commit: 5e7fc07edd3eb4c1d627ef4c463f9d527676cc93
       report: reports/20261017-agent-enrollment-and-worker-identity.md
-      commands: ["go test ./pkg/iam/ -run 'TestHTTPCredentialIssuer|TestTenantRenewingTokenSource|TestHTTPTenantTokenSource' -count=1", "go test ./cmd/operation-worker/internal/config/ -count=1", "go build ./cmd/operation-worker/..."]
-      scope: "per-tenant binding/factory wiring and local tests only; no production rollout, real cross-TTL drill, 5s/60s revocation or HA"
-      assertions: [bootstrap_rotation, bounded_response, error_redaction, tenant_isolation, per_tenant_coalescing, close_stops_renewal, per_tenant_binding_required, unbound_tenant_rejected, no_token_file_fallback, driver_uses_tenant_source]
-    db_integration: {status: not_run}
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - go test ./pkg/iam/ -run 'TestHTTPCredentialIssuer|TestTenantRenewingTokenSource|TestHTTPTenantTokenSource'
+        -count=1
+      - go test ./cmd/operation-worker/internal/config/ -count=1
+      - go build ./cmd/operation-worker/...
+      scope: per-tenant binding/factory wiring and local tests only; no production
+        rollout, real cross-TTL drill, 5s/60s revocation or HA
+      assertions:
+      - bootstrap_rotation
+      - bounded_response
+      - error_redaction
+      - tenant_isolation
+      - per_tenant_coalescing
+      - close_stops_renewal
+      - per_tenant_binding_required
+      - unbound_tenant_rejected
+      - no_token_file_fallback
+      - driver_uses_tenant_source
+    db_integration:
+      status: not_run
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   agent_enrollment_exchange:
     unit:
       status: passed
       run_id: agent-enrollment-exchange-20261017
       commit: 5e7fc07edd3eb4c1d627ef4c463f9d527676cc93
       report: reports/20261017-agent-enrollment-and-worker-identity.md
-      commands: ["go test ./cmd/apiserver/internal/handler/ -run TestAgentEnrollment -count=1", "go test ./pkg/iam/ -run 'TestAgentTunnelSignWithTTL|TestNewEnrollmentSecret' -count=1", "npm run contracts:test"]
-      scope: "server-side create/exchange/revoke and contract tests only; no Agent binary exchange wiring, deployment rollout, real long-connection revocation or HA"
-      assertions: [single_use_exchange, replay_rejected, expired_rejected, revoked_rejected, cross_tenant_rejected, cross_target_rejected, wrong_target_type_rejected, five_minute_session, audit_no_secret, contract_schemas]
+      commands:
+      - go test ./cmd/apiserver/internal/handler/ -run TestAgentEnrollment -count=1
+      - go test ./pkg/iam/ -run 'TestAgentTunnelSignWithTTL|TestNewEnrollmentSecret'
+        -count=1
+      - npm run contracts:test
+      scope: server-side create/exchange/revoke and contract tests only; no Agent
+        binary exchange wiring, deployment rollout, real long-connection revocation
+        or HA
+      assertions:
+      - single_use_exchange
+      - replay_rejected
+      - expired_rejected
+      - revoked_rejected
+      - cross_tenant_rejected
+      - cross_target_rejected
+      - wrong_target_type_rejected
+      - five_minute_session
+      - audit_no_secret
+      - contract_schemas
     db_integration:
       status: passed
       run_id: service-identity-lifecycle-20261017
       commit: 5e7fc07edd3eb4c1d627ef4c463f9d527676cc93
       report: reports/20261017-agent-enrollment-and-worker-identity.md
-      commands: ["HNB_TEST_DATABASE_URL=... go test -tags integration ./pkg/iam/ -run TestServiceIdentityStoreAtomicConsumptionAndRevocation -count=1 -v"]
-      scope: "ephemeral PostgreSQL 16.15 via Docker; enrollment consume/revoke and migration only; not a cloud host, production database or HA drill"
-      assertions: [repeated_migration_idempotent, one_hundred_concurrent_consumptions_one_success, enrollment_revocation_rejected, cross_tenant_rejected, expired_enrollment_rejected]
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - HNB_TEST_DATABASE_URL=... go test -tags integration ./pkg/iam/ -run TestServiceIdentityStoreAtomicConsumptionAndRevocation
+        -count=1 -v
+      scope: ephemeral PostgreSQL 16.15 via Docker; enrollment consume/revoke and
+        migration only; not a cloud host, production database or HA drill
+      assertions:
+      - repeated_migration_idempotent
+      - one_hundred_concurrent_consumptions_one_success
+      - enrollment_revocation_rejected
+      - cross_tenant_rejected
+      - expired_enrollment_rejected
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   agent_session_lifecycle:
     unit:
       status: passed
       run_id: agent-session-rotation-20261017
       commit: 5e7fc07edd3eb4c1d627ef4c463f9d527676cc93
       report: reports/20261017-agent-session-rotation-revocation.md
-      commands: ["go test -race ./pkg/iam/... ./pkg/tunnel/... ./cmd/cluster-agent/...", "go test ./cmd/apiserver/internal/handler/ -run TestAgentEnrollment -count=1", "go test ./pkg/tunnel/ -run TestTunnelRevokeClosesOnlyTheExactTenantConnection -count=1", "npm run contracts:test"]
-      scope: "local rotation/renewal/revocation and websocket close tests only; no real 5s/60s propagation measurement, identity-service outage drill, HA or cloud host"
-      assertions: [exchange_creates_generation, renew_keeps_session_and_generation, renew_rotates_jti, revoked_session_cannot_renew, transient_failure_keeps_old_until_expiry, agent_source_stops_on_permanent_rejection, exact_tenant_target_connection_close, wrong_tenant_not_closed, agent_close_reason_mapped, observer_generation_fenced_by_projector]
+      commands:
+      - go test -race ./pkg/iam/... ./pkg/tunnel/... ./cmd/cluster-agent/...
+      - go test ./cmd/apiserver/internal/handler/ -run TestAgentEnrollment -count=1
+      - go test ./pkg/tunnel/ -run TestTunnelRevokeClosesOnlyTheExactTenantConnection
+        -count=1
+      - npm run contracts:test
+      scope: local rotation/renewal/revocation and websocket close tests only; no
+        real 5s/60s propagation measurement, identity-service outage drill, HA or
+        cloud host
+      assertions:
+      - exchange_creates_generation
+      - renew_keeps_session_and_generation
+      - renew_rotates_jti
+      - revoked_session_cannot_renew
+      - transient_failure_keeps_old_until_expiry
+      - agent_source_stops_on_permanent_rejection
+      - exact_tenant_target_connection_close
+      - wrong_tenant_not_closed
+      - agent_close_reason_mapped
+      - observer_generation_fenced_by_projector
     db_integration:
       status: passed
       run_id: agent-session-revocation-20261017
       commit: 5e7fc07edd3eb4c1d627ef4c463f9d527676cc93
       report: reports/20261017-agent-session-rotation-revocation.md
-      commands: ["HNB_TEST_DATABASE_URL=... go test -tags integration ./pkg/iam/ -run TestAgentSessionStoreLifecycle -count=1 -v"]
-      scope: "ephemeral PostgreSQL 16.15 via Docker; agent_sessions create/rotate/revoke only; not a cloud host, production database or HA drill"
-      assertions: [generation_increments_per_target, rotate_preserves_generation, cross_tenant_session_read_rejected, cross_tenant_revoke_noop, revoke_marks_all_active_sessions, revoked_session_cannot_rotate, repeated_revoke_idempotent]
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - HNB_TEST_DATABASE_URL=... go test -tags integration ./pkg/iam/ -run TestAgentSessionStoreLifecycle
+        -count=1 -v
+      scope: ephemeral PostgreSQL 16.15 via Docker; agent_sessions create/rotate/revoke
+        only; not a cloud host, production database or HA drill
+      assertions:
+      - generation_increments_per_target
+      - rotate_preserves_generation
+      - cross_tenant_session_read_rejected
+      - cross_tenant_revoke_noop
+      - revoke_marks_all_active_sessions
+      - revoked_session_cannot_rotate
+      - repeated_revoke_idempotent
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   s2_observation_watermark:
     unit:
       status: passed
       run_id: s2-observation-watermark-20261017
       commit: 7079acf
       report: reports/20261017-s2-observation-watermark.md
-      commands: ["go test ./cmd/platform-api/internal/observer/ -count=1", "go test ./cmd/apiserver/internal/handler/ -count=1", "npm run contracts:test", "node scripts/validate-contracts.mjs"]
-      scope: "observation generation/revision/source watermark in Read Model plus projector ordering/fencing tests; no independent cluster Agent E2E"
-      assertions: [watermark_fields_in_acceptance, list_and_detail_watermark, replay_idempotent, sequence_gap_waits, old_generation_fenced, source_reset_generation, cross_tenant_no_projection, cross_target_no_projection, contracts_28_passed, contract_gate_81_schemas]
+      commands:
+      - go test ./cmd/platform-api/internal/observer/ -count=1
+      - go test ./cmd/apiserver/internal/handler/ -count=1
+      - npm run contracts:test
+      - node scripts/validate-contracts.mjs
+      scope: observation generation/revision/source watermark in Read Model plus projector
+        ordering/fencing tests; no independent cluster Agent E2E
+      assertions:
+      - watermark_fields_in_acceptance
+      - list_and_detail_watermark
+      - replay_idempotent
+      - sequence_gap_waits
+      - old_generation_fenced
+      - source_reset_generation
+      - cross_tenant_no_projection
+      - cross_target_no_projection
+      - contracts_28_passed
+      - contract_gate_81_schemas
     db_integration:
       status: passed
       run_id: s2-observation-watermark-20261017
       commit: 7079acf
       report: reports/20261017-s2-observation-watermark.md
-      commands: ["HNB_TEST_POSTGRES_DSN=... go test ./cmd/platform-api/internal/observer/ -count=1", "HNB_TEST_POSTGRES_DSN=... go test ./cmd/apiserver/internal/handler/ -run TestResourceClusterImportAcceptedButNotAvailable -count=1"]
-      scope: "ephemeral PostgreSQL 16.15 with all migrations; projector ordering/fencing and Read Model watermark queries; not independent target or real Agent"
-      assertions: [atomic_target_nodes_capability_projection, replay_does_not_change_nodes, gap_row_recorded, seq_after_gap_accepted, lower_generation_fenced, cross_tenant_target_rejected, watermark_visible_in_read_model]
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - HNB_TEST_POSTGRES_DSN=... go test ./cmd/platform-api/internal/observer/ -count=1
+      - HNB_TEST_POSTGRES_DSN=... go test ./cmd/apiserver/internal/handler/ -run TestResourceClusterImportAcceptedButNotAvailable
+        -count=1
+      scope: ephemeral PostgreSQL 16.15 with all migrations; projector ordering/fencing
+        and Read Model watermark queries; not independent target or real Agent
+      assertions:
+      - atomic_target_nodes_capability_projection
+      - replay_does_not_change_nodes
+      - gap_row_recorded
+      - seq_after_gap_accepted
+      - lower_generation_fenced
+      - cross_tenant_target_rejected
+      - watermark_visible_in_read_model
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   s2_import_acceptance_contract:
     unit:
       status: passed
       run_id: s2-import-acceptance-20261017
       commit: 51ab3c4
       report: reports/20261017-s2-import-acceptance.md
-      commands: ["go test ./cmd/apiserver/internal/handler/ -run TestClusterAcceptanceSeparatesAcceptedFromAvailable -count=1", "go test ./cmd/apiserver/internal/handler/ -count=1", "npm run contracts:test", "node scripts/validate-contracts.mjs"]
-      scope: "accepted-vs-available status contract and local handler/contract tests; no independent cluster import, real Agent handoff or S2 E2E"
-      assertions: [accepted_import_not_available, pending_observation_state, fresh_observed_target_available, stale_observation_not_available, list_and_detail_share_acceptance, openapi_acceptance_additive, contracts_28_passed, contract_gate_81_schemas]
+      commands:
+      - go test ./cmd/apiserver/internal/handler/ -run TestClusterAcceptanceSeparatesAcceptedFromAvailable
+        -count=1
+      - go test ./cmd/apiserver/internal/handler/ -count=1
+      - npm run contracts:test
+      - node scripts/validate-contracts.mjs
+      scope: accepted-vs-available status contract and local handler/contract tests;
+        no independent cluster import, real Agent handoff or S2 E2E
+      assertions:
+      - accepted_import_not_available
+      - pending_observation_state
+      - fresh_observed_target_available
+      - stale_observation_not_available
+      - list_and_detail_share_acceptance
+      - openapi_acceptance_additive
+      - contracts_28_passed
+      - contract_gate_81_schemas
     db_integration:
       status: passed
       run_id: s2-import-acceptance-20261017
       commit: 51ab3c4
       report: reports/20261017-s2-import-acceptance.md
-      commands: ["HNB_TEST_POSTGRES_DSN=... go test ./cmd/apiserver/internal/handler/ -run TestResourceClusterImportAcceptedButNotAvailable -count=1 -v"]
-      scope: "ephemeral PostgreSQL 16.15 with all migrations; REGISTERING/UNKNOWN target then ACTIVE/FRESH update; not an independent business cluster or real Agent"
-      assertions: [registering_import_accepted_not_available, observation_pending, active_fresh_observed_available, query_list_and_detail]
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - HNB_TEST_POSTGRES_DSN=... go test ./cmd/apiserver/internal/handler/ -run TestResourceClusterImportAcceptedButNotAvailable
+        -count=1 -v
+      scope: ephemeral PostgreSQL 16.15 with all migrations; REGISTERING/UNKNOWN target
+        then ACTIVE/FRESH update; not an independent business cluster or real Agent
+      assertions:
+      - registering_import_accepted_not_available
+      - observation_pending
+      - active_fresh_observed_available
+      - query_list_and_detail
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   identity_drill_20261017:
     db_integration:
       status: passed
@@ -449,369 +1771,1064 @@ features:
       commit: 5e7fc07edd3eb4c1d627ef4c463f9d527676cc93
       report: reports/20261017-identity-drill.md
       artifacts: reports/20261017-agent-session-identity-drill.log
-      commands: ["HNB_TEST_DATABASE_URL=... go test -tags drill ./cmd/apiserver/internal/handler/ -run TestAgentSessionIdentityDrill -count=1 -v"]
-      scope: "local process-level drill with real HTTP, WebSocket, PostgreSQL 16.15, handler/store/tunnel/session source; 4s drill TTL, not production 5min soak; no cloud host, HA, real issuer outage or multi-connection 60s propagation measurement"
-      assertions: [more_than_two_ttls, three_reconnects, generation_stable, auto_renewal_advances_issued_at, restart_from_persisted_session_without_exchange, consumed_enrollment_rejected, cross_tenant_exchange_rejected, revocation_closes_persistent_connection_under_5s, new_renewal_rejected_after_revocation, no_manual_token]
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - HNB_TEST_DATABASE_URL=... go test -tags drill ./cmd/apiserver/internal/handler/
+        -run TestAgentSessionIdentityDrill -count=1 -v
+      scope: local process-level drill with real HTTP, WebSocket, PostgreSQL 16.15,
+        handler/store/tunnel/session source; 4s drill TTL, not production 5min soak;
+        no cloud host, HA, real issuer outage or multi-connection 60s propagation
+        measurement
+      assertions:
+      - more_than_two_ttls
+      - three_reconnects
+      - generation_stable
+      - auto_renewal_advances_issued_at
+      - restart_from_persisted_session_without_exchange
+      - consumed_enrollment_rejected
+      - cross_tenant_exchange_rejected
+      - revocation_closes_persistent_connection_under_5s
+      - new_renewal_rejected_after_revocation
+      - no_manual_token
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   ubuntu2604_existing_cluster_deployment:
     unit:
       status: passed
-      commands: ["go test -race ./... -count=1 (cmd/hnbctl)", "go test -race ./... -count=1 (pkg/provision)", "go test ./... (cmd/runtime-target-lifecycle-provider)"]
-      assertions: [shared_os_adapter_registry, target_os_apt_package_selection, ubuntu2604_draft_and_user, legacy_os_behavior_preserved, unknown_kernel_arch_and_os_rejected, owner_fence_preserved, mismatched_release_os_rejected, versioned_os_json_and_help_aliases]
-    db_integration: {status: not_run}
+      commands:
+      - go test -race ./... -count=1 (cmd/hnbctl)
+      - go test -race ./... -count=1 (pkg/provision)
+      - go test ./... (cmd/runtime-target-lifecycle-provider)
+      assertions:
+      - shared_os_adapter_registry
+      - target_os_apt_package_selection
+      - ubuntu2604_draft_and_user
+      - legacy_os_behavior_preserved
+      - unknown_kernel_arch_and_os_rejected
+      - owner_fence_preserved
+      - mismatched_release_os_rejected
+      - versioned_os_json_and_help_aliases
+    db_integration:
+      status: not_run
     real_e2e:
       status: passed
       run_id: ubuntu2604-adaptation-20261015
       commit: c23f6e4128e92d7a9457807dce5b10e0b0704e73
       report: reports/20261015-ubuntu2604-adaptation.md
       artifacts: reports/20261015-ubuntu2604-result.json
-      command: "sudo python3 hnb-ubuntu2604-verify.py --hnbctl /home/ubuntu/hnbctl-ubuntu2604 --restart-workloads --output /home/ubuntu/hnb-ubuntu2604-result.json"
-      environment: "43.142.101.136; Ubuntu 26.04 LTS, kernel 7.0.0-30-generic, amd64, cgroup v2; 4 vCPU/7680Mi; existing single-node K3s v1.36.5+k3s1; TopoLVM 0.42.0 on evaluation loop VG"
-      scope: "OS adapter/inspection and 19-workload existing-cluster rolling recovery; not kubeadm bootstrap, Cilium CNI, offline, HA, production credential lifecycle or 2C4G/15G qualification"
-      started_at: "2026-10-15T07:51:02Z"
-      finished_at: "2026-10-15T07:51:40Z"
+      command: sudo python3 hnb-ubuntu2604-verify.py --hnbctl /home/ubuntu/hnbctl-ubuntu2604
+        --restart-workloads --output /home/ubuntu/hnb-ubuntu2604-result.json
+      environment: 43.142.101.136; Ubuntu 26.04 LTS, kernel 7.0.0-30-generic, amd64,
+        cgroup v2; 4 vCPU/7680Mi; existing single-node K3s v1.36.5+k3s1; TopoLVM 0.42.0
+        on evaluation loop VG
+      scope: OS adapter/inspection and 19-workload existing-cluster rolling recovery;
+        not kubeadm bootstrap, Cilium CNI, offline, HA, production credential lifecycle
+        or 2C4G/15G qualification
+      started_at: '2026-10-15T07:51:02Z'
+      finished_at: '2026-10-15T07:51:40Z'
       exit_code: 0
-      assertions: [actual_os_kernel_recognized, draft_private_and_side_effect_free, nineteen_current_workloads_ready_before_after, all_workload_pods_recreated, pvc_uids_and_volumes_preserved, pg_2gi_nats_1gi_on_topolvm, three_plane_ledgers_preserved, portal_login_read_apis_agent_and_anonymous_rejection]
-    production_ha: {status: not_run}
+      assertions:
+      - actual_os_kernel_recognized
+      - draft_private_and_side_effect_free
+      - nineteen_current_workloads_ready_before_after
+      - all_workload_pods_recreated
+      - pvc_uids_and_volumes_preserved
+      - pg_2gi_nats_1gi_on_topolvm
+      - three_plane_ledgers_preserved
+      - portal_login_read_apis_agent_and_anonymous_rejection
+    production_ha:
+      status: not_run
   existing_minimal_platform_delivery:
     unit:
       status: passed
-      commands: ["go test -race ./... -count=1 (cmd/hnbctl)"]
-      assertions: [gate_refuses_existing_minimal_when_blocked, gate_authorizes_certified_existing, applier_apply_and_rollout_under_certified_evidence, applier_rollout_failure_fails_closed, migrations_run_in_owner_order_and_fail_closed, migration_dsn_never_leaked, secret_key_read_decodes_and_fails_closed, bootstrap_pipeline_refuses_without_evidence, bootstrap_pipeline_runs_when_certified]
-    db_integration: {status: not_run}
+      commands:
+      - go test -race ./... -count=1 (cmd/hnbctl)
+      assertions:
+      - gate_refuses_existing_minimal_when_blocked
+      - gate_authorizes_certified_existing
+      - applier_apply_and_rollout_under_certified_evidence
+      - applier_rollout_failure_fails_closed
+      - migrations_run_in_owner_order_and_fail_closed
+      - migration_dsn_never_leaked
+      - secret_key_read_decodes_and_fails_closed
+      - bootstrap_pipeline_refuses_without_evidence
+      - bootstrap_pipeline_runs_when_certified
+    db_integration:
+      status: not_run
     real_e2e:
       status: passed
       run_id: existing-minimal-e2e-20261016
       commit: c23f6e4128e92d7a9457807dce5b10e0b0704e73
       report: reports/20261016-existing-minimal-e2e.md
       artifacts: reports/20261016-existing-minimal-e2e-result.json
-      command: "sudo python3 hnb-e2e-verify.py --hnbctl /home/ubuntu/hnbctl-e2e --restart-workloads --output /home/ubuntu/hnb-e2e-result.json"
-      environment: "43.142.101.136; Ubuntu 26.04 LTS, kernel 7.0.0-30-generic, amd64, cgroup v2; 4 vCPU/7680Mi; existing single-node K3s v1.36.5+k3s1; TopoLVM 0.42.0"
-      scope: "existing-route Minimal full platform delivery and rolling recovery; not kubeadm bootstrap, Cilium CNI, offline, HA, production credential lifecycle or 2C4G/15G qualification"
-      started_at: "2026-10-15T16:30:24Z"
-      finished_at: "2026-10-15T16:31:03Z"
+      command: sudo python3 hnb-e2e-verify.py --hnbctl /home/ubuntu/hnbctl-e2e --restart-workloads
+        --output /home/ubuntu/hnb-e2e-result.json
+      environment: 43.142.101.136; Ubuntu 26.04 LTS, kernel 7.0.0-30-generic, amd64,
+        cgroup v2; 4 vCPU/7680Mi; existing single-node K3s v1.36.5+k3s1; TopoLVM 0.42.0
+      scope: existing-route Minimal full platform delivery and rolling recovery; not
+        kubeadm bootstrap, Cilium CNI, offline, HA, production credential lifecycle
+        or 2C4G/15G qualification
+      started_at: '2026-10-15T16:30:24Z'
+      finished_at: '2026-10-15T16:31:03Z'
       exit_code: 0
-      assertions: [observed_os_kernel_within_scoped_evidence, draft_owner_only_without_installing, nineteen_workloads_ready, three_plane_migration_ledgers_103, postgresql_2gi_nats_1gi_on_topolvm, login_read_apis_agent_and_anonymous_rejection, nineteen_workloads_ready_after_recovery, claims_unchanged_across_recovery, three_plane_migration_ledgers_preserved, all_workload_pods_recreated]
-    production_ha: {status: not_run}
+      assertions:
+      - observed_os_kernel_within_scoped_evidence
+      - draft_owner_only_without_installing
+      - nineteen_workloads_ready
+      - three_plane_migration_ledgers_103
+      - postgresql_2gi_nats_1gi_on_topolvm
+      - login_read_apis_agent_and_anonymous_rejection
+      - nineteen_workloads_ready_after_recovery
+      - claims_unchanged_across_recovery
+      - three_plane_migration_ledgers_preserved
+      - all_workload_pods_recreated
+    production_ha:
+      status: not_run
   hnbctl_auto_uninstall:
     unit:
       status: passed
       run_id: hnbctl-auto-uninstall-20261017
       commit: a1219b0
       report: reports/20261017-hnbctl-auto-uninstall.md
-      commands: ["go test ./cmd/hnbctl/... -count=1", "go vet ./cmd/hnbctl/..."]
-      scope: "zero-config auto-detection and uninstall plan/executor tests; fake kubectl only for CLI plan tests"
-      assertions: [auto_detect_namespace, auto_detect_topolvm_remnant, plan_only, all_removes_topolvm_components, data_removes_pvc_pv_lv_secret_namespace, all_data_removes_lv_crd, default_retains_data]
-    db_integration: {status: not_run}
+      commands:
+      - go test ./cmd/hnbctl/... -count=1
+      - go vet ./cmd/hnbctl/...
+      scope: zero-config auto-detection and uninstall plan/executor tests; fake kubectl
+        only for CLI plan tests
+      assertions:
+      - auto_detect_namespace
+      - auto_detect_topolvm_remnant
+      - plan_only
+      - all_removes_topolvm_components
+      - data_removes_pvc_pv_lv_secret_namespace
+      - all_data_removes_lv_crd
+      - default_retains_data
+    db_integration:
+      status: not_run
     real_e2e:
       status: passed
       run_id: hnbctl-auto-uninstall-20261017
       commit: a1219b0
       report: reports/20261017-hnbctl-auto-uninstall.md
       artifacts: reports/20261017-hnbctl-auto-uninstall.json
-      commands: ["sudo /tmp/hnbctl uninstall -all -data --yes --format json"]
-      environment: "43.142.101.136; Ubuntu 26.04; K3s v1.36.5+k3s1"
-      scope: "full HNB + TopoLVM/data removal on the live host; K3s/CNI/OS and external business resources retained; host files outside cluster not removed; no reinstall"
-      assertions: [all_and_data_verified, hnb_namespace_removed, topolvm_namespace_removed, pv_lv_removed, secrets_removed, storageclass_removed, csidriver_removed, crd_removed, k3s_retained]
-    production_ha: {status: not_run}
+      commands:
+      - sudo /tmp/hnbctl uninstall -all -data --yes --format json
+      environment: 43.142.101.136; Ubuntu 26.04; K3s v1.36.5+k3s1
+      scope: full HNB + TopoLVM/data removal on the live host; K3s/CNI/OS and external
+        business resources retained; host files outside cluster not removed; no reinstall
+      assertions:
+      - all_and_data_verified
+      - hnb_namespace_removed
+      - topolvm_namespace_removed
+      - pv_lv_removed
+      - secrets_removed
+      - storageclass_removed
+      - csidriver_removed
+      - crd_removed
+      - k3s_retained
+    production_ha:
+      status: not_run
   hnbctl_uninstall_execute:
     unit:
       status: passed
       run_id: hnbctl-uninstall-execute-20261017
       commit: 2897430
       report: reports/20261017-hnbctl-uninstall-execute.md
-      commands: ["go test ./cmd/hnbctl/internal/toolkit/ -run TestRemovalExecutor -count=1", "go test ./cmd/hnbctl/internal/cli/ -count=1"]
-      scope: "local uninstall-hnb executor tests; retains PVC/Secret/namespace/StorageClass; no data deletion or topolvm removal"
-      assertions: [workload_and_namespaced_rbac_delete, configmap_excludes_kube_root_ca, cluster_rbac_selected_by_label, pvc_secret_namespace_not_deleted, unmanage_and_delete_base_refuse_local_execution, pod_termination_polled, incomplete_pods_fail_closed]
-    db_integration: {status: not_run}
+      commands:
+      - go test ./cmd/hnbctl/internal/toolkit/ -run TestRemovalExecutor -count=1
+      - go test ./cmd/hnbctl/internal/cli/ -count=1
+      scope: local uninstall-hnb executor tests; retains PVC/Secret/namespace/StorageClass;
+        no data deletion or topolvm removal
+      assertions:
+      - workload_and_namespaced_rbac_delete
+      - configmap_excludes_kube_root_ca
+      - cluster_rbac_selected_by_label
+      - pvc_secret_namespace_not_deleted
+      - unmanage_and_delete_base_refuse_local_execution
+      - pod_termination_polled
+      - incomplete_pods_fail_closed
+    db_integration:
+      status: not_run
     real_e2e:
       status: passed
       run_id: hnbctl-uninstall-execute-20261017
       commit: 2897430
       report: reports/20261017-hnbctl-uninstall-execute.md
       artifacts: reports/20261017-hnbctl-uninstall-execute.json
-      commands: ["sudo /tmp/hnbctl uninstall --run-dir /home/ubuntu/e2e/runs/5b88c013669545032676b42dcee0a64a -f /home/ubuntu/e2e/hnb.yaml --execute --yes --kubeconfig /etc/rancher/k3s/k3s.yaml --instance-label hnb --format json"]
-      environment: "43.142.101.136; Ubuntu 26.04; existing single-node K3s v1.36.5+k3s1"
-      scope: "real existing-cluster uninstall-hnb only; HNB workloads/RBAC removed, PVC/Secret/namespace/StorageClass/TopoLVM retained; no data deletion, no reinstall"
-      assertions: [hnb_workloads_deleted, hnb_rbac_deleted, pvc_retained, secrets_retained, namespace_retained, storageclass_retained, topolvm_retained, verified_true, exit_zero]
-    production_ha: {status: not_run}
+      commands:
+      - sudo /tmp/hnbctl uninstall --run-dir /home/ubuntu/e2e/runs/5b88c013669545032676b42dcee0a64a
+        -f /home/ubuntu/e2e/hnb.yaml --execute --yes --kubeconfig /etc/rancher/k3s/k3s.yaml
+        --instance-label hnb --format json
+      environment: 43.142.101.136; Ubuntu 26.04; existing single-node K3s v1.36.5+k3s1
+      scope: real existing-cluster uninstall-hnb only; HNB workloads/RBAC removed,
+        PVC/Secret/namespace/StorageClass/TopoLVM retained; no data deletion, no reinstall
+      assertions:
+      - hnb_workloads_deleted
+      - hnb_rbac_deleted
+      - pvc_retained
+      - secrets_retained
+      - namespace_retained
+      - storageclass_retained
+      - topolvm_retained
+      - verified_true
+      - exit_zero
+    production_ha:
+      status: not_run
   hnbctl_install_execute_uninstall:
     unit:
       status: passed
-      commands: ["go test -race ./... -count=1 (cmd/hnbctl)"]
-      assertions: [execute_refused_without_applier_inputs, certified_existing_execute_finalises_succeeded, rollout_failure_fails_closed, uninstall_retains_data_and_namespace_by_default, uninstall_delete_data_requires_acknowledgement, uninstall_config_and_snapshot_mismatch_refused]
-    db_integration: {status: not_run}
+      commands:
+      - go test -race ./... -count=1 (cmd/hnbctl)
+      assertions:
+      - execute_refused_without_applier_inputs
+      - certified_existing_execute_finalises_succeeded
+      - rollout_failure_fails_closed
+      - uninstall_retains_data_and_namespace_by_default
+      - uninstall_delete_data_requires_acknowledgement
+      - uninstall_config_and_snapshot_mismatch_refused
+    db_integration:
+      status: not_run
     real_e2e:
       status: passed
       run_id: existing-minimal-hnbctl-execute-20261016
       commit: c23f6e4128e92d7a9457807dce5b10e0b0704e73
       report: reports/20261016-existing-minimal-hnbctl-execute.md
-      command: "hnbctl install -f hnb.yaml --lock release.exec.lock.yaml --runs-dir runs-exec --execute --chart-package hnb.tgz --bindings bindings.yaml --workload Deployment/apiserver --format json"
-      environment: "43.142.101.136; Ubuntu 26.04 LTS, kernel 7.0.0-30-generic, amd64; existing single-node K3s v1.36.5+k3s1; helm v3.16.4 (render only)"
-      scope: "hnbctl existing-cluster applier (render/apply/rollout/finalise) and uninstall decision matrix against the live cluster; fixture ConfigMap, not the 19-workload platform; no real release chart package"
-      assertions: [matrix_minimal_certified_existing_route, plan_records_planning_only_and_no_node_init, execute_authorized_and_run_succeeded, configmap_applied_to_cluster, rollout_failure_finalizes_blocked, uninstall_default_retains_data_and_namespace, uninstall_delete_data_requires_acknowledgement, uninstall_defers_execution_to_server_contract]
-    production_ha: {status: not_run}
+      command: hnbctl install -f hnb.yaml --lock release.exec.lock.yaml --runs-dir
+        runs-exec --execute --chart-package hnb.tgz --bindings bindings.yaml --workload
+        Deployment/apiserver --format json
+      environment: 43.142.101.136; Ubuntu 26.04 LTS, kernel 7.0.0-30-generic, amd64;
+        existing single-node K3s v1.36.5+k3s1; helm v3.16.4 (render only)
+      scope: hnbctl existing-cluster applier (render/apply/rollout/finalise) and uninstall
+        decision matrix against the live cluster; fixture ConfigMap, not the 19-workload
+        platform; no real release chart package
+      assertions:
+      - matrix_minimal_certified_existing_route
+      - plan_records_planning_only_and_no_node_init
+      - execute_authorized_and_run_succeeded
+      - configmap_applied_to_cluster
+      - rollout_failure_finalizes_blocked
+      - uninstall_default_retains_data_and_namespace
+      - uninstall_delete_data_requires_acknowledgement
+      - uninstall_defers_execution_to_server_contract
+    production_ha:
+      status: not_run
   profile_upgrade_and_scaling:
     unit:
       status: passed
-      commands: ["go test -race ./... -count=1 (cmd/hnbctl)"]
-      assertions: [profile_shape_monotonic_superset, profile_shape_matches_overlays, release_train_lock_v2_and_v1_compat, upgrade_plan_side_effect_free_and_gated, upgrade_executor_backup_gate_fails_closed, upgrade_executor_irreversible_ack, upgrade_executor_resume_skips_succeeded, upgrade_rollback_blocks_irreversible, scale_guardrails_quorum_colocation_storage, scale_requires_apply_step, scale_resume_skips_succeeded, upgrade_execute_cli_end_to_end, scale_execute_cli_end_to_end]
-    db_integration: {status: not_run}
+      commands:
+      - go test -race ./... -count=1 (cmd/hnbctl)
+      assertions:
+      - profile_shape_monotonic_superset
+      - profile_shape_matches_overlays
+      - release_train_lock_v2_and_v1_compat
+      - upgrade_plan_side_effect_free_and_gated
+      - upgrade_executor_backup_gate_fails_closed
+      - upgrade_executor_irreversible_ack
+      - upgrade_executor_resume_skips_succeeded
+      - upgrade_rollback_blocks_irreversible
+      - scale_guardrails_quorum_colocation_storage
+      - scale_requires_apply_step
+      - scale_resume_skips_succeeded
+      - upgrade_execute_cli_end_to_end
+      - scale_execute_cli_end_to_end
+    db_integration:
+      status: not_run
     real_e2e:
       status: passed
       run_id: profile-upgrade-rehearsal-20261016
       commit: c23f6e4128e92d7a9457807dce5b10e0b0704e73
       report: reports/20261016-profile-upgrade-rehearsal.md
-      command: "hnbctl upgrade -f hnb.yaml --lock release.upgrade.lock.yaml --to Minimal --execute --chart-package hnb.tgz --bindings bindings.yaml --workload Deployment/apiserver --runs-dir runs-upgrade; hnbctl scale -f hnb.yaml --component apiserver --replicas 3 --execute"
-      environment: "43.142.101.136; Ubuntu 26.04 LTS, kernel 7.0.0-30-generic, amd64; existing single-node K3s v1.36.5+k3s1; helm v3.16.4 (render only)"
-      scope: "gated profile upgrade executor (run kind=upgrade) via Minimal->Minimal train-lock transition, and live horizontal scale (apiserver 1->3->1), against the live cluster with a fixture resource; not a higher-profile upgrade (targets uncertified), not PVC expansion drill, not DB data-plane failover"
-      assertions: [upgrade_plan_authorized_and_side_effect_free, upgrade_run_kind_upgrade_succeeded, configmap_applied_to_cluster, scale_replicas_plan_authorized, scale_storage_shrink_refused, scale_execute_run_succeeded, scale_reverted_to_baseline, pvc_nats_expanded_one_way, vertical_scale_portal_memory_one_way_and_reverted, platform_19_workloads_intact]
-    production_ha: {status: not_run}
+      command: hnbctl upgrade -f hnb.yaml --lock release.upgrade.lock.yaml --to Minimal
+        --execute --chart-package hnb.tgz --bindings bindings.yaml --workload Deployment/apiserver
+        --runs-dir runs-upgrade; hnbctl scale -f hnb.yaml --component apiserver --replicas
+        3 --execute
+      environment: 43.142.101.136; Ubuntu 26.04 LTS, kernel 7.0.0-30-generic, amd64;
+        existing single-node K3s v1.36.5+k3s1; helm v3.16.4 (render only)
+      scope: gated profile upgrade executor (run kind=upgrade) via Minimal->Minimal
+        train-lock transition, and live horizontal scale (apiserver 1->3->1), against
+        the live cluster with a fixture resource; not a higher-profile upgrade (targets
+        uncertified), not PVC expansion drill, not DB data-plane failover
+      assertions:
+      - upgrade_plan_authorized_and_side_effect_free
+      - upgrade_run_kind_upgrade_succeeded
+      - configmap_applied_to_cluster
+      - scale_replicas_plan_authorized
+      - scale_storage_shrink_refused
+      - scale_execute_run_succeeded
+      - scale_reverted_to_baseline
+      - pvc_nats_expanded_one_way
+      - vertical_scale_portal_memory_one_way_and_reverted
+      - platform_19_workloads_intact
+    production_ha:
+      status: not_run
   existing_minimal_backup_restore:
-    unit: {status: not_run}
-    db_integration: {status: not_run}
+    unit:
+      status: not_run
+    db_integration:
+      status: not_run
     real_e2e:
       status: passed
       run_id: backup-restore-drill-20261016
       commit: f56dfc5
       report: reports/20261016-backup-restore-drill.md
       artifacts: reports/20261016-backup-restore-drill.sh
-      command: "sudo bash hnb-backup-drill.sh (pg_dump/pg_restore round-trip + identity tar integrity)"
-      environment: "43.142.101.136; Ubuntu 26.04 LTS, kernel 7.0.0-30-generic, amd64; existing single-node K3s v1.36.5+k3s1; PostgreSQL hnb_platform (130 tables)"
-      scope: "logical PG backup/restore round-trip and identity-material integrity; not JetStream message-plane backup, not measured RTO/RPO, not cross-cluster DR"
-      assertions: [pg_platform_dump_restore_130_tables, identity_materials_byte_identical, non_destructive_scratch_restore]
-    production_ha: {status: not_run}
+      command: sudo bash hnb-backup-drill.sh (pg_dump/pg_restore round-trip + identity
+        tar integrity)
+      environment: 43.142.101.136; Ubuntu 26.04 LTS, kernel 7.0.0-30-generic, amd64;
+        existing single-node K3s v1.36.5+k3s1; PostgreSQL hnb_platform (130 tables)
+      scope: logical PG backup/restore round-trip and identity-material integrity;
+        not JetStream message-plane backup, not measured RTO/RPO, not cross-cluster
+        DR
+      assertions:
+      - pg_platform_dump_restore_130_tables
+      - identity_materials_byte_identical
+      - non_destructive_scratch_restore
+    production_ha:
+      status: not_run
   release_material_catalog:
     unit:
       status: passed
-      commands: ["go test -race ./internal/toolkit -run 'Offline|ReleaseCatalog|RoleClosure' -count=1 (cmd/hnbctl)", "go test ./internal/api -run ReleaseMaterial -count=1 (cmd/platform-api)"]
-      assertions: [role_closure_matches_console_control_plane_worker, missing_role_dependency_rejected, missing_os_package_index_rejected, duplicate_local_import_idempotent, fixed_local_release_digest_change_rejected, api_created_201, api_duplicate_idempotent_200, api_fixed_release_conflict_409, api_invalid_role_digest_required_field_unknown_field_400, api_permission_denied_403]
+      commands:
+      - go test -race ./internal/toolkit -run 'Offline|ReleaseCatalog|RoleClosure'
+        -count=1 (cmd/hnbctl)
+      - go test ./internal/api -run ReleaseMaterial -count=1 (cmd/platform-api)
+      assertions:
+      - role_closure_matches_console_control_plane_worker
+      - missing_role_dependency_rejected
+      - missing_os_package_index_rejected
+      - duplicate_local_import_idempotent
+      - fixed_local_release_digest_change_rejected
+      - api_created_201
+      - api_duplicate_idempotent_200
+      - api_fixed_release_conflict_409
+      - api_invalid_role_digest_required_field_unknown_field_400
+      - api_permission_denied_403
     db_integration:
       status: passed
-      command: "HNB_TEST_POSTGRES_DSN=... go test ./internal/store -run TestReleaseCatalogPG -count=1 -v"
-      environment: "real PostgreSQL 16; dedicated per-test schema; migration 104 shape applied"
-      assertions: [first_import_returns_id, same_digest_replay_idempotent, lock_or_content_digest_change_rejected, rejected_replacement_does_not_change_catalog, new_release_version_adds_entry]
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      command: HNB_TEST_POSTGRES_DSN=... go test ./internal/store -run TestReleaseCatalogPG
+        -count=1 -v
+      environment: real PostgreSQL 16; dedicated per-test schema; migration 104 shape
+        applied
+      assertions:
+      - first_import_returns_id
+      - same_digest_replay_idempotent
+      - lock_or_content_digest_change_rejected
+      - rejected_replacement_does_not_change_catalog
+      - new_release_version_adds_entry
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   release_cli_directory:
     unit:
       status: passed
-      commands: ["go test ./internal/toolkit -run 'RegisterReleaseMaterial|ListReleaseMaterials' -count=1 (cmd/hnbctl)", "go test ./internal/cli -run 'Release' -count=1 (cmd/hnbctl)"]
-      assertions: [client_register_created_201, client_register_duplicate_200, client_register_conflict_409, client_register_5xx_unavailable, client_register_invalid_entry_validation, client_list_directory_decode, cli_offline_verify_ready, cli_verify_refuses_platform_flags_no_fallback, cli_register_submits_verified_closure, cli_register_replays_same_closure, cli_register_surfaces_fixed_conflict, cli_list_output, cli_invalid_role_rejected]
-    db_integration: {status: not_run}
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+      commands:
+      - go test ./internal/toolkit -run 'RegisterReleaseMaterial|ListReleaseMaterials'
+        -count=1 (cmd/hnbctl)
+      - go test ./internal/cli -run 'Release' -count=1 (cmd/hnbctl)
+      assertions:
+      - client_register_created_201
+      - client_register_duplicate_200
+      - client_register_conflict_409
+      - client_register_5xx_unavailable
+      - client_register_invalid_entry_validation
+      - client_list_directory_decode
+      - cli_offline_verify_ready
+      - cli_verify_refuses_platform_flags_no_fallback
+      - cli_register_submits_verified_closure
+      - cli_register_replays_same_closure
+      - cli_register_surfaces_fixed_conflict
+      - cli_list_output
+      - cli_invalid_role_rejected
+    db_integration:
+      status: not_run
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   shared_kubeadm_worker_join:
-    unit: {status: not_run}
-    db_integration: {status: not_run}
+    unit:
+      status: not_run
+    db_integration:
+      status: not_run
     real_e2e:
       status: passed
-      run_id: "ubuntu-worker-join-20261014"
-      report: "reports/20261014-ubuntu-worker-join.md"
-      artifacts: "reports/20261014-ubuntu-node-add-smoke.yaml; source/image hashes in report"
-      environment: "Ubuntu 24.04; control plane 106.75.10.89/10.9.36.43, worker 106.75.15.246/10.9.57.29; Kubernetes 1.36.5, Cilium 1.20.1"
-      scope: "shared AddNodes with explicit evaluation SSH routing/runtime preparation, live Ready, replay and bidirectional Pod/Service/DNS; not platform Intent/Operation, provider conformance, offline or HA"
-      assertions: [worker_joined_once, replay_already_joined, control_plane_identity_unchanged, cilium_and_envoy_two_ready, bidirectional_cross_node_http, service_dns_http, cluster_dns_resolution, owned_test_namespace_deleted]
-    production_ha: {status: not_run}
+      run_id: ubuntu-worker-join-20261014
+      report: reports/20261014-ubuntu-worker-join.md
+      artifacts: reports/20261014-ubuntu-node-add-smoke.yaml; source/image hashes
+        in report
+      environment: Ubuntu 24.04; control plane 106.75.10.89/10.9.36.43, worker 106.75.15.246/10.9.57.29;
+        Kubernetes 1.36.5, Cilium 1.20.1
+      scope: shared AddNodes with explicit evaluation SSH routing/runtime preparation,
+        live Ready, replay and bidirectional Pod/Service/DNS; not platform Intent/Operation,
+        provider conformance, offline or HA
+      assertions:
+      - worker_joined_once
+      - replay_already_joined
+      - control_plane_identity_unchanged
+      - cilium_and_envoy_two_ready
+      - bidirectional_cross_node_http
+      - service_dns_http
+      - cluster_dns_resolution
+      - owned_test_namespace_deleted
+    production_ha:
+      status: not_run
   local_material_preparation:
     unit:
       status: passed
-      command: "go test -race ./... -count=1 (cmd/hnbctl)"
-      assertions: [explicit_mirror_mapping_required, preparation_only_validation, failure_outputs_verified_partial_result, interrupted_retry_preserves_cache, canceled_result_preserves_completed_artifacts, actual_cdn_origin_and_failure_cause_reported, digest_mismatch_rejected, preload_refused_before_side_effects]
-    db_integration: {status: not_run}
+      command: go test -race ./... -count=1 (cmd/hnbctl)
+      assertions:
+      - explicit_mirror_mapping_required
+      - preparation_only_validation
+      - failure_outputs_verified_partial_result
+      - interrupted_retry_preserves_cache
+      - canceled_result_preserves_completed_artifacts
+      - actual_cdn_origin_and_failure_cause_reported
+      - digest_mismatch_rejected
+      - preload_refused_before_side_effects
+    db_integration:
+      status: not_run
     real_e2e:
       status: passed
-      run_id: "local-prepare-registry-20261014"
-      report: "reports/20261014-prepare-download-verification.md"
-      artifacts: "reports/20261014-prepare-real-registry.json"
-      environment: "local Linux installer, existing HTTP proxy 127.0.0.1:7892, Docker Hub plus explicitly declared CDN origin"
-      scope: "one public linux/amd64 image closure downloaded into a fresh private cache and rehashed warm; no node preload, package installation, platform or offline qualification; task 4.2 remains partial"
-      assertions: [real_anonymous_bearer_negotiation, explicit_cdn_source_policy, cold_four_objects_3813273_verified_bytes, warm_four_cache_hits]
-    production_ha: {status: not_run}
+      run_id: local-prepare-registry-20261014
+      report: reports/20261014-prepare-download-verification.md
+      artifacts: reports/20261014-prepare-real-registry.json
+      environment: local Linux installer, existing HTTP proxy 127.0.0.1:7892, Docker
+        Hub plus explicitly declared CDN origin
+      scope: one public linux/amd64 image closure downloaded into a fresh private
+        cache and rehashed warm; no node preload, package installation, platform or
+        offline qualification; task 4.2 remains partial
+      assertions:
+      - real_anonymous_bearer_negotiation
+      - explicit_cdn_source_policy
+      - cold_four_objects_3813273_verified_bytes
+      - warm_four_cache_hits
+    production_ha:
+      status: not_run
   orphaned_step_redrive:
     unit:
       status: passed
-      command: "go test -race ./... -count=1 (cmd/operation-worker)"
-      assertions: [worker_envelope_key_contract, millisecond_idle_threshold, canonical_request_selected, unpublished_request_blocks_redrive, step_and_outbox_budget_enforced, concurrent_sweeps_single_winner]
+      command: go test -race ./... -count=1 (cmd/operation-worker)
+      assertions:
+      - worker_envelope_key_contract
+      - millisecond_idle_threshold
+      - canonical_request_selected
+      - unpublished_request_blocks_redrive
+      - step_and_outbox_budget_enforced
+      - concurrent_sweeps_single_winner
     db_integration:
       status: passed
-      commands: ["HNB_TEST_POSTGRES_DSN=... go test -race ./... -count=1", "HNB_TEST_POSTGRES_DSN=... HNB_TEST_NATS_URL=... go test -race ./internal/nats -run 'TestSharedConsumerAndOutboxRelay|TestReArmedStepRequestPassesEnvelopeValidation' -count=1 -v"]
-      environment: "isolated PostgreSQL fixture database; separate empty database for PostgreSQL/NATS relay test"
+      commands:
+      - HNB_TEST_POSTGRES_DSN=... go test -race ./... -count=1
+      - HNB_TEST_POSTGRES_DSN=... HNB_TEST_NATS_URL=... go test -race ./internal/nats
+        -run 'TestSharedConsumerAndOutboxRelay|TestReArmedStepRequestPassesEnvelopeValidation'
+        -count=1 -v
+      environment: isolated PostgreSQL fixture database; separate empty database for
+        PostgreSQL/NATS relay test
     real_e2e:
       status: passed
-      run_id: "redrive-v4-aa8be79c"
-      report: "reports/20261014-redrive-real-host-verification.md"
-      artifacts: "reports/20261014-redrive-recovery.json, reports/20261014-redrive-followup.json, reports/20261014-redrive-final-state.json, reports/20261014-redrive-artifacts.json"
-      environment: "106.75.34.133; Ubuntu 24.04; 2 vCPU/3914Mi; existing single-node K3s"
-      scope: "lost-request injection, real import execution, duplicate acknowledgment after broker dedup window and exhausted-budget logging; evaluation 60-second service token"
-      assertions: [oci_content_and_runtime_image_id_match, wrong_image_alias_rejected, lost_request_update_one, redriven_operation_succeeded, one_canonical_outbox_row, duplicate_not_executed, exhausted_step_pending_and_logged, legacy_derived_rows_archived_before_cleanup]
-    production_ha: {status: not_run}
+      run_id: redrive-v4-aa8be79c
+      report: reports/20261014-redrive-real-host-verification.md
+      artifacts: reports/20261014-redrive-recovery.json, reports/20261014-redrive-followup.json,
+        reports/20261014-redrive-final-state.json, reports/20261014-redrive-artifacts.json
+      environment: 106.75.34.133; Ubuntu 24.04; 2 vCPU/3914Mi; existing single-node
+        K3s
+      scope: lost-request injection, real import execution, duplicate acknowledgment
+        after broker dedup window and exhausted-budget logging; evaluation 60-second
+        service token
+      assertions:
+      - oci_content_and_runtime_image_id_match
+      - wrong_image_alias_rejected
+      - lost_request_update_one
+      - redriven_operation_succeeded
+      - one_canonical_outbox_row
+      - duplicate_not_executed
+      - exhausted_step_pending_and_logged
+      - legacy_derived_rows_archived_before_cleanup
+    production_ha:
+      status: not_run
   runtime_target_import_operation:
     unit:
       status: passed
-      commands: ["python3 -m unittest test_candidate_components (deploy/charts/hnb)", "go test -race ./... (cmd/operation-worker, cmd/runtime-target-lifecycle-provider)"]
-      assertions: [owner_only_token_staging_rendered, staging_required_when_providers_configured, staged_volume_is_bounded_and_read_only]
-    db_integration: {status: not_run}
+      commands:
+      - python3 -m unittest test_candidate_components (deploy/charts/hnb)
+      - go test -race ./... (cmd/operation-worker, cmd/runtime-target-lifecycle-provider)
+      assertions:
+      - owner_only_token_staging_rendered
+      - staging_required_when_providers_configured
+      - staged_volume_is_bounded_and_read_only
+    db_integration:
+      status: not_run
     real_e2e:
       status: partial
-      run_id: "startup-worker-live-import-20261013 / startup-operation-idempotency-20261013"
-      report: "reports/20261013-runtime-import-operation.md"
-      artifacts: "reports/20261013-worker-provider-binding.json, reports/20261013-startup-live-import.json, reports/20261013-operation-idempotency.json"
-      environment: "106.75.34.133; Ubuntu 24.04; 2 vCPU/3914Mi; existing single-node K3s; evaluation cluster imported into itself"
-      scope: "One ImportRuntimeTarget executed through the formal chain with an evaluation credential and a hand-minted service token; no clean-host install, no Agent observation, no HA or offline result, and no production credential lifecycle"
-      assertions: [worker_reads_owner_only_staged_token, pinned_provider_digest_matches_live_manifest, provider_authenticates_service_token, operation_reached_succeeded, target_registered_with_agent_observer, replay_returns_same_operation, digest_conflict_rejected_409, distinct_key_executes_once_without_duplicate_observation]
-      defects: ["orphaned_step_never_redriven: step-requested published with no attached consumer leaves the Operation queued indefinitely (reports/20261013-orphaned-step-defect.json)"]
-      fixed: ["bounded redrive re-arms the canonical outbox row with unchanged identity; SKIP LOCKED, unpublished-request exclusion and delivery budgets; real-host success/duplicate/exhaustion verified in reports/20261014-redrive-real-host-verification.md"]
-      blocked: ["service credential issuance and rotation is not implemented; the successful import required submitting within 8 seconds of minting a 60-second token"]
-    production_ha: {status: not_run}
+      run_id: startup-worker-live-import-20261013 / startup-operation-idempotency-20261013
+      report: reports/20261013-runtime-import-operation.md
+      artifacts: reports/20261013-worker-provider-binding.json, reports/20261013-startup-live-import.json,
+        reports/20261013-operation-idempotency.json
+      environment: 106.75.34.133; Ubuntu 24.04; 2 vCPU/3914Mi; existing single-node
+        K3s; evaluation cluster imported into itself
+      scope: One ImportRuntimeTarget executed through the formal chain with an evaluation
+        credential and a hand-minted service token; no clean-host install, no Agent
+        observation, no HA or offline result, and no production credential lifecycle
+      assertions:
+      - worker_reads_owner_only_staged_token
+      - pinned_provider_digest_matches_live_manifest
+      - provider_authenticates_service_token
+      - operation_reached_succeeded
+      - target_registered_with_agent_observer
+      - replay_returns_same_operation
+      - digest_conflict_rejected_409
+      - distinct_key_executes_once_without_duplicate_observation
+      defects:
+      - 'orphaned_step_never_redriven: step-requested published with no attached consumer
+        leaves the Operation queued indefinitely (reports/20261013-orphaned-step-defect.json)'
+      fixed:
+      - bounded redrive re-arms the canonical outbox row with unchanged identity;
+        SKIP LOCKED, unpublished-request exclusion and delivery budgets; real-host
+        success/duplicate/exhaustion verified in reports/20261014-redrive-real-host-verification.md
+      blocked:
+      - service credential issuance and rotation is not implemented; the successful
+        import required submitting within 8 seconds of minting a 60-second token
+    production_ha:
+      status: not_run
   provider_conformance_registration:
     unit:
       status: passed
-      commands: ["go test -race ./... (pkg/core, cmd/platform-api)", "go test -race ./internal/provider (cmd/runtime-target-lifecycle-provider)"]
-      assertions: [signed_report_rejects_untrusted_tampered_failed_expired_and_incomplete, admission_rejects_unauthorized_and_identity_mismatch, manifest_upsert_handles_missing_unique_and_duplicate_rows, observer_replay_is_idempotent]
+      commands:
+      - go test -race ./... (pkg/core, cmd/platform-api)
+      - go test -race ./internal/provider (cmd/runtime-target-lifecycle-provider)
+      assertions:
+      - signed_report_rejects_untrusted_tampered_failed_expired_and_incomplete
+      - admission_rejects_unauthorized_and_identity_mismatch
+      - manifest_upsert_handles_missing_unique_and_duplicate_rows
+      - observer_replay_is_idempotent
     db_integration:
       status: passed
-      command: "HNB_TEST_POSTGRES_DSN=... go test -race ./internal/store -run TestConformancePG -count=1"
-      environment: "isolated PostgreSQL 16 container, per-test schema"
-      scope: "registration transaction, manifest upsert and concurrent manifest replacement only"
-      assertions: [atomic_registration_under_row_lock, stale_report_rejected_after_manifest_replacement, concurrent_replacement_blocks_registration, duplicate_manifest_rows_fail_closed]
+      command: HNB_TEST_POSTGRES_DSN=... go test -race ./internal/store -run TestConformancePG
+        -count=1
+      environment: isolated PostgreSQL 16 container, per-test schema
+      scope: registration transaction, manifest upsert and concurrent manifest replacement
+        only
+      assertions:
+      - atomic_registration_under_row_lock
+      - stale_report_rejected_after_manifest_replacement
+      - concurrent_replacement_blocks_registration
+      - duplicate_manifest_rows_fail_closed
     real_e2e:
       status: partial
-      run_id: "startup-conformance-admission-20261013 / isolated-import-conformance-70af0293 / startup-runtime-operation-20261013"
-      report: "reports/20261013-conformance-registration-and-operation.md"
-      artifacts: "reports/20261013-import-conformance-isolated.json, reports/20261013-import-conformance-registration.json, reports/20261013-startup-runtime-operation.json, reports/20261013-conformance-admission-negative.json"
-      environment: "106.75.34.133; Ubuntu 24.04; 2 vCPU/3914Mi; existing single-node K3s; isolated SQL fixtures for the provider exercise"
-      scope: "Signed import conformance executed against the deployed provider image and registered for one matrix cell with a four-hour window; a real Operation was created and failed on an unbound worker provider route; not Minimal, not HA, not offline, not ongoing support"
-      assertions: [negative_admission_rejects_bad_reports, live_provider_import_passes_contract_functional_security_fault_idempotency_fencing, replay_preserves_observer_generation, older_generation_fenced, cross_tenant_credential_denied, registration_bound_to_artifact_and_manifest_digest, real_operation_created_and_failed_with_recorded_reason, no_provider_execution_occurred]
-    production_ha: {status: not_run}
+      run_id: startup-conformance-admission-20261013 / isolated-import-conformance-70af0293
+        / startup-runtime-operation-20261013
+      report: reports/20261013-conformance-registration-and-operation.md
+      artifacts: reports/20261013-import-conformance-isolated.json, reports/20261013-import-conformance-registration.json,
+        reports/20261013-startup-runtime-operation.json, reports/20261013-conformance-admission-negative.json
+      environment: 106.75.34.133; Ubuntu 24.04; 2 vCPU/3914Mi; existing single-node
+        K3s; isolated SQL fixtures for the provider exercise
+      scope: Signed import conformance executed against the deployed provider image
+        and registered for one matrix cell with a four-hour window; a real Operation
+        was created and failed on an unbound worker provider route; not Minimal, not
+        HA, not offline, not ongoing support
+      assertions:
+      - negative_admission_rejects_bad_reports
+      - live_provider_import_passes_contract_functional_security_fault_idempotency_fencing
+      - replay_preserves_observer_generation
+      - older_generation_fenced
+      - cross_tenant_credential_denied
+      - registration_bound_to_artifact_and_manifest_digest
+      - real_operation_created_and_failed_with_recorded_reason
+      - no_provider_execution_occurred
+    production_ha:
+      status: not_run
   startup_runtime_preflight:
     unit:
       status: passed
-      commands: ["go test -race ./internal/handler (cmd/apiserver)", "python3 -m unittest test_candidate_components test_profiles (deploy/charts/hnb)"]
-      scope: "Import digest contract and Chart bindings; no action-specific provider conformance"
-    db_integration: {status: not_run}
+      commands:
+      - go test -race ./internal/handler (cmd/apiserver)
+      - python3 -m unittest test_candidate_components test_profiles (deploy/charts/hnb)
+      scope: Import digest contract and Chart bindings; no action-specific provider
+        conformance
+    db_integration:
+      status: not_run
     real_e2e:
       status: partial
-      run_id: "ubuntu-startup-runtime-preflight-20261013"
-      report: "reports/20261013-startup-runtime-preflight.md"
-      artifacts: "reports/20261013-startup-runtime-artifacts.json"
-      environment: "106.75.34.133; Ubuntu 24.04; 2 vCPU/3914Mi; existing single-node K3s"
-      scope: "12-workload preflight, encrypted Secret registration and rejected Import; superseded by provider_conformance_registration, which registers an import cell and creates a real Operation"
-      assertions: [twelve_workloads_ready_at_both_samples, no_additional_restarts_in_60_seconds, provider_health_200, anonymous_execution_401, portal_login_200, secret_registration_201, aes_gcm_secret_record_present, import_rejected_503, no_operation_created]
-    production_ha: {status: not_run}
+      run_id: ubuntu-startup-runtime-preflight-20261013
+      report: reports/20261013-startup-runtime-preflight.md
+      artifacts: reports/20261013-startup-runtime-artifacts.json
+      environment: 106.75.34.133; Ubuntu 24.04; 2 vCPU/3914Mi; existing single-node
+        K3s
+      scope: 12-workload preflight, encrypted Secret registration and rejected Import;
+        superseded by provider_conformance_registration, which registers an import
+        cell and creates a real Operation
+      assertions:
+      - twelve_workloads_ready_at_both_samples
+      - no_additional_restarts_in_60_seconds
+      - provider_health_200
+      - anonymous_execution_401
+      - portal_login_200
+      - secret_registration_201
+      - aes_gcm_secret_record_present
+      - import_rejected_503
+      - no_operation_created
+    production_ha:
+      status: not_run
   ubuntu_startup_host_cli_and_dependencies:
-    unit: {status: passed, command: "go test -race ./... -count=1", module: cmd/hnbctl}
-    db_integration: {status: not_run}
+    unit:
+      status: passed
+      command: go test -race ./... -count=1
+      module: cmd/hnbctl
+    db_integration:
+      status: not_run
     real_e2e:
       status: passed
-      run_id: "ubuntu-startup-host-test-20261013"
-      report: "reports/20261013-ubuntu-startup-host-test.md"
-      environment: "106.75.34.133; Ubuntu 24.04, 2 vCPU/3913Mi/18.33Gi root filesystem; online distro dependency installation"
-      scope: "hnbctl actual-host smoke/rejection paths and dependency-only reboot/backup/restore; platform Startup composition has a separate retained report"
-      assertions: [uploaded_cli_digest_matches, cli_draft_generation, incomplete_config_rejected, actual_disk_capacity_rejected, hypothetical_40gi_control_passed, verify_scoped_check_counts_fixed_and_retested, boot_id_changed, three_pg_databases_persisted, jetstream_message_persisted, backup_hashes_verified, pg_restore_into_new_databases, cross_owner_table_read_denied, loopback_only_dependency_listeners]
-    production_ha: {status: not_run}
+      run_id: ubuntu-startup-host-test-20261013
+      report: reports/20261013-ubuntu-startup-host-test.md
+      environment: 106.75.34.133; Ubuntu 24.04, 2 vCPU/3913Mi/18.33Gi root filesystem;
+        online distro dependency installation
+      scope: hnbctl actual-host smoke/rejection paths and dependency-only reboot/backup/restore;
+        platform Startup composition has a separate retained report
+      assertions:
+      - uploaded_cli_digest_matches
+      - cli_draft_generation
+      - incomplete_config_rejected
+      - actual_disk_capacity_rejected
+      - hypothetical_40gi_control_passed
+      - verify_scoped_check_counts_fixed_and_retested
+      - boot_id_changed
+      - three_pg_databases_persisted
+      - jetstream_message_persisted
+      - backup_hashes_verified
+      - pg_restore_into_new_databases
+      - cross_owner_table_read_denied
+      - loopback_only_dependency_listeners
+    production_ha:
+      status: not_run
   startup_platform_deployment:
-    unit: {status: passed, command: "python3 -m unittest test_candidate_components test_profiles", directory: deploy/charts/hnb, assertions: [47_chart_and_capacity_tests_passed]}
-    db_integration: {status: not_run}
+    unit:
+      status: passed
+      command: python3 -m unittest test_candidate_components test_profiles
+      directory: deploy/charts/hnb
+      assertions:
+      - 47_chart_and_capacity_tests_passed
+    db_integration:
+      status: not_run
     real_e2e:
       status: passed
-      run_id: "ubuntu-startup-composition-20261013"
-      report: "reports/20261013-startup-composition-deploy.md"
-      artifacts: "reports/20261013-startup-composition-fixed-artifacts.json"
-      environment: "106.75.34.133; Ubuntu 24.04, 2 vCPU/3914Mi/18.33Gi root filesystem; single-node K3s v1.36.5+k3s1"
-      scope: "Startup 10-workload small-data composition with current Chart, locally built digest-pinned evaluation images and host-generated identity/TLS; not complete hnbctl installation, Minimal, offline release, real Operation/Agent or HA certification"
-      assertions: [current_chart_render_applied, ten_workloads_ready, secret_modes_0440, portal_proxy_login_token_issued, anonymous_request_401, unauthorized_route_403, boot_id_changed, ten_workloads_recovered_after_reboot, workspace_and_tenant_data_hashes_unchanged]
-    production_ha: {status: not_run}
+      run_id: ubuntu-startup-composition-20261013
+      report: reports/20261013-startup-composition-deploy.md
+      artifacts: reports/20261013-startup-composition-fixed-artifacts.json
+      environment: 106.75.34.133; Ubuntu 24.04, 2 vCPU/3914Mi/18.33Gi root filesystem;
+        single-node K3s v1.36.5+k3s1
+      scope: Startup 10-workload small-data composition with current Chart, locally
+        built digest-pinned evaluation images and host-generated identity/TLS; not
+        complete hnbctl installation, Minimal, offline release, real Operation/Agent
+        or HA certification
+      assertions:
+      - current_chart_render_applied
+      - ten_workloads_ready
+      - secret_modes_0440
+      - portal_proxy_login_token_issued
+      - anonymous_request_401
+      - unauthorized_route_403
+      - boot_id_changed
+      - ten_workloads_recovered_after_reboot
+      - workspace_and_tenant_data_hashes_unchanged
+    production_ha:
+      status: not_run
   startup_dependency_reliability:
-    unit: {status: passed, command: "go test -race ./...", modules: [pkg/db, pkg/messaging, cmd/hnbctl]}
-    db_integration: {status: not_run}
+    unit:
+      status: passed
+      command: go test -race ./...
+      modules:
+      - pkg/db
+      - pkg/messaging
+      - cmd/hnbctl
+    db_integration:
+      status: not_run
     real_e2e:
       status: passed
-      run_id: "ubuntu-startup-priority-20261013"
-      report: "reports/20261013-startup-priority-optimization.md"
-      artifacts: "reports/20261013-startup-priority-artifacts.json"
-      environment: "106.75.34.133; Ubuntu 24.04; 2 vCPU/3914Mi; existing single-node K3s v1.36.5+k3s1"
-      scope: "Startup Secret references, health probes, PG/NATS outage/recovery and host reboot; locked candidate rendering only, not clean-host install or complete Minimal/Operation/Agent certification"
-      assertions: [database_credentials_are_secret_refs, five_core_health_endpoints_ready, dependency_outages_drop_readiness_not_liveness, no_core_restart_during_dependency_outages, automatic_dependency_recovery, boot_id_changed, one_container_restart_per_host_reboot, portal_login_and_data_hashes_preserved]
-    production_ha: {status: not_run}
+      run_id: ubuntu-startup-priority-20261013
+      report: reports/20261013-startup-priority-optimization.md
+      artifacts: reports/20261013-startup-priority-artifacts.json
+      environment: 106.75.34.133; Ubuntu 24.04; 2 vCPU/3914Mi; existing single-node
+        K3s v1.36.5+k3s1
+      scope: Startup Secret references, health probes, PG/NATS outage/recovery and
+        host reboot; locked candidate rendering only, not clean-host install or complete
+        Minimal/Operation/Agent certification
+      assertions:
+      - database_credentials_are_secret_refs
+      - five_core_health_endpoints_ready
+      - dependency_outages_drop_readiness_not_liveness
+      - no_core_restart_during_dependency_outages
+      - automatic_dependency_recovery
+      - boot_id_changed
+      - one_container_restart_per_host_reboot
+      - portal_login_and_data_hashes_preserved
+    production_ha:
+      status: not_run
   startup_capacity_under_load:
-    unit: {status: not_run}
-    db_integration: {status: not_run}
+    unit:
+      status: not_run
+    db_integration:
+      status: not_run
     real_e2e:
       status: partial
-      run_id: "ubuntu-startup-capacity-20261013"
-      report: "reports/20261013-startup-capacity-under-load.md"
-      artifacts: "reports/20261013-startup-capacity-under-load.json (sha256:c433630c63c636d4e4e42dad4ca33984631e27bd405c6d56cc0a69cfc2800d02), reports/20261013-startup-capacity-under-load.py (sha256:8d5f75d9be050e71840ec72a305fce8abfaad9541d19fccadbb61dc2b3dd4ca7)"
-      base_commit: "c23f6e4128e92d7a9457807dce5b10e0b0704e73 (uncommitted working-tree changes; commit alone does not identify the source)"
-      environment: "106.75.34.133; Ubuntu 24.04; 2 vCPU/3914Mi/18.33Gi; single-node K3s v1.36.5+k3s1; load generator on the same host"
-      scope: "Startup 10-workload composition under a login+workspaces+tenants read mix at 1/2/4/8/16 concurrent workers; per-pod cgroup CPU/memory, apiserver livez/readyz and PostgreSQL session counts; not a production capacity certification, not write/upload/Operation/Agent/HA/offline, generator competes for the same 2 vCPU"
-      assertions: [ten_workloads_running_after_the_run, apiserver_livez_and_readyz_204_in_every_sampled_scenario, throughput_between_118_and_150_ops_per_second, login_p99_stays_below_400ms_at_16_workers, postgresql_and_apiserver_have_the_highest_cpu_share, memory_headroom_keeps_2738_mib_available_at_peak, postgresql_session_rows_peak_at_27_with_max_connections_unchecked]
-      limitations: ["component CPU peaks are sampled at different instants and cannot be summed", "fixed 2s CPU normalization overstates precision because the sampling loop exceeds 2s", "pg_stat_activity counts idle and system sessions rather than active connections", "percentiles cover successful requests only and 429 is counted separately", "restart counts for all pods were not retained, so no claim is made about restarts during the run"]
-    production_ha: {status: not_run}
+      run_id: ubuntu-startup-capacity-20261013
+      report: reports/20261013-startup-capacity-under-load.md
+      artifacts: reports/20261013-startup-capacity-under-load.json (sha256:c433630c63c636d4e4e42dad4ca33984631e27bd405c6d56cc0a69cfc2800d02),
+        reports/20261013-startup-capacity-under-load.py (sha256:8d5f75d9be050e71840ec72a305fce8abfaad9541d19fccadbb61dc2b3dd4ca7)
+      base_commit: c23f6e4128e92d7a9457807dce5b10e0b0704e73 (uncommitted working-tree
+        changes; commit alone does not identify the source)
+      environment: 106.75.34.133; Ubuntu 24.04; 2 vCPU/3914Mi/18.33Gi; single-node
+        K3s v1.36.5+k3s1; load generator on the same host
+      scope: Startup 10-workload composition under a login+workspaces+tenants read
+        mix at 1/2/4/8/16 concurrent workers; per-pod cgroup CPU/memory, apiserver
+        livez/readyz and PostgreSQL session counts; not a production capacity certification,
+        not write/upload/Operation/Agent/HA/offline, generator competes for the same
+        2 vCPU
+      assertions:
+      - ten_workloads_running_after_the_run
+      - apiserver_livez_and_readyz_204_in_every_sampled_scenario
+      - throughput_between_118_and_150_ops_per_second
+      - login_p99_stays_below_400ms_at_16_workers
+      - postgresql_and_apiserver_have_the_highest_cpu_share
+      - memory_headroom_keeps_2738_mib_available_at_peak
+      - postgresql_session_rows_peak_at_27_with_max_connections_unchecked
+      limitations:
+      - component CPU peaks are sampled at different instants and cannot be summed
+      - fixed 2s CPU normalization overstates precision because the sampling loop
+        exceeds 2s
+      - pg_stat_activity counts idle and system sessions rather than active connections
+      - percentiles cover successful requests only and 429 is counted separately
+      - restart counts for all pods were not retained, so no claim is made about restarts
+        during the run
+    production_ha:
+      status: not_run
   ubuntu_dependency_persistence_restore:
-    unit: {status: not_run}
-    db_integration: {status: not_run}
+    unit:
+      status: not_run
+    db_integration:
+      status: not_run
     real_e2e:
       status: passed
-      run_id: "ubuntu-dependency-drill-20261012"
-      report: "reports/20261012-ubuntu-dependency-drill.md"
-      environment: "Ubuntu 24.04, 2 vCPU/4 GiB/19 GiB, PostgreSQL 16.15, NATS 2.10.7; online package installation"
-      scope: "Dependency-only experiment: dedicated test databases, JetStream file stream and synthetic identity/KMS bytes; no HNB platform or offline certification"
-      assertions: [node_probe_snapshot_unchanged, boot_id_changed, three_pg_databases_persisted, jetstream_message_persisted, backup_hashes_verified, pg_restore_into_new_databases, quiesced_jetstream_store_restore, synthetic_material_digest_match, cross_owner_table_read_denied]
-    production_ha: {status: not_run}
+      run_id: ubuntu-dependency-drill-20261012
+      report: reports/20261012-ubuntu-dependency-drill.md
+      environment: Ubuntu 24.04, 2 vCPU/4 GiB/19 GiB, PostgreSQL 16.15, NATS 2.10.7;
+        online package installation
+      scope: 'Dependency-only experiment: dedicated test databases, JetStream file
+        stream and synthetic identity/KMS bytes; no HNB platform or offline certification'
+      assertions:
+      - node_probe_snapshot_unchanged
+      - boot_id_changed
+      - three_pg_databases_persisted
+      - jetstream_message_persisted
+      - backup_hashes_verified
+      - pg_restore_into_new_databases
+      - quiesced_jetstream_store_restore
+      - synthetic_material_digest_match
+      - cross_owner_table_read_denied
+    production_ha:
+      status: not_run
   kubernetes_import:
-    unit: {status: not_run, command: "go test ./internal/provider -count=1", module: cmd/runtime-target-lifecycle-provider}
-    db_integration: {status: not_run}
-    real_e2e: {status: partial, note: "Historical import smoke succeeded, but full API/admission/Agent and retained report are missing."}
-    production_ha: {status: not_run}
+    unit:
+      status: not_run
+      command: go test ./internal/provider -count=1
+      module: cmd/runtime-target-lifecycle-provider
+    db_integration:
+      status: not_run
+    real_e2e:
+      status: partial
+      note: Historical import smoke succeeded, but full API/admission/Agent and retained
+        report are missing.
+    production_ha:
+      status: not_run
   kubernetes_ssh_create:
-    unit: {status: passed, command: "go test ./internal/provision ./internal/provider -count=1", module: cmd/runtime-target-lifecycle-provider}
+    unit:
+      status: passed
+      command: go test ./internal/provision ./internal/provider -count=1
+      module: cmd/runtime-target-lifecycle-provider
     db_integration:
       status: passed
-      run_id: "2026-10-10-mig-101"
-      command: "MIGRATION_FROM=001 MIGRATION_TO=101 migrate.sh on postgres:16; StoreKubeconfig INSERT verified (secret_ref NOT NULL satisfied, ON CONFLICT version 1->2)"
-      environment: "temp postgres:16 container"
-      assertions: [migrations_001_101_apply, uq_secret_references_admission_backs_on_conflict, version_bump_on_conflict]
+      run_id: 2026-10-10-mig-101
+      command: MIGRATION_FROM=001 MIGRATION_TO=101 migrate.sh on postgres:16; StoreKubeconfig
+        INSERT verified (secret_ref NOT NULL satisfied, ON CONFLICT version 1->2)
+      environment: temp postgres:16 container
+      assertions:
+      - migrations_001_101_apply
+      - uq_secret_references_admission_backs_on_conflict
+      - version_bump_on_conflict
     real_e2e:
       status: passed
-      run_id: "hnb-provider-ssh-rocky10-20261011"
-      report: "reports/20261011-provider-ssh-rocky10.md"
+      run_id: hnb-provider-ssh-rocky10-20261011
+      report: reports/20261011-provider-ssh-rocky10.md
       os_matrix:
         rocky_linux_10_1:
           status: passed
-          report: "reports/20261011-provider-ssh-rocky10.md"
-          scope: "Single control-plane plus worker, root SSH, cross-node network"
+          report: reports/20261011-provider-ssh-rocky10.md
+          scope: Single control-plane plus worker, root SSH, cross-node network
         ubuntu_24_04:
           status: passed
-          report: "reports/20261011-provider-ssh-ubuntu2404.md"
-          scope: "Single control-plane, ubuntu SSH with passwordless sudo, clean Kubernetes rebuild with cached packages/images, same-node Pod/Service/DNS"
-      environment: "Two cloud VMs, Rocky Linux 10.1, kernel 6.12, containerd 2.2.7, cgroup v2, no swap; preinstalled tooling/cached images for final clean Kubernetes rebuild"
-      assertions: [real_provider_provision, api_readyz, node_count_2, nodes_ready, worker_join, coredns_rollout, cilium_rollout, encrypted_kubeconfig_store_and_resolve, secret_version_increment, cross_node_pod_http, clusterip_service, dns_resolution]
-      notes: "Scope is Provision()+RealSSH+PG/KMS bridge, not northbound API/admission/operation/Agent E2E. Cilium 1.20.1 replaces kube-proxy; API endpoint is private 10.9.31.180:6443. Public API reachability was not accepted. Historical manual-readiness report remains retained."
-    production_ha: {status: blocked, reason: "Multi-control-plane SSH bootstrap is explicitly unsupported."}
+          report: reports/20261011-provider-ssh-ubuntu2404.md
+          scope: Single control-plane, ubuntu SSH with passwordless sudo, clean Kubernetes
+            rebuild with cached packages/images, same-node Pod/Service/DNS
+      environment: Two cloud VMs, Rocky Linux 10.1, kernel 6.12, containerd 2.2.7,
+        cgroup v2, no swap; preinstalled tooling/cached images for final clean Kubernetes
+        rebuild
+      assertions:
+      - real_provider_provision
+      - api_readyz
+      - node_count_2
+      - nodes_ready
+      - worker_join
+      - coredns_rollout
+      - cilium_rollout
+      - encrypted_kubeconfig_store_and_resolve
+      - secret_version_increment
+      - cross_node_pod_http
+      - clusterip_service
+      - dns_resolution
+      notes: Scope is Provision()+RealSSH+PG/KMS bridge, not northbound API/admission/operation/Agent
+        E2E. Cilium 1.20.1 replaces kube-proxy; API endpoint is private 10.9.31.180:6443.
+        Public API reachability was not accepted. Historical manual-readiness report
+        remains retained.
+    production_ha:
+      status: blocked
+      reason: Multi-control-plane SSH bootstrap is explicitly unsupported.
   kubernetes_capi_create:
-    unit: {status: not_run, note: "Old manifest/stub tests do not certify CAPI contract compatibility."}
-    db_integration: {status: not_run}
-    real_e2e: {status: blocked, reason: "Dedicated infrastructure CRDs/controllers and validated CAPI BOM not delivered; mixed SSH+CAPI execution disabled."}
-    production_ha: {status: not_run}
+    unit:
+      status: not_run
+      note: Old manifest/stub tests do not certify CAPI contract compatibility.
+    db_integration:
+      status: not_run
+    real_e2e:
+      status: blocked
+      reason: Dedicated infrastructure CRDs/controllers and validated CAPI BOM not
+        delivered; mixed SSH+CAPI execution disabled.
+    production_ha:
+      status: not_run
   kubernetes_offline_install:
-    unit: {status: not_run}
-    db_integration: {status: not_run}
-    real_e2e: {status: blocked, reason: "No digest-pinned offline bundle and disconnected-install report."}
-    production_ha: {status: not_run}
+    unit:
+      status: not_run
+    db_integration:
+      status: not_run
+    real_e2e:
+      status: blocked
+      reason: No digest-pinned offline bundle and disconnected-install report.
+    production_ha:
+      status: not_run
   operation_terminal_projection:
-    unit: {status: not_run}
-    db_integration: {status: not_run, command: "go test ./internal/store -run TestRuntimeTargetLifecycle -count=1 -v", module: cmd/operation-worker}
-    real_e2e: {status: not_run}
-    production_ha: {status: not_run}
+    unit:
+      status: not_run
+    db_integration:
+      status: not_run
+      command: go test ./internal/store -run TestRuntimeTargetLifecycle -count=1 -v
+      module: cmd/operation-worker
+    real_e2e:
+      status: not_run
+    production_ha:
+      status: not_run
   helm_plugin_lifecycle:
-    unit: {status: not_run}
-    db_integration: {status: not_run}
-    real_e2e: {status: partial, note: "Historical minimal ConfigMap chart smoke; real plugin upgrade/rollback matrix not accepted."}
-    production_ha: {status: not_run}
+    unit:
+      status: not_run
+    db_integration:
+      status: not_run
+    real_e2e:
+      status: partial
+      note: Historical minimal ConfigMap chart smoke; real plugin upgrade/rollback
+        matrix not accepted.
+    production_ha:
+      status: not_run
   gslb_business_failover:
-    unit: {status: not_run}
-    db_integration: {status: not_run}
-    real_e2e: {status: blocked, reason: "DNS propagation and business traffic failover evidence missing."}
-    production_ha: {status: not_run}
+    unit:
+      status: not_run
+    db_integration:
+      status: not_run
+    real_e2e:
+      status: blocked
+      reason: DNS propagation and business traffic failover evidence missing.
+    production_ha:
+      status: not_run
+  hnb_incluster_ha_incluster_ha_20261113:
+    real_e2e:
+      status: passed
+      run_id: 20261113-incluster-ha
+      report: reports/20261113-incluster-ha-failover.md
+      environment: 3 control-plane + worker cloud hosts; Kubernetes 1.36.6; CloudNativePG
+        1.24.1 + PostgreSQL 16.6; NATS 2.11.1; HLVM TopoLVM
+      scope: LiteHA in-cluster-ha data-plane migration and failure drills; committed-row
+        RPO and measured RTO; not production capacity or cross-AZ guarantee
+      assertions:
+      - cnpg_3_instances_ready
+      - jetstream_3_nodes_ready
+      - pg_primary_failover_within_15_851_ms
+      - committed_ha_probe_row_preserved
+      - nats_node_failover_within_12_523_ms
+      - hnb_public_login_200_after_failovers
+      - hnbctl_upgrade_execute_succeeded
+      - target_fresh_after_agent_reenrollment
+    production_ha:
+      status: partial
+      reason: "3\xD72C/4GiB lab; no cross-AZ capacity, etcd failure or business SLO/RPO\
+        \ certification"
+  hnb_gateway_public_entry_20261113:
+    real_e2e:
+      status: passed
+      run_id: 20261113-gateway-public
+      report: reports/20261113-gateway-portal-hlvm-closure.md
+      environment: Traefik 3.7.18, Gateway API 1.6.3, public 80/443 hostPort; Portal
+        catch-all Ingress; HNB HTTPRoute
+      scope: public Portal HTTP/HTTPS probe and HNB provider-managed HTTPRoute deploy;
+        self-signed/default TLS, no trusted public DNS
+      assertions:
+      - traefik_gatewayclass_accepted
+      - gateway_programmed
+      - portal_public_http_200
+      - portal_public_https_200
+      - portal_login_200
+      - hnb_deploy_service_httproute_succeeded
+      - public_httproute_200
+    production_ha:
+      status: not_run
+  hnb_portal_delivery_seed_20261113:
+    real_e2e:
+      status: passed
+      run_id: 20261113-portal-seed
+      report: reports/20261113-gateway-portal-hlvm-closure.md
+      scope: migration 109 seeds console route/navigation and advances navigation
+        version; applied to cloud and recorded in migration ledger
+      assertions:
+      - migration_109_applied
+      - console_route_present
+      - navigation_items_zh_en_present
+      - navigation_version_advanced
+    production_ha:
+      status: not_run
+  hlvm_collector_smart_20261113:
+    real_e2e:
+      status: passed
+      run_id: 20261113-hlvm-collector
+      report: reports/20261113-gateway-portal-hlvm-closure.md
+      scope: three vdc NodeDisks and collectors; metrics endpoint and lifecycle; virtio
+        SMART values unavailable
+      assertions:
+      - three_collector_pods_ready
+      - collector_metrics_heartbeat
+      - capacity_42949672960
+      - smart_health_fallback_0
+      - vdb_excluded_from_device_plugin
+    production_ha:
+      status: not_run
+  hnb_0_1_10_upgrade_20261113:
+    real_e2e:
+      status: passed
+      run_id: 35d5a7d65b93924285e1cae2e46eb31b
+      report: reports/20261113-incluster-ha-failover.md
+      scope: hnbctl Minimal->LiteHA in-cluster-ha execute; preflight/backup/data-plane-rebacking/database-migration/platform-release/platform-verified
+        all succeeded
+      assertions:
+      - plan_authorized
+      - upgrade_run_succeeded
+      - migration_109_in_lock_and_ledger
+      - hnb_34_running
+      - target_fresh
+    production_ha:
+      status: partial
+      reason: lab upgrade only; no non-implementer clean install or production maintenance
+        window
+  s2_independent_target_0_1_10_20261113:
+    real_e2e:
+      status: passed
+      run_id: efb1a9c2-61c7-4b74-8162-129a43e0fb9c
+      report: reports/20261113-independent-target-0.1.10.md
+      environment: HNB 0.1.10 LiteHA on three cloud hosts; independent kind hnb-s4-target
+        v1.36.4/1 node; WSL reverse SSH/socat kubeconfig
+      scope: formal ImportRuntimeTarget, independent target Agent, FRESH observation;
+        lab reverse tunnel; tunnel reconnect and S3 full journey not included
+      assertions:
+      - provider_manifest_registered
+      - signed_conformance_production_ready
+      - import_operation_succeeded
+      - independent_target_created
+      - agent_session_generation_1
+      - read_model_fresh
+      - node_count_1
+    production_ha:
+      status: not_run
+  edge_karmada_la_20261113:
+    real_e2e:
+      status: partial
+      run_id: 20261113-edge-karmada-la
+      report: reports/20261113-edge-karmada-la.md
+      artifacts: reports/20261113-edge-karmada-la.json
+      environment: Los Angeles edge 165.154.162.78 (Ubuntu 24.04, 2C/2GB, k3s v1.36.4+k3s1);
+        three-host HNB 0.1.10 management cluster; Karmada v1.18.2 in karmada-system
+      scope: hnb-ext cleanup with external PG/NATS preserved; HNB KubernetesTarget
+        imported and FRESH; Karmada Pull member edge-165-pull Ready and pull-app running;
+        karmada-provider deployed with NATS mTLS/account, create/update PropagationPolicy,
+        immutable-label preservation and member-status producer; one kubernetes-provider
+        routed HNB application deploy/delete to host and edge via target_id
+      assertions:
+      - hnb_ext_namespace_removed
+      - external_postgresql_nats_preserved
+      - hnb_system_36_running
+      - cnpg_3_instances_ready
+      - nats_3_nodes_ready
+      - edge_k3s_ready
+      - edge_target_import_operation_committed
+      - edge_agent_enrollment_and_tunnel_connected
+      - edge_target_fresh
+      - karmada_control_plane_ready
+      - karmada_pull_member_ready
+      - karmada_pull_workload_running
+      - karmada_bootstrap_rbac_completed
+      - karmada_pull_bootstrap_rbac_script
+      - karmada_provider_deployed
+      - karmada_provider_nats_tls
+      - karmada_provider_create_and_update_propagation
+      - karmada_provider_preserves_immutable_policy_label
+      - hnb_application_deployed_to_edge
+      - hnb_application_service_deployed_to_edge
+      - multi_target_provider_routing
+      - multi_target_host_deploy
+      - multi_target_edge_deploy
+      - multi_target_host_delete
+      - multi_target_edge_delete
+      - kubernetes_provider_chart_target_routing_tested
+      - edge_target_namespace_scoped_rbac
+      - kubernetes_provider_target_kubeconfig_hot_reload
+      - tenant_scoped_kubeconfig_provider_e2e
+      - hnb_tenant_b_normal_login
+      - hnb_tenant_b_service_identity
+      - hnb_tenant_b_application_deployed_to_edge
+      - tenant_admin_tenant_scope
+      - automatic_bootstrap_refresher
+      - operation_worker_restart_without_manual_refresh
+      - tenant_b_independent_target
+      - tenant_b_independent_target_fresh
+      - tenant_b_independent_target_deploy
+      - tenant_b_lifecycle_identity
+      - tenant_b_alias_decommissioned
+      - real_harbor_tls_ctr_pull
+      - real_harbor_tls_kubelet_pull
+      - long_tenant_import_idempotency_bounded
+      - nats_stream_replicas_three
+      - nats_all_servers_publish
+      - nats_node_failure_leader_election
+      - nats_post_failover_publish
+      - nats_quorum_loss_publish_rejected
+      - nats_quorum_restore_resumes_publish
+      - nats_soak_2000_published_consumed
+      - karmada_provider_chart_nats_tls_tested
+      - service_identity_idle_warmup
+      - provider_token_refresh_script
+      - operation_worker_restart_with_fresh_bootstrap
+      notes: Pull is lab-only and depends on manual bootstrap RBAC, hostNetwork agent
+        and a host-local Karmada forward; multi-target routing is lab-level through one
+        provider with namespace-scoped target credentials, hot-reloaded kubeconfigs and provider-level tenant routing; tenant B now completes normal HNB login, tenant-scoped
+        provider/lifecycle service identities and HNB API deploy to hnb-app-b; an independent kind target 31fa5459… has enrollment, agent FRESH and deploy evidence, while the old edge alias is archived; management nodes also pulled demo-nginx:1.27-alpine from a single-node real Harbor TLS endpoint through a lab tunnel (skip_verify, public project); production control-plane HA, Harbor HA and trusted certs, production bootstrap secret
+        management, production tenant target onboarding, NATS multi-node failure/soak,
+        external backing failover and offline autonomy are not asserted; KARMADA is replicas=3, all three NATS
+        servers publish, a single nats-0 leader deletion recovered, a 1/3 quorum
+        loss rejected publishes then resumed after restore, and a 2000-message
+        replicas=3 soak was fully consumed; 2GB edge is not a production profile
+    production_ha:
+      status: blocked

@@ -15,6 +15,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const platformTenantID = "default"
+
 type TenantAdminHandler struct {
 	service    *tenantapp.Service
 	harborURL  string
@@ -85,11 +87,25 @@ func (h *TenantAdminHandler) deleteHarborProject(name string) error {
 }
 
 func (h *TenantAdminHandler) ListTenants(w http.ResponseWriter, r *http.Request) {
+	trusted, ok := iam.TrustedContextFrom(r.Context())
+	if !ok {
+		response.Unauthorized(w, "trusted context required")
+		return
+	}
 	page, pageSize := parsePagination(r)
 	tenants, err := h.service.ListTenants(r.Context())
 	if err != nil {
 		response.InternalError(w, err.Error())
 		return
+	}
+	if trusted.TenantID != platformTenantID {
+		visible := tenants[:0]
+		for _, tenant := range tenants {
+			if tenant.ID == trusted.TenantID {
+				visible = append(visible, tenant)
+			}
+		}
+		tenants = visible
 	}
 	total := len(tenants)
 	start := (page - 1) * pageSize
@@ -104,6 +120,15 @@ func (h *TenantAdminHandler) ListTenants(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *TenantAdminHandler) CreateTenant(w http.ResponseWriter, r *http.Request) {
+	trusted, ok := iam.TrustedContextFrom(r.Context())
+	if !ok {
+		response.Unauthorized(w, "trusted context required")
+		return
+	}
+	if trusted.TenantID != platformTenantID {
+		response.Error(w, http.StatusForbidden, 40300, "platform tenant required")
+		return
+	}
 	var req struct {
 		Name        string     `json:"name"`
 		DisplayName string     `json:"display_name,omitempty"`
@@ -134,8 +159,17 @@ func (h *TenantAdminHandler) CreateTenant(w http.ResponseWriter, r *http.Request
 	response.Created(w, tenant)
 }
 
+func (h *TenantAdminHandler) allowTenant(r *http.Request, tenantID string) bool {
+	trusted, ok := iam.TrustedContextFrom(r.Context())
+	return ok && (trusted.TenantID == platformTenantID || trusted.TenantID == tenantID)
+}
+
 func (h *TenantAdminHandler) GetTenant(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !h.allowTenant(r, id) {
+		response.NotFound(w, "tenant not found")
+		return
+	}
 	tenant, err := h.service.GetTenant(r.Context(), id)
 	if err != nil {
 		response.NotFound(w, "tenant not found")
@@ -146,6 +180,10 @@ func (h *TenantAdminHandler) GetTenant(w http.ResponseWriter, r *http.Request) {
 
 func (h *TenantAdminHandler) UpdateTenant(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !h.allowTenant(r, id) {
+		response.NotFound(w, "tenant not found")
+		return
+	}
 	var req struct {
 		DisplayName string `json:"display_name,omitempty"`
 		Status      string `json:"status,omitempty"`
@@ -173,6 +211,10 @@ func (h *TenantAdminHandler) UpdateTenant(w http.ResponseWriter, r *http.Request
 
 func (h *TenantAdminHandler) DeleteTenant(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !h.allowTenant(r, id) {
+		response.NotFound(w, "tenant not found")
+		return
+	}
 	tenant, err := h.service.GetTenant(r.Context(), id)
 	if err != nil {
 		response.NotFound(w, "tenant not found")
@@ -192,6 +234,10 @@ func (h *TenantAdminHandler) DeleteTenant(w http.ResponseWriter, r *http.Request
 
 func (h *TenantAdminHandler) ListTenantWorkspaces(w http.ResponseWriter, r *http.Request) {
 	tenantID := r.PathValue("id")
+	if !h.allowTenant(r, tenantID) {
+		response.NotFound(w, "tenant not found")
+		return
+	}
 	workspaces, err := h.service.ListWorkspaces(r.Context(), tenantID)
 	if err != nil {
 		response.InternalError(w, err.Error())
@@ -202,6 +248,10 @@ func (h *TenantAdminHandler) ListTenantWorkspaces(w http.ResponseWriter, r *http
 
 func (h *TenantAdminHandler) GetTenantQuota(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !h.allowTenant(r, id) {
+		response.NotFound(w, "tenant not found")
+		return
+	}
 	quota, err := h.service.GetTenantQuota(r.Context(), id)
 	if err != nil {
 		response.NotFound(w, "tenant not found")
@@ -212,6 +262,10 @@ func (h *TenantAdminHandler) GetTenantQuota(w http.ResponseWriter, r *http.Reque
 
 func (h *TenantAdminHandler) UpdateTenantQuota(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !h.allowTenant(r, id) {
+		response.NotFound(w, "tenant not found")
+		return
+	}
 	var req core.Quota
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.BadRequest(w, "invalid body")
@@ -226,6 +280,10 @@ func (h *TenantAdminHandler) UpdateTenantQuota(w http.ResponseWriter, r *http.Re
 
 func (h *TenantAdminHandler) ListTenantClusterAllocations(w http.ResponseWriter, r *http.Request) {
 	tenantID := r.PathValue("id")
+	if !h.allowTenant(r, tenantID) {
+		response.NotFound(w, "tenant not found")
+		return
+	}
 	allocations, err := h.service.ListTenantClusterAllocations(r.Context(), tenantID)
 	if err != nil {
 		response.InternalError(w, err.Error())
@@ -248,6 +306,10 @@ func (h *TenantAdminHandler) ListTenantClusterAllocations(w http.ResponseWriter,
 
 func (h *TenantAdminHandler) UpsertTenantClusterAllocation(w http.ResponseWriter, r *http.Request) {
 	tenantID := r.PathValue("id")
+	if !h.allowTenant(r, tenantID) {
+		response.NotFound(w, "tenant not found")
+		return
+	}
 	clusterID := r.PathValue("cluster_id")
 	var req struct {
 		Quota            core.Quota `json:"quota"`
@@ -275,6 +337,10 @@ func (h *TenantAdminHandler) UpsertTenantClusterAllocation(w http.ResponseWriter
 }
 
 func (h *TenantAdminHandler) DeleteTenantClusterAllocation(w http.ResponseWriter, r *http.Request) {
+	if !h.allowTenant(r, r.PathValue("id")) {
+		response.NotFound(w, "tenant not found")
+		return
+	}
 	if err := h.service.DeleteTenantClusterAllocation(r.Context(), r.PathValue("id"), r.PathValue("cluster_id")); err != nil {
 		if err == sql.ErrNoRows {
 			response.NotFound(w, "tenant cluster allocation not found or still has namespaces")
@@ -377,6 +443,10 @@ func (h *TenantAdminHandler) ListWorkspaceClusters(w http.ResponseWriter, r *htt
 
 func (h *TenantAdminHandler) CreateTenantWorkspace(w http.ResponseWriter, r *http.Request) {
 	tenantID := r.PathValue("id")
+	if !h.allowTenant(r, tenantID) {
+		response.NotFound(w, "tenant not found")
+		return
+	}
 	var req struct {
 		Name        string `json:"name"`
 		DisplayName string `json:"display_name,omitempty"`

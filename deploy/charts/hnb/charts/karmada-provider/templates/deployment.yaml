@@ -15,6 +15,9 @@ spec:
       labels:
         app.kubernetes.io/name: {{ .Chart.Name }}
     spec:
+      {{- if not .Values.karmada.kubeconfigSecret }}
+      {{- fail "karmada-provider.karmada.kubeconfigSecret is required when the provider is enabled" }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: {{ .Values.runAsUser | default 65532 }}
@@ -29,6 +32,20 @@ spec:
             - name: NATS_URL
               value: {{ .Values.nats.url | default $.Values.global.nats.url }}
             {{- include "karmada-provider.natsAccountEnv" (dict "root" $ "component" .Values.nats) | nindent 12 }}
+            - name: NATS_STREAM_REPLICAS
+              value: {{ .Values.nats.streamReplicas | default 1 | quote }}
+            {{- if .Values.nats.existingClientTLSSecret }}
+            - name: NATS_CA_FILE
+              value: /var/run/hnb-nats/ca.crt
+            - name: NATS_CERT_FILE
+              value: /var/run/hnb-nats/tls.crt
+            - name: NATS_KEY_FILE
+              value: /var/run/hnb-nats/tls.key
+            {{- end }}
+            - name: KARMADA_KUBECONFIG
+              value: /etc/hnb-karmada/kubeconfig
+            - name: KARMADA_MEMBER_STATUS_INTERVAL
+              value: {{ .Values.karmada.memberStatusInterval | default "30s" | quote }}
             - name: DB_DSN
               {{- if .Values.db.existingSecret }}
               valueFrom:
@@ -44,6 +61,29 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
+            - name: karmada-kubeconfig
+              mountPath: /etc/hnb-karmada
+              readOnly: true
             {{- include "karmada-provider.natsAccountMounts" (dict "root" $ "component" .Values.nats) | nindent 12 }}
+            - name: NATS_STREAM_REPLICAS
+              value: {{ .Values.nats.streamReplicas | default 1 | quote }}
+            {{- if .Values.nats.existingClientTLSSecret }}
+            - name: nats-client-tls
+              mountPath: /var/run/hnb-nats
+              readOnly: true
+            {{- end }}
       volumes:
+        - name: karmada-kubeconfig
+          secret:
+            secretName: {{ .Values.karmada.kubeconfigSecret | quote }}
+            defaultMode: 0400
+            items:
+              - key: {{ .Values.karmada.kubeconfigKey | default "kubeconfig" | quote }}
+                path: kubeconfig
         {{- include "karmada-provider.natsAccountVolumes" (dict "root" $ "component" .Values.nats) | nindent 8 }}
+        {{- if .Values.nats.existingClientTLSSecret }}
+        - name: nats-client-tls
+          secret:
+            secretName: {{ .Values.nats.existingClientTLSSecret | quote }}
+            defaultMode: 0440
+        {{- end }}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lib/pq"
 
 	"github.com/F31/hnb/cmd/operation-worker/internal/engine"
@@ -547,6 +548,11 @@ func (s *OperationStore) commitStepResult(
 			return err
 		}
 	}
+	if result.Status == engine.StepSucceeded {
+		if err := dispatchDependentStepRequests(ctx, tx, op, stepID); err != nil {
+			return err
+		}
+	}
 	event.AggregateVersion = op.Version
 	if err := insertOutboxEvent(ctx, tx, event); err != nil {
 		return err
@@ -728,7 +734,7 @@ func recordApplicationVerification(ctx context.Context, tx *sql.Tx, op *engine.O
 	}
 	var (
 		targetID, releaseID, releaseVersion, resourceUID, pvcName string
-		revision, expectedGeneration, expectedRevision              int64
+		revision, expectedGeneration, expectedRevision            int64
 	)
 	err := tx.QueryRowContext(ctx, `
 		SELECT target_id::text, release_id, release_version, revision, resource_uid,
@@ -805,6 +811,122 @@ func recordApplicationVerification(ctx context.Context, tx *sql.Tx, op *engine.O
 	)
 	if err != nil {
 		return fmt.Errorf("record application verification: %w", err)
+	}
+	return writeBackApplicationBinding(ctx, tx, op, bindingID, generation, observationRevision)
+}
+
+func writeBackApplicationBinding(ctx context.Context, tx *sql.Tx, op *engine.Operation, bindingID string, generation, observationRevision int64) error {
+	var deployedUID string
+	if op.Status == engine.StatusSucceeded && string(op.Type) != "delete" {
+		if err := tx.QueryRowContext(ctx, `
+			SELECT COALESCE(step_output->>'uid','')
+			FROM operation_steps
+			WHERE operation_id = $1 AND status = 'succeeded' AND step_output ? 'uid'
+			ORDER BY completed_at ASC NULLS LAST, id
+			LIMIT 1`, op.ID).Scan(&deployedUID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("load deployed resource uid: %w", err)
+		}
+	}
+	status := applicationBindingStatus(op.Status, string(op.Type))
+	if status == "" {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE application_delivery_bindings
+		SET status = $3, operation_id = $4::uuid,
+		    resource_uid = COALESCE(NULLIF($5,''), resource_uid),
+		    observation_generation = $6, observation_revision = $7, updated_at = now()
+		WHERE id = $1::uuid AND tenant_id = $2`,
+		bindingID, op.TenantID, status, op.ID, deployedUID, generation, observationRevision,
+	); err != nil {
+		return fmt.Errorf("write back application binding: %w", err)
+	}
+	return nil
+}
+
+func applicationBindingStatus(status engine.OperationStatus, operationType string) string {
+	switch {
+	case status == engine.StatusFailed || status == engine.StatusCancelled:
+		return "Failed"
+	case status == engine.StatusSucceeded && operationType == "delete":
+		return "Deleted"
+	case status == engine.StatusSucceeded:
+		return "Deploying"
+	default:
+		return ""
+	}
+}
+
+// dispatchDependentStepRequests emits step-requested outbox commands for
+// pending steps whose dependencies have all succeeded. Without this a step
+// that depends on another step is never dispatched after its prerequisite
+// completes. The outbox unique key makes repeated dispatches idempotent.
+func dispatchDependentStepRequests(ctx context.Context, tx *sql.Tx, op *engine.Operation, completedStepID string) error {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT step.id, COALESCE(step.plan_step_id, ''), step.step_type,
+		       step.idempotency_key, step.version
+		FROM operation_steps AS step
+		WHERE step.operation_id = $1
+		  AND step.status = 'pending'
+		  AND step.id <> $2
+		  AND NOT EXISTS (
+			SELECT 1
+			FROM unnest(COALESCE(step.depends_on, '{}'::text[])) AS dep(plan_step_id)
+			LEFT JOIN operation_steps AS dependency
+			  ON dependency.operation_id = step.operation_id
+			 AND dependency.plan_step_id = dep.plan_step_id
+			WHERE dependency.status IS DISTINCT FROM 'succeeded'
+		  )`, op.ID, completedStepID)
+	if err != nil {
+		return fmt.Errorf("select dependent ready steps: %w", err)
+	}
+	defer rows.Close()
+
+	type readyStep struct {
+		id, planStepID, stepType, idempotencyKey string
+		version                                  int64
+	}
+	var ready []readyStep
+	for rows.Next() {
+		var st readyStep
+		if err := rows.Scan(&st.id, &st.planStepID, &st.stepType, &st.idempotencyKey, &st.version); err != nil {
+			return fmt.Errorf("scan dependent ready step: %w", err)
+		}
+		ready = append(ready, st)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate dependent ready steps: %w", err)
+	}
+
+	for _, st := range ready {
+		payload, err := json.Marshal(map[string]any{
+			"operationId":     op.ID,
+			"stepId":          st.id,
+			"stepType":        st.stepType,
+			"idempotencyKey":  st.idempotencyKey,
+			"expectedVersion": st.version,
+		})
+		if err != nil {
+			return fmt.Errorf("marshal step-requested payload: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO outbox_events (
+				message_id, message_type, schema_version, subject, occurred_at,
+				tenant_id, project_id, environment_id, actor_id,
+				correlation_id, idempotency_key,
+				aggregate_id, operation_id, step_id, expected_version, payload
+			) VALUES (
+				$1, $2, '1.0.0', $2, now(), $3, NULLIF($4, ''), NULLIF($5, ''),
+				'operation-worker', NULLIF($6, '')::uuid, $7, $8, NULLIF($9, '')::uuid,
+				NULLIF($10, '')::uuid, $11, $12
+			) ON CONFLICT (tenant_id, message_type, idempotency_key) DO NOTHING`,
+			uuid.NewString(), stepRequestedMessageType,
+			op.TenantID, op.ProjectID, op.EnvironmentID, op.CorrelationID,
+			st.idempotencyKey,
+			op.ID, op.ID, st.id, st.version, string(payload),
+		); err != nil {
+			return fmt.Errorf("insert dependent step-requested event: %w", err)
+		}
 	}
 	return nil
 }

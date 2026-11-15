@@ -166,7 +166,7 @@ export interface ClusterListParams {
  * Release 生命周期；集群 kind 由对应后端 change 扩展（Schema First 演进），
  * 前端先按统一信封提交，服务端按扩展契约接收并规划 ExecutionPlan。
  */
-export type ClusterIntentKind = GeneratedClusterIntentKind
+export type ClusterIntentKind = GeneratedClusterIntentKind | 'AddNodesRuntimeTarget' | 'ManageNode'
 
 /** 敏感凭据只使用 SecretReference，前端不得出现明文 kubeconfig/CloudCore 凭据 */
 export type SecretReference = GeneratedSecretReference
@@ -194,6 +194,19 @@ export interface ProvisionNodeSpec {
   labels?: Record<string, string>
 }
 
+/** AddNodesRuntimeTarget 的节点身份：name 同时是 SSH 地址与 kubelet 节点名。 */
+export interface AddNodeSpec {
+  name: string
+  role: 'worker'
+}
+
+/** replace 动作的 replacement 节点描述；name 同时是 SSH 地址。 */
+export interface NodeReplacement {
+  name: string
+  user?: string
+  port?: number
+}
+
 export interface RuntimeIntentSpec {
   targetKind: RuntimeIntentTargetKind
   displayName?: string
@@ -206,7 +219,7 @@ export interface RuntimeIntentSpec {
   targetId?: string
   expectedVersion?: number
   desiredVersion?: string
-  parameters?: Record<string, string | number | boolean | null | ProvisionNodeSpec[]>
+  parameters?: Record<string, string | number | boolean | null | ProvisionNodeSpec[] | AddNodeSpec[] | NodeReplacement>
   /** STALE challenge 非预选确认（KERNEL-019）；仅服务端下发 token 后回传 */
   riskConfirmation?: RiskConfirmation
 }

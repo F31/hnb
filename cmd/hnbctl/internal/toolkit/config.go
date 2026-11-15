@@ -23,6 +23,7 @@ const (
 
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 var sshUser = regexp.MustCompile(`^[a-z_][a-z0-9_-]*\$?$`)
+var imageRegistryPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)+$`)
 
 // databaseIdent matches a PostgreSQL identifier. It is deliberately not the
 // Kubernetes DNS rule: database and role names legitimately contain underscores
@@ -202,6 +203,15 @@ type InfraBacking struct {
 type ArtifactsConfig struct {
 	Mode       ArtifactMode `yaml:"mode" json:"mode"`
 	BundlePath string       `yaml:"bundlePath" json:"bundlePath,omitempty"`
+	// ImageRegistry rewrites every locked image repository to an internal
+	// registry while preserving the locked manifest digest. It is used by the
+	// offline/mirror functional test path; it does not authorize installation
+	// or air-gap certification.
+	ImageRegistry string `yaml:"imageRegistry,omitempty" json:"imageRegistry,omitempty"`
+	// ImagePullSecret is injected into every rendered workload pod template.
+	// It lets the private-registry route use a standard docker-registry Secret
+	// without duplicating chart wiring in every subchart.
+	ImagePullSecret string `yaml:"imagePullSecret,omitempty" json:"imagePullSecret,omitempty"`
 }
 
 type TimeoutConfig struct {
@@ -599,7 +609,40 @@ func (ac ArtifactsConfig) validate(preparing bool) []string {
 	if ac.Mode == ArtifactsMirror && !preparing {
 		problems = append(problems, "mirror mode is supported only for local prepare with an explicit --mirror-origin; installation source mappings are not implemented")
 	}
+	if ac.ImageRegistry != "" {
+		if ac.Mode != ArtifactsOffline && ac.Mode != ArtifactsMirror {
+			problems = append(problems, "artifacts.imageRegistry applies only to offline or mirror mode")
+		} else if !validImageRegistry(ac.ImageRegistry) {
+			problems = append(problems, "artifacts.imageRegistry must be a registry/repository base without a scheme, tag or digest")
+		}
+	}
+	if ac.ImagePullSecret != "" {
+		if ac.ImageRegistry == "" {
+			problems = append(problems, "artifacts.imagePullSecret requires artifacts.imageRegistry")
+		} else if !validName(ac.ImagePullSecret) {
+			problems = append(problems, "artifacts.imagePullSecret must be a valid Secret name")
+		}
+	}
 	return problems
+}
+
+// validImageRegistry accepts a lowercase registry/repository base such as
+// harbor.internal/hnb or harbor.internal/hnb-offline. It intentionally rejects
+// schemes, tags, digests, whitespace and empty path segments.
+func validImageRegistry(value string) bool {
+	if value == "" || strings.ContainsAny(value, " \t\r\n@") || strings.Contains(value, "://") || strings.HasSuffix(value, "/") {
+		return false
+	}
+	parts := strings.Split(value, "/")
+	if len(parts) < 2 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return imageRegistryPattern.MatchString(value)
 }
 
 func (tc TimeoutConfig) validate() []string {

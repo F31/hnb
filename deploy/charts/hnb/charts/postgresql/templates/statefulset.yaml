@@ -28,7 +28,7 @@ metadata:
     app.kubernetes.io/instance: {{ .Release.Name }}
 spec:
   instances: {{ .Values.instances | default 3 }}
-  imageName: {{ include "hnb.image" . }}
+  imageName: {{ $registry := .Values.global.imageRegistry | default "" }}{{ if $registry }}{{ $registry }}/{{ end }}{{ .Values.image.repository }}:{{ .Values.image.tag | default "16" }}@{{ required "postgresql.image.digest is required" .Values.image.digest }}
   superuserSecret:
     name: {{ required "postgresql.adminSecret is required" .Values.adminSecret }}
   storage:
@@ -42,12 +42,13 @@ spec:
       owner: {{ required "postgresql.adminUser is required" .Values.adminUser | quote }}
       secret:
         name: {{ required "postgresql.adminSecret is required" .Values.adminSecret }}
-      # Databases owned by the plane roles. Role passwords are supplied by the
-      # per-plane Secrets through managed.roles below (never rendered here).
-      postInitApplicationSQL:
+      # Create the login roles before the application database bootstrap. The
+      # roles have no password until spec.managed.roles reconciles the existing
+      # per-plane Secrets; this keeps credentials out of the rendered manifest.
+      postInitSQL:
         {{- range $name := list "platform" "market" "artifact" }}
         {{- $plane := index $planes $name }}
-        - "CREATE DATABASE {{ $plane.database }} OWNER {{ $plane.role }}"
+        - "CREATE ROLE {{ $plane.role }} LOGIN"
         {{- end }}
   managed:
     roles:
@@ -56,6 +57,7 @@ spec:
       - name: {{ $plane.role }}
         ensure: present
         login: true
+        createdb: true
         passwordSecret:
           name: {{ $plane.existingSecret }}
       {{- end }}
@@ -81,6 +83,73 @@ spec:
               - key: node-role.kubernetes.io/control-plane
                 operator: Exists
   {{- end }}
+---
+# A stable write endpoint named "postgresql" preserves the DSN contract used by
+# the bundled branch. CloudNativePG creates postgresql-rw/postgresql-ro; this
+# Service points the existing DSN at the current primary across failovers.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgresql
+  labels:
+    app.kubernetes.io/name: postgresql
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  selector:
+    cnpg.io/cluster: postgresql
+    cnpg.io/instanceRole: primary
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+# CloudNativePG's initdb phase runs before managed roles exist. This idempotent
+# Job converges each plane database using that plane's own login (CREATEDB is
+# granted by spec.managed.roles); no superuser password is rendered or stored.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgresql-bootstrap-dbs-v1
+  labels:
+    app.kubernetes.io/name: postgresql
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  backoffLimit: 60
+  activeDeadlineSeconds: 600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: psql
+          image: {{ $registry := .Values.global.imageRegistry | default "" }}{{ if $registry }}{{ $registry }}/{{ end }}{{ .Values.image.repository }}:{{ .Values.image.tag | default "16" }}@{{ required "postgresql.image.digest is required" .Values.image.digest }}
+          imagePullPolicy: {{ include "hnb.imagePullPolicy" . }}
+          command: ["/bin/bash", "-ec"]
+          args:
+            - |
+              {{- range $name := list "platform" "market" "artifact" }}
+              {{- $plane := index $planes $name }}
+              export PGPASSWORD="$(cat /var/run/hnb-pg/{{ $name }}/password)"
+              until psql -h postgresql-rw -U {{ $plane.role }} -d postgres -tAc 'SELECT 1' >/dev/null 2>&1; do sleep 2; done
+              if ! psql -h postgresql-rw -U {{ $plane.role }} -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='{{ $plane.database }}'" | grep -q 1; then
+                psql -h postgresql-rw -U {{ $plane.role }} -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE {{ $plane.database }} OWNER {{ $plane.role }}"
+              fi
+              {{- end }}
+          volumeMounts:
+            {{- range $name := list "platform" "market" "artifact" }}
+            - name: {{ $name }}-credential
+              mountPath: /var/run/hnb-pg/{{ $name }}
+              readOnly: true
+            {{- end }}
+      volumes:
+        {{- range $name := list "platform" "market" "artifact" }}
+        - name: {{ $name }}-credential
+          secret:
+            secretName: {{ (index $planes $name).existingSecret }}
+            defaultMode: 0444
+            items:
+              - key: password
+                path: password
+        {{- end }}
 {{- else }}
 apiVersion: v1
 kind: ConfigMap

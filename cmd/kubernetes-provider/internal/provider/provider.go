@@ -15,6 +15,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -184,6 +185,11 @@ func (e *Executor) Execute(ctx context.Context, execution ExecutionContext) (Res
 			return Result{}, err
 		}
 		return e.deleteService(ctx, execution, namespace, name)
+	case "httproute.deploy":
+		if err := validateInputKeys(stringInputs(execution.Inputs), "namespace", "name", "hostname", "gateway_name", "gateway_namespace", "gateway_section_name", "service_name", "service_port"); err != nil {
+			return Result{}, err
+		}
+		return e.deployHTTPRoute(ctx, execution, namespace, name)
 	case "httproute.delete":
 		if err := validateInputKeys(stringInputs(execution.Inputs), "namespace", "name", "expected_uid"); err != nil {
 			return Result{}, err
@@ -1117,6 +1123,185 @@ func (e *Executor) deleteService(ctx context.Context, execution ExecutionContext
 
 // httpRouteGVR is the Gateway API HTTPRoute resource.
 var httpRouteGVR = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "httproutes"}
+
+// gatewayGVR is used only to verify that the parent Gateway exists before an
+// HTTPRoute is created.
+var gatewayGVR = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gateways"}
+
+// deployHTTPRoute creates or updates the provider-managed HTTPRoute for an
+// application delivery. The route is owned by the provider/tenant and is
+// idempotent per execution attempt; foreign or tombstoned routes conflict.
+func (e *Executor) deployHTTPRoute(ctx context.Context, execution ExecutionContext, namespace, name string) (Result, error) {
+	if e.dynamic == nil {
+		return Result{}, fail(503, ErrorTargetUnavailable, true, "httproute deploy is unavailable: dynamic client not configured")
+	}
+	inputs := stringInputs(execution.Inputs)
+	hostname := strings.TrimSpace(inputs["hostname"])
+	gatewayName := strings.TrimSpace(inputs["gateway_name"])
+	gatewayNamespace := strings.TrimSpace(inputs["gateway_namespace"])
+	sectionName := strings.TrimSpace(inputs["gateway_section_name"])
+	serviceName := strings.TrimSpace(inputs["service_name"])
+	if issues := validation.IsDNS1123Subdomain(hostname); len(issues) != 0 {
+		return Result{}, invalid("invalid hostname")
+	}
+	if issues := validation.IsDNS1123Subdomain(gatewayName); len(issues) != 0 {
+		return Result{}, invalid("invalid gateway name")
+	}
+	if issues := validation.IsDNS1123Subdomain(gatewayNamespace); len(issues) != 0 {
+		return Result{}, invalid("invalid gateway namespace")
+	}
+	if issues := validation.IsDNS1123Subdomain(serviceName); len(issues) != 0 {
+		return Result{}, invalid("invalid service name")
+	}
+	port, err := strconv.ParseInt(inputs["service_port"], 10, 32)
+	if err != nil || port < 1 || port > 65535 {
+		return Result{}, invalid("service_port must be between 1 and 65535")
+	}
+	if _, err := e.dynamic.Resource(gatewayGVR).Namespace(gatewayNamespace).Get(ctx, gatewayName, metav1.GetOptions{}); err != nil {
+		if apierrors.IsNotFound(err) {
+			return Result{}, invalid("gateway not found")
+		}
+		return Result{}, targetError("get gateway", err)
+	}
+	desired := desiredHTTPRoute(execution, namespace, name, hostname, gatewayName, gatewayNamespace, sectionName, serviceName, port)
+	routes := e.dynamic.Resource(httpRouteGVR).Namespace(namespace)
+	for attempt := 0; attempt < maxCASAttempts; attempt++ {
+		existing, err := routes.Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			if created, err := routes.Create(ctx, desired.DeepCopy(), metav1.CreateOptions{}); err == nil {
+				return httpRouteResult(created, "httproute.deploy"), nil
+			} else if apierrors.IsAlreadyExists(err) || apierrors.IsConflict(err) {
+				continue
+			} else {
+				return Result{}, targetError("create httproute", err)
+			}
+		}
+		if err != nil {
+			return Result{}, targetError("get httproute", err)
+		}
+		if err := checkManagedHTTPRoute(existing, execution); err != nil {
+			return Result{}, err
+		}
+		storedGeneration, err := storedHTTPRouteFencingGeneration(existing)
+		if err != nil {
+			return Result{}, err
+		}
+		if storedGeneration > execution.FencingGeneration {
+			return Result{}, fenced(storedGeneration, execution.FencingGeneration)
+		}
+		if storedGeneration == execution.FencingGeneration {
+			if !exactHTTPRouteExecution(existing, execution) || !sameHTTPRouteSpec(existing, desired) {
+				return Result{}, conflict("equal-generation httproute deploy is not an exact replay")
+			}
+			return httpRouteResult(existing, "httproute.deploy"), nil
+		}
+		if existing.GetAnnotations()[lastActionAnnotation] == "delete" {
+			return Result{}, conflict("httproute tombstone blocks redeploy")
+		}
+		if !sameHTTPRouteLogicalIdentity(existing, execution) || !sameHTTPRouteSpec(existing, desired) {
+			return Result{}, conflict("httproute logical identity or specification conflicts with takeover")
+		}
+		updated := existing.DeepCopy()
+		setHTTPRouteExecutionAnnotations(updated, execution, "httproute.deploy")
+		if _, err := routes.Update(ctx, updated, metav1.UpdateOptions{}); err == nil {
+			return httpRouteResult(updated, "httproute.deploy"), nil
+		} else if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
+			continue
+		} else {
+			return Result{}, targetError("take over httproute", err)
+		}
+	}
+	return Result{}, fail(503, ErrorTargetUnavailable, true, "httproute changed during bounded CAS retries")
+}
+
+func desiredHTTPRoute(execution ExecutionContext, namespace, name, hostname, gatewayName, gatewayNamespace, sectionName, serviceName string, port int64) *unstructured.Unstructured {
+	parent := map[string]any{"name": gatewayName, "namespace": gatewayNamespace}
+	if sectionName != "" {
+		parent["sectionName"] = sectionName
+	}
+	route := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "gateway.networking.k8s.io/v1",
+		"kind":       "HTTPRoute",
+		"metadata": map[string]any{
+			"name":      name,
+			"namespace": namespace,
+			"labels": map[string]any{
+				"app.kubernetes.io/name":       name,
+				"app.kubernetes.io/managed-by": managedByValue,
+			},
+		},
+		"spec": map[string]any{
+			"parentRefs": []any{parent},
+			"hostnames":  []any{hostname},
+			"rules": []any{map[string]any{
+				"matches": []any{map[string]any{
+					"path": map[string]any{"type": "PathPrefix", "value": "/"},
+				}},
+				"backendRefs": []any{map[string]any{"name": serviceName, "port": port}},
+			}},
+		},
+	}}
+	setHTTPRouteExecutionAnnotations(route, execution, "httproute.deploy")
+	return route
+}
+
+func checkManagedHTTPRoute(route *unstructured.Unstructured, execution ExecutionContext) error {
+	a := route.GetAnnotations()
+	if a[managedByAnnotation] != managedByValue || a[tenantAnnotation] != execution.TenantID {
+		return conflict("httproute is not owned by this tenant/provider")
+	}
+	return nil
+}
+
+func storedHTTPRouteFencingGeneration(route *unstructured.Unstructured) (int64, error) {
+	value := route.GetAnnotations()[fencingGenerationAnnotation]
+	generation, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || generation <= 0 || strconv.FormatInt(generation, 10) != value {
+		return 0, conflict("httproute has an invalid fencing generation")
+	}
+	return generation, nil
+}
+
+func sameHTTPRouteLogicalIdentity(route *unstructured.Unstructured, execution ExecutionContext) bool {
+	a := route.GetAnnotations()
+	return a[tenantAnnotation] == execution.TenantID &&
+		a[operationAnnotation] == execution.OperationID &&
+		a[stepAnnotation] == execution.StepID &&
+		a[idempotencyAnnotation] == execution.IdempotencyKey
+}
+
+func exactHTTPRouteExecution(route *unstructured.Unstructured, execution ExecutionContext) bool {
+	return sameHTTPRouteLogicalIdentity(route, execution) &&
+		route.GetAnnotations()[executionAttemptIDAnnotation] == execution.ExecutionAttemptID &&
+		route.GetAnnotations()[lastActionAnnotation] == "httproute.deploy"
+}
+
+func sameHTTPRouteSpec(existing, desired *unstructured.Unstructured) bool {
+	return reflect.DeepEqual(existing.Object["spec"], desired.Object["spec"])
+}
+
+func setHTTPRouteExecutionAnnotations(route *unstructured.Unstructured, execution ExecutionContext, action string) {
+	annotations := route.GetAnnotations()
+	if annotations == nil {
+		annotations = make(map[string]string)
+	}
+	annotations[managedByAnnotation] = managedByValue
+	annotations[tenantAnnotation] = execution.TenantID
+	annotations[operationAnnotation] = execution.OperationID
+	annotations[stepAnnotation] = execution.StepID
+	annotations[idempotencyAnnotation] = execution.IdempotencyKey
+	annotations[fencingGenerationAnnotation] = strconv.FormatInt(execution.FencingGeneration, 10)
+	annotations[executionAttemptIDAnnotation] = execution.ExecutionAttemptID
+	annotations[lastActionAnnotation] = action
+	route.SetAnnotations(annotations)
+}
+
+func httpRouteResult(route *unstructured.Unstructured, action string) Result {
+	return Result{Outputs: map[string]any{
+		"namespace": route.GetNamespace(), "name": route.GetName(), "uid": string(route.GetUID()),
+		"resourceVersion": route.GetResourceVersion(), "action": action,
+	}, Checkpoint: fmt.Sprintf("httproute:%s/%s:%s", route.GetNamespace(), route.GetName(), route.GetUID())}
+}
 
 // deleteHTTPRoute removes the HTTPRoute associated with an application
 // delivery. Routes created outside the provider (for example by the route

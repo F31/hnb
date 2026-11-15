@@ -47,6 +47,7 @@ function cObj(cid: string, name: string, status: string,
   return {
     clusterId: cid, displayName: name, kind, source, status,
     runtimeVersion: 'v1.30.0', nodeCount: nodes, cpuTotal: '8', memoryTotal: '32Gi',
+    expectedVersion: 7,
     capabilitySnapshot: {
       snapshotVersion: 14, observedAt: new Date().toISOString(),
       freshness: status === 'STALE' ? ('stale' as const) : ('fresh' as const),
@@ -137,6 +138,180 @@ test.describe('集群管理 E2E', () => {
     await expect(page.locator('.crumb-current')).toHaveText('RunningCluster-a01', { timeout: 10000 })
     await expect(page.locator('.info-tabs')).toBeVisible()
     await expect(page.locator('.info-tab.active')).toBeVisible()
+  })
+
+  test('node list submits cordon, uncordon and confirmed drain intents', async ({ page }) => {
+    const c = { ...cObj('cid-a', 'RunningCluster-a01', 'RUNNING', undefined, undefined, 1), expectedVersion: 7 }
+    const intents: any[] = []
+    await page.route('**/api/v1/resources/clusters/cid-a**', async (route) => {
+      const url = route.request().url()
+      if (url.includes('/nodes')) {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [nodeEntry], total: 1 }) })
+      } else {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(c) })
+      }
+    })
+    await page.route('**/api/v1/resources/clusters*', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockList([c])) })
+    })
+    await page.route('**/api/v1/runtime-intents', async (route) => {
+      intents.push(route.request().postDataJSON())
+      await route.fulfill({
+        status: 202,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          intentId: `ins-${intents.length}`,
+          status: 'operationCommitted',
+          operationId: `op-node-${intents.length}`,
+        }),
+      })
+    })
+    await page.route('**/api/v1/operations/op-node-**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: { status: 'succeeded', steps: [] } }),
+      })
+    })
+
+    await enterConsole(page)
+    await gotoRoute(page, '/resource/clusters/cid-a/nodes')
+    await expect(page.getByRole('button', { name: 'Cordon', exact: true })).toBeVisible({ timeout: 10000 })
+
+    await page.getByRole('button', { name: 'Cordon', exact: true }).click()
+    await expect.poll(() => intents.length).toBe(1)
+    expect(intents[0]).toMatchObject({
+      kind: 'ManageNode',
+      spec: {
+        targetKind: 'KubernetesTarget',
+        targetId: c.clusterId,
+        expectedVersion: 7,
+        parameters: { action: 'cordon', nodeName: nodeEntry.name },
+      },
+    })
+
+    await expect(page.getByRole('link', { name: '查看 Operation' })).toHaveAttribute('href', '/resource/operations/op-node-1')
+
+    await page.getByRole('button', { name: 'Uncordon', exact: true }).click()
+    await expect.poll(() => intents.length).toBe(2)
+    expect(intents[1].spec.parameters).toEqual({ action: 'uncordon', nodeName: nodeEntry.name })
+
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.getByRole('button', { name: 'Drain', exact: true }).click()
+    await expect.poll(() => intents.length).toBe(3)
+    expect(intents[2].spec.parameters).toEqual({ action: 'drain', nodeName: nodeEntry.name })
+    await expect(page.getByText(/节点操作 Operation/)).toBeVisible({ timeout: 5000 })
+  })
+
+  test('node remove drawer registers SSH key and submits a remove intent', async ({ page }) => {
+    const c = { ...cObj('cid-a', 'RunningCluster-a01', 'RUNNING', undefined, undefined, 1), expectedVersion: 7 }
+    const intents: any[] = []
+    let secretRequests = 0
+    await page.route('**/api/v1/resources/clusters/cid-a**', async (route) => {
+      const url = route.request().url()
+      if (url.includes('/nodes')) {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [nodeEntry], total: 1 }) })
+      } else {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(c) })
+      }
+    })
+    await page.route('**/api/v1/resources/clusters*', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockList([c])) })
+    })
+    await page.route(/\/api\/v1\/secrets:register$/, async (route) => {
+      secretRequests += 1
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({ apiVersion: 'hnb.io/v1', provider: 'secret', scope: 'tenant', name: `ssh-${secretRequests}`, version: '1', purpose: 'ssh' }),
+      })
+    })
+    await page.route('**/api/v1/runtime-intents', async (route) => {
+      intents.push(route.request().postDataJSON())
+      await route.fulfill({
+        status: 202,
+        contentType: 'application/json',
+        body: JSON.stringify({ intentId: 'ins-remove', status: 'operationCommitted', operationId: 'op-remove-1' }),
+      })
+    })
+    await page.route('**/api/v1/operations/op-remove-1', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { status: 'succeeded', steps: [] } }) })
+    })
+
+    await enterConsole(page)
+    await gotoRoute(page, '/resource/clusters/cid-a/nodes')
+    await page.getByRole('button', { name: '移除节点', exact: true }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.locator('.lifecycle-form textarea').fill('-----BEGIN OPENSSH PRIVATE KEY-----\nfake\n-----END OPENSSH PRIVATE KEY-----')
+    await page.getByRole('dialog').getByRole('button', { name: '确认', exact: true }).click()
+    await expect.poll(() => intents.length).toBe(1)
+    expect(intents[0]).toMatchObject({
+      kind: 'ManageNode',
+      spec: {
+        targetId: c.clusterId,
+        parameters: { action: 'remove', nodeName: nodeEntry.name, nodeUID: nodeEntry.nodeId },
+      },
+    })
+    expect(intents[0].spec.sshSecretRef).toMatchObject({ provider: 'secret', scope: 'tenant', name: 'ssh-1', version: '1' })
+  })
+
+  test('node replace drawer submits replacement identity and SSH reference', async ({ page }) => {
+    const c = { ...cObj('cid-a', 'RunningCluster-a01', 'RUNNING', undefined, undefined, 1), expectedVersion: 7 }
+    const intents: any[] = []
+    await page.route('**/api/v1/resources/clusters/cid-a**', async (route) => {
+      const url = route.request().url()
+      if (url.includes('/nodes')) {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [nodeEntry], total: 1 }) })
+      } else {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(c) })
+      }
+    })
+    await page.route('**/api/v1/resources/clusters*', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockList([c])) })
+    })
+    await page.route(/\/api\/v1\/secrets:register$/, async (route) => {
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({ apiVersion: 'hnb.io/v1', provider: 'secret', scope: 'tenant', name: 'ssh-replace', version: '1', purpose: 'ssh' }),
+      })
+    })
+    await page.route('**/api/v1/runtime-intents', async (route) => {
+      intents.push(route.request().postDataJSON())
+      await route.fulfill({
+        status: 202,
+        contentType: 'application/json',
+        body: JSON.stringify({ intentId: 'ins-replace', status: 'operationCommitted', operationId: 'op-replace-1' }),
+      })
+    })
+    await page.route('**/api/v1/operations/op-replace-1', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { status: 'succeeded', steps: [] } }) })
+    })
+
+    await enterConsole(page)
+    await gotoRoute(page, '/resource/clusters/cid-a/nodes')
+    await page.getByRole('button', { name: '替换节点', exact: true }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    const inputs = page.locator('.lifecycle-form input')
+    await inputs.nth(0).fill('worker-2')
+    await inputs.nth(1).fill('ubuntu')
+    await inputs.nth(2).fill('22')
+    await page.locator('.lifecycle-form textarea').fill('-----BEGIN OPENSSH PRIVATE KEY-----\nfake\n-----END OPENSSH PRIVATE KEY-----')
+    await page.getByRole('dialog').getByRole('button', { name: '确认', exact: true }).click()
+    await expect.poll(() => intents.length).toBe(1)
+    expect(intents[0]).toMatchObject({
+      kind: 'ManageNode',
+      spec: {
+        targetId: c.clusterId,
+        parameters: {
+          action: 'replace',
+          nodeName: nodeEntry.name,
+          nodeUID: nodeEntry.nodeId,
+          replacement: { name: 'worker-2', user: 'ubuntu', port: 22 },
+        },
+      },
+    })
+    expect(intents[0].spec.sshSecretRef).toMatchObject({ provider: 'secret', scope: 'tenant', name: 'ssh-replace', version: '1' })
   })
 
   test('unmanage cancels then confirms', async ({ page }) => {

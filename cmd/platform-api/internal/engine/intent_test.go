@@ -299,12 +299,14 @@ func clusterIntentBody(kind, idem string) []byte {
 		spec = `"targetId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c2","targetKind":"KubernetesTarget","expectedVersion":1`
 	} else if kind == "AddNodesRuntimeTarget" {
 		spec = `"targetId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c2","targetKind":"KubernetesTarget","expectedVersion":1,"sshSecretRef":{"provider":"vault","scope":"tenant","name":"cluster-ssh","version":"1"},"parameters":{"nodes":[{"name":"worker-1","role":"worker"},{"name":"worker-2.internal","role":"worker"}]}`
+	} else if kind == "ManageNode" {
+		spec = `"targetId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c2","targetKind":"KubernetesTarget","expectedVersion":1,"parameters":{"action":"cordon","nodeName":"worker-1.pool.internal"}`
 	}
 	return []byte(`{"apiVersion":"hnb.io/v1","kind":"` + kind + `","metadata":{"idempotencyKey":"` + idem + `","correlationId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c1"},"spec":{` + spec + `}}`)
 }
 
 func TestParseRuntimeIntentAcceptsClusterKindsWithoutReleaseID(t *testing.T) {
-	for _, kind := range []string{"CreateKubernetesTarget", "ImportRuntimeTarget", "UpgradeRuntimeTarget", "DeleteRuntimeTarget", "AddNodesRuntimeTarget"} {
+	for _, kind := range []string{"CreateKubernetesTarget", "ImportRuntimeTarget", "UpgradeRuntimeTarget", "DeleteRuntimeTarget", "AddNodesRuntimeTarget", "ManageNode"} {
 		intent, err := ParseRuntimeIntent(clusterIntentBody(kind, "idem-"+kind))
 		if err != nil {
 			t.Fatalf("ParseRuntimeIntent(%s): %v", kind, err)
@@ -512,6 +514,76 @@ func TestPlannerShapesNodeAddStepUnderRequiredMatrix(t *testing.T) {
 		t.Fatalf("unexpected step action/fencing: %+v", step.Inputs)
 	}
 	if plan.CompatibilityDecision == nil || plan.CompatibilityDecision.Action != "node-add" || plan.CompatibilityDecision.Status != "REQUIRED" {
+		t.Fatalf("unexpected compatibility decision: %+v", plan.CompatibilityDecision)
+	}
+}
+
+func TestManageNodeValidation(t *testing.T) {
+	base := `{"apiVersion":"hnb.io/v1","kind":"ManageNode","metadata":{"idempotencyKey":"manage-node","correlationId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c1"},"spec":{"targetId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c2","targetKind":"KubernetesTarget","expectedVersion":1,"parameters":%s}}`
+	for _, tc := range []struct {
+		name       string
+		parameters string
+		field      string
+	}{
+		{"missing action", `{"nodeName":"worker-1"}`, "spec.parameters"},
+		{"bad action", `{"action":"delete","nodeName":"worker-1"}`, "spec.parameters.action"},
+		{"bad node", `{"action":"cordon","nodeName":"Worker_1"}`, "spec.parameters.nodeName"},
+		{"extra parameter", `{"action":"cordon","nodeName":"worker-1","x":"y"}`, "spec.parameters"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(strings.Replace(base, "%s", tc.parameters, 1))
+			if _, err := ParseRuntimeIntent(body); err == nil {
+				t.Fatal("invalid ManageNode intent accepted")
+			} else if validation, ok := err.(*ValidationError); !ok || validation.Field != tc.field {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+	removeBase := strings.Replace(base, `"parameters":%s`, `"sshSecretRef":{"provider":"local","scope":"tenant","name":"ssh","version":"1"},"parameters":%s`, 1)
+	validRemove := []byte(strings.Replace(removeBase, "%s", `{"action":"remove","nodeName":"worker-1","nodeUID":"node-uid-1"}`, 1))
+	if _, err := ParseRuntimeIntent(validRemove); err != nil {
+		t.Fatalf("valid remove ManageNode rejected: %v", err)
+	}
+	validReplace := []byte(strings.Replace(removeBase, "%s", `{"action":"replace","nodeName":"worker-1","nodeUID":"node-uid-1","replacement":{"name":"worker-2","user":"ubuntu","port":22}}`, 1))
+	if _, err := ParseRuntimeIntent(validReplace); err != nil {
+		t.Fatalf("valid replace ManageNode rejected: %v", err)
+	}
+	noSSH := []byte(strings.Replace(base, "%s", `{"action":"remove","nodeName":"worker-1","nodeUID":"node-uid-1"}`, 1))
+	if _, err := ParseRuntimeIntent(noSSH); err == nil {
+		t.Fatal("remove without sshSecretRef accepted")
+	}
+	for _, parameters := range []string{
+		`{"action":"uncordon","nodeName":"worker-1.pool.internal"}`,
+		`{"action":"drain","nodeName":"worker-1.pool.internal"}`,
+	} {
+		valid := []byte(strings.Replace(base, "%s", parameters, 1))
+		if _, err := ParseRuntimeIntent(valid); err != nil {
+			t.Fatalf("valid ManageNode %s rejected: %v", parameters, err)
+		}
+	}
+}
+
+func TestPlannerShapesNodeManageStep(t *testing.T) {
+	intent, err := ParseRuntimeIntent(clusterIntentBody("ManageNode", "node-manage-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	planner := NewPlanner(testLifecycleResolver{})
+	plan, err := planner.Plan(intent, "tenant-a", "", "", "", "user-1")
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if len(plan.Steps) != 1 {
+		t.Fatalf("expected one step: %+v", plan.Steps)
+	}
+	step := plan.Steps[0]
+	if step.StepType != "runtime_target.kubernetes.node-manage" || step.StepID != "runtime_target.kubernetes.node-manage" {
+		t.Fatalf("unexpected step: %+v", step)
+	}
+	if step.Inputs["action"] != "node-manage" {
+		t.Fatalf("action input = %v", step.Inputs["action"])
+	}
+	if plan.CompatibilityDecision == nil || plan.CompatibilityDecision.Action != "node-manage" || plan.CompatibilityDecision.Status != "REQUIRED" {
 		t.Fatalf("unexpected compatibility decision: %+v", plan.CompatibilityDecision)
 	}
 }

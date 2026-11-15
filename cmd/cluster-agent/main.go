@@ -55,44 +55,45 @@ func main() {
 	}
 	client := tunnel.NewAgentClient(cfg.TunnelURL, tokenSource, cfg.TenantID, cfg.ClusterID)
 
+	observerGeneration := cfg.ObserverGeneration
+	sessionReady := sessionSource == nil
+	if sessionSource != nil {
+		loadCtx, loadCancel := context.WithTimeout(ctx, 30*time.Second)
+		if _, err := tokenSource.Token(loadCtx); err != nil {
+			log.Printf("[agent] session not ready; waiting for a valid session before observations: %v", err)
+		} else {
+			sessionReady = true
+			if generation := sessionSource.Generation(); generation > 0 {
+				observerGeneration = generation
+				log.Printf("[agent] using session generation %d for observations", generation)
+			}
+		}
+		loadCancel()
+	}
+
 	// Start the RT-008 observation producer (Full/Delta target, capability,
 	// and node inventory) against the platform ingest endpoint when configured.
-	if cfg.ObservationIngestURL != "" {
-		identity := observer.ObserverIdentity{
-			TenantID:     cfg.TenantID,
-			TargetID:     cfg.ClusterID,
-			TargetKind:   "KubernetesTarget",
-			ObserverID:   "agent-" + cfg.ClusterID,
-			ObserverKind: "Agent",
+	var stopObserver func()
+	syncObserver := func(generation int64) {
+		if cfg.ObservationIngestURL == "" {
+			return
 		}
-		sequence := int64(1)
-		previousGeneration := int64(0)
-		if cfg.ObserverStateFile != "" {
-			state, ok, err := observer.LoadState(cfg.ObserverStateFile)
-			if err != nil {
-				log.Fatalf("observer state: %v", err)
+		if stopObserver != nil {
+			if generation == observerGeneration {
+				return
 			}
-			if ok {
-				if state.Generation > cfg.ObserverGeneration {
-					log.Fatalf("observer state generation %d is newer than configured %d", state.Generation, cfg.ObserverGeneration)
-				}
-				if state.Generation == cfg.ObserverGeneration {
-					sequence = state.NextSequence
-				} else {
-					previousGeneration = state.Generation
-				}
-			}
+			stopObserver()
+			stopObserver = nil
 		}
-		producer := observer.NewProducer(identity, cfg.ObserverGeneration, sequence, nil)
-		kubeClient, err := newKubeHTTPClient(cfg.KubeCAFile, 15*time.Second)
+		stop, err := startObserver(ctx, cfg, generation)
 		if err != nil {
-			log.Fatalf("configure observer Kubernetes client: %v", err)
+			log.Fatalf("start observer: %v", err)
 		}
-		discovery := observer.NewKubeDiscoveryWithClient(cfg.KubeAPI, cfg.KubeToken, kubeClient)
-		reporter := observer.NewReporter(cfg.ObservationIngestURL, cfg.ObserverTokenFile, producer, discovery)
-		reporter.ConfigureState(cfg.ObserverStateFile, previousGeneration)
-		go reporter.Run(ctx, cfg.ObservationInterval)
-		log.Printf("[agent] observation reporter enabled -> %s", cfg.ObservationIngestURL)
+		stopObserver = stop
+		observerGeneration = generation
+	}
+	if sessionReady {
+		syncObserver(observerGeneration)
 	}
 
 	// Main loop with reconnection
@@ -104,9 +105,21 @@ func main() {
 		default:
 		}
 
+		if sessionSource != nil && stopObserver == nil {
+			if generation := sessionSource.Generation(); generation > 0 {
+				syncObserver(generation)
+			}
+		}
+
 		if err := connectAndServe(ctx, client, cfg); err != nil {
 			if errors.Is(err, tunnel.ErrSessionRevoked) || errors.Is(err, iam.ErrServiceIdentityRevoked) ||
 				errors.Is(err, iam.ErrServiceCredentialRejected) {
+				if sessionSource != nil && sessionSource.ForceReenroll(ctx) {
+					generation := sessionSource.Generation()
+					syncObserver(generation)
+					log.Printf("[agent] re-enrolled session generation %d; reconnecting", generation)
+					continue
+				}
 				log.Printf("[agent] durable identity revoked or rejected; re-enrollment required")
 				return
 			}
@@ -114,6 +127,59 @@ func main() {
 			time.Sleep(time.Duration(cfg.ReconnectInt) * time.Second)
 		}
 	}
+}
+
+func startObserver(ctx context.Context, cfg *config.Config, generation int64) (func(), error) {
+	observerCtx, cancel := context.WithCancel(ctx)
+	identity := observer.ObserverIdentity{
+		TenantID:     cfg.TenantID,
+		TargetID:     cfg.ClusterID,
+		TargetKind:   "KubernetesTarget",
+		ObserverID:   "agent-" + cfg.ClusterID,
+		ObserverKind: "Agent",
+	}
+	sequence := int64(1)
+	previousGeneration := int64(0)
+	if cfg.ObserverStateFile != "" {
+		state, ok, err := observer.LoadState(cfg.ObserverStateFile)
+		if err != nil {
+			cancel()
+			return nil, fmt.Errorf("observer state: %w", err)
+		}
+		if ok {
+			if state.Generation > generation {
+				cancel()
+				return nil, fmt.Errorf("observer state generation %d is newer than session generation %d", state.Generation, generation)
+			}
+			if state.Generation == generation {
+				sequence = state.NextSequence
+			} else {
+				previousGeneration = state.Generation
+			}
+		}
+	}
+	producer := observer.NewProducer(identity, generation, sequence, nil)
+	kubeClient, err := newKubeHTTPClient(cfg.KubeCAFile, 15*time.Second)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("configure observer Kubernetes client: %w", err)
+	}
+	discovery := observer.NewKubeDiscoveryWithClient(cfg.KubeAPI, cfg.KubeToken, kubeClient)
+	reporter := observer.NewReporter(cfg.ObservationIngestURL, cfg.ObserverTokenFile, producer, discovery)
+	reporter.ConfigureState(cfg.ObserverStateFile, previousGeneration)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		reporter.Run(observerCtx, cfg.ObservationInterval)
+	}()
+	log.Printf("[agent] observation reporter enabled -> %s", cfg.ObservationIngestURL)
+	return func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	}, nil
 }
 
 func buildAgentTokenSource(ctx context.Context, cfg *config.Config) (iam.TokenSource, *iam.AgentSessionTokenSource, error) {
@@ -153,6 +219,9 @@ func buildAgentTokenSource(ctx context.Context, cfg *config.Config) (iam.TokenSo
 	if err != nil {
 		return nil, nil, fmt.Errorf("agent session source: %w", err)
 	}
+	source.ConfigureEnrollmentSecretProvider(func() (string, error) {
+		return iam.ReadEnrollmentSecretFile(cfg.EnrollmentSecretFile)
+	})
 	source.ConfigurePersistence(iam.FileAgentSessionStore{}, cfg.AgentSessionFile)
 	return source, source, nil
 }

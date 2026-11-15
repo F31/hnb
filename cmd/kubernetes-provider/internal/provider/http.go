@@ -75,7 +75,7 @@ type executeResponse struct {
 	Retryable               *bool          `json:"retryable,omitempty"`
 }
 
-func NewHandler(executor *Executor) http.Handler {
+func NewHandler(executor ExecutorAPI) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

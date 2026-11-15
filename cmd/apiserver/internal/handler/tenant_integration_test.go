@@ -3,9 +3,11 @@ package handler
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/F31/hnb/pkg/iam"
@@ -67,6 +69,43 @@ func TestHandlersHideForeignTenantResources(t *testing.T) {
 	var targetExists bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM runtime_targets WHERE id=$1 AND tenant_id=$2)`, targetID, tenantA).Scan(&targetExists); err != nil || !targetExists {
 		t.Fatalf("foreign delete changed target: exists=%v, err=%v", targetExists, err)
+	}
+
+	tenantAdmin := NewTenantAdminHandler(db, "", "", "")
+	listRequest := httptest.NewRequest(http.MethodGet, "/api/v1/tenants", nil)
+	listRequest = listRequest.WithContext(iam.WithTrustedContext(listRequest.Context(), trusted))
+	listRecorder := httptest.NewRecorder()
+	tenantAdmin.ListTenants(listRecorder, listRequest)
+	if listRecorder.Code != http.StatusOK {
+		t.Fatalf("list tenants status = %d, body = %s", listRecorder.Code, listRecorder.Body)
+	}
+	var listBody struct {
+		Data struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(listRecorder.Body.Bytes(), &listBody); err != nil {
+		t.Fatal(err)
+	}
+	if len(listBody.Data.Items) != 1 || listBody.Data.Items[0].ID != tenantB {
+		t.Fatalf("tenant list leaked foreign tenants: %+v", listBody.Data.Items)
+	}
+	getRequest := httptest.NewRequest(http.MethodGet, "/api/v1/tenants/"+tenantA, nil)
+	getRequest.SetPathValue("id", tenantA)
+	getRequest = getRequest.WithContext(iam.WithTrustedContext(getRequest.Context(), trusted))
+	getRecorder := httptest.NewRecorder()
+	tenantAdmin.GetTenant(getRecorder, getRequest)
+	if getRecorder.Code != http.StatusNotFound {
+		t.Fatalf("foreign tenant get status = %d, body = %s", getRecorder.Code, getRecorder.Body)
+	}
+	createRequest := httptest.NewRequest(http.MethodPost, "/api/v1/tenants", strings.NewReader(`{}`))
+	createRequest = createRequest.WithContext(iam.WithTrustedContext(createRequest.Context(), trusted))
+	createRecorder := httptest.NewRecorder()
+	tenantAdmin.CreateTenant(createRecorder, createRequest)
+	if createRecorder.Code != http.StatusForbidden {
+		t.Fatalf("tenant create status = %d, body = %s", createRecorder.Code, createRecorder.Body)
 	}
 
 	tenantHandler := NewTenantHandler(db)

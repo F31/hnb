@@ -75,11 +75,17 @@ func TestPreparePinnedIndexMirrorLocalPackageAndCache(t *testing.T) {
 	}))
 	defer server.Close()
 	sourceDir, cache := t.TempDir(), prepareTestCache(t)
-	for _, name := range []string{"hnbctl", "hnb.tgz", "001.sql"} {
+	for _, name := range []string{"hnbctl", "hnb.tgz"} {
 		data := []byte("local-" + name)
 		if err := os.WriteFile(filepath.Join(sourceDir, name), data, 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.MkdirAll(filepath.Join(sourceDir, "platform"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sourceDir, "platform", "001.sql"), []byte("local-001.sql"), 0600); err != nil {
+		t.Fatal(err)
 	}
 	lock.CLI = []PinnedCLI{{OS: "linux", Arch: "amd64", Ref: "hnbctl", Digest: bodyDigest("local-hnbctl")}}
 	lock.Charts = []PinnedChart{{Name: "hnb", Version: "1.0", Ref: "hnb.tgz", Digest: bodyDigest("local-hnb.tgz")}}
@@ -307,5 +313,49 @@ func TestPrepareCancellationRetainsCompletedArtifacts(t *testing.T) {
 	result, err := d.PrepareLock(ctx, lock, prepareTestCache(t))
 	if err == nil || result.Status != "canceled" || len(result.Artifacts) != 2 || result.Error == "" || result.InstallAuthorized {
 		t.Fatalf("cancellation lost verified partial state: %+v %v", result, err)
+	}
+}
+
+func TestSafeReleasePath(t *testing.T) {
+	cases := map[string]bool{
+		"hnbctl":                true,
+		"platform/001_init.sql": true,
+		"":                      false,
+		"/etc/passwd":           false,
+		"../escape":             false,
+		"platform/../escape":    false,
+		"platform//001.sql":     false,
+		"platform\\001.sql":     false,
+		"C:/windows":            false,
+		"platform/\x00bad":      false,
+		"./platform/001.sql":    false,
+	}
+	for path, want := range cases {
+		if got := safeReleasePath(path); got != want {
+			t.Errorf("safeReleasePath(%q)=%v want %v", path, got, want)
+		}
+	}
+}
+
+func TestPrepareMigrationsNamespacedByOwner(t *testing.T) {
+	sourceDir, cache := t.TempDir(), prepareTestCache(t)
+	d := Downloader{SourceDir: sourceDir}
+	for _, owner := range []string{"platform", "market"} {
+		if err := os.MkdirAll(filepath.Join(sourceDir, owner), 0700); err != nil {
+			t.Fatal(err)
+		}
+		content := []byte("local-" + owner + "-001.sql")
+		if err := os.WriteFile(filepath.Join(sourceDir, owner, "001.sql"), content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		digest := bodyDigest(string(content))
+		artifact, err := d.fetch(context.Background(), cache, "migration", owner+"/001.sql", owner+"/001.sql", digest, int64(len(content)))
+		if err != nil {
+			t.Fatalf("%s: %v", owner, err)
+		}
+		got, err := os.ReadFile(artifact.Path)
+		if err != nil || string(got) != string(content) {
+			t.Fatalf("%s resolved wrong content: %q %v", owner, got, err)
+		}
 	}
 }

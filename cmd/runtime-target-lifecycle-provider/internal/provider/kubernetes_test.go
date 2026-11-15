@@ -7,9 +7,14 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/F31/hnb/cmd/runtime-target-lifecycle-provider/internal/provision"
 )
@@ -123,6 +128,10 @@ type fakeProvisionerDelegator struct {
 	addSpec   provision.AddNodesSpec
 	addResult provision.AddNodesResult
 	addErr    error
+
+	removeSpec   provision.RemoveNodeSpec
+	removeResult provision.RemoveNodeResult
+	removeErr    error
 }
 
 func (f *fakeProvisionerDelegator) Provision(_ context.Context, spec provision.ProvisionSpec) (provision.Result, error) {
@@ -142,6 +151,351 @@ func (f *fakeProvisionerDelegator) AddNodes(_ context.Context, spec provision.Ad
 		}
 	}
 	return f.addResult, nil
+}
+
+func (f *fakeProvisionerDelegator) RemoveNode(_ context.Context, spec provision.RemoveNodeSpec) (provision.RemoveNodeResult, error) {
+	f.removeSpec = spec
+	if f.removeErr != nil {
+		return provision.RemoveNodeResult{}, f.removeErr
+	}
+	if f.removeResult.NodeName == "" {
+		f.removeResult = provision.RemoveNodeResult{NodeName: spec.NodeName}
+	}
+	return f.removeResult, nil
+}
+
+func makeEvictionDeletePods(client *fake.Clientset) {
+	client.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		createAction, ok := action.(k8stesting.CreateAction)
+		if !ok {
+			return false, nil, nil
+		}
+		eviction, ok := createAction.GetObject().(*policyv1.Eviction)
+		if !ok {
+			return false, nil, nil
+		}
+		if err := client.Tracker().Delete(corev1.SchemeGroupVersion.WithResource("pods"), eviction.Namespace, eviction.Name); err != nil {
+			return true, nil, err
+		}
+		return true, eviction, nil
+	})
+}
+
+func TestKubernetesManagerDrainNode(t *testing.T) {
+	profile := mustProfile(t, "runtime-target.lifecycle.kubernetes")
+	controller := true
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}}
+	managed := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "web-1", Namespace: "default",
+			OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "web", Controller: &controller}},
+		},
+		Spec:   corev1.PodSpec{NodeName: "worker-1"},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	daemonSet := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "agent-1", Namespace: "kube-system",
+			OwnerReferences: []metav1.OwnerReference{{Kind: "DaemonSet", Name: "agent", Controller: &controller}},
+		},
+		Spec: corev1.PodSpec{NodeName: "worker-1"},
+	}
+	static := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "kube-apiserver-1", Namespace: "kube-system",
+			Annotations: map[string]string{"kubernetes.io/config.mirror": "mirror"},
+		},
+		Spec: corev1.PodSpec{NodeName: "worker-1"},
+	}
+	client := fake.NewSimpleClientset(node, managed, daemonSet, static)
+	makeEvictionDeletePods(client)
+	manager := NewKubernetesManagerWithClient(profile, func([]byte) (kubernetes.Interface, error) { return client, nil })
+	execution := testContext(profile, "runtime_target.kubernetes.node-manage", "node-manage", 4)
+	execution.Inputs["_resolvedSecretContent"] = "dummy-kubeconfig"
+	input := testInput(profile, "node-manage", 4)
+	input.Parameters = map[string]any{"action": "drain", "nodeName": "worker-1"}
+
+	result, err := manager.Apply(context.Background(), execution, input)
+	if err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	if result.Outputs["drainComplete"] != "true" || result.Outputs["evictedPods"] != "1" || result.Outputs["skippedPods"] != "2" {
+		t.Fatalf("unexpected drain outputs: %+v", result.Outputs)
+	}
+	if _, err := client.CoreV1().Pods("default").Get(context.Background(), "web-1", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("managed pod was not evicted: %v", err)
+	}
+	if _, err := client.CoreV1().Pods("kube-system").Get(context.Background(), "agent-1", metav1.GetOptions{}); err != nil {
+		t.Fatalf("daemonset pod must remain: %v", err)
+	}
+	got, err := client.CoreV1().Nodes().Get(context.Background(), "worker-1", metav1.GetOptions{})
+	if err != nil || !got.Spec.Unschedulable {
+		t.Fatalf("node is not cordoned after drain: %+v %v", got, err)
+	}
+}
+
+func TestKubernetesManagerDrainRefusesUnmanagedPodAndRestoresSchedulability(t *testing.T) {
+	profile := mustProfile(t, "runtime-target.lifecycle.kubernetes")
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}}
+	unmanaged := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "orphan", Namespace: "default"},
+		Spec:       corev1.PodSpec{NodeName: "worker-1"},
+	}
+	client := fake.NewSimpleClientset(node, unmanaged)
+	manager := NewKubernetesManagerWithClient(profile, func([]byte) (kubernetes.Interface, error) { return client, nil })
+	execution := testContext(profile, "runtime_target.kubernetes.node-manage", "node-manage", 5)
+	execution.Inputs["_resolvedSecretContent"] = "dummy-kubeconfig"
+	input := testInput(profile, "node-manage", 5)
+	input.Parameters = map[string]any{"action": "drain", "nodeName": "worker-1"}
+
+	_, err := manager.Apply(context.Background(), execution, input)
+	var status *StatusError
+	if !errors.As(err, &status) || status.HTTPStatus != 409 || !strings.Contains(err.Error(), "no controller") {
+		t.Fatalf("expected fail-closed unmanaged-pod error, got %v", err)
+	}
+	got, getErr := client.CoreV1().Nodes().Get(context.Background(), "worker-1", metav1.GetOptions{})
+	if getErr != nil || got.Spec.Unschedulable {
+		t.Fatalf("node schedulability was not restored: %+v %v", got, getErr)
+	}
+}
+
+func TestKubernetesManagerDrainPDBRejectionRestoresSchedulability(t *testing.T) {
+	profile := mustProfile(t, "runtime-target.lifecycle.kubernetes")
+	controller := true
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "web-1", Namespace: "default",
+			OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "web", Controller: &controller}},
+		},
+		Spec:   corev1.PodSpec{NodeName: "worker-1"},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	client := fake.NewSimpleClientset(node, pod)
+	client.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		createAction, ok := action.(k8stesting.CreateAction)
+		if !ok {
+			return false, nil, nil
+		}
+		if _, ok := createAction.GetObject().(*policyv1.Eviction); !ok {
+			return false, nil, nil
+		}
+		return true, nil, apierrors.NewTooManyRequests("Cannot evict pod as it would violate the pod's disruption budget", 1)
+	})
+	manager := NewKubernetesManagerWithClient(profile, func([]byte) (kubernetes.Interface, error) { return client, nil })
+	execution := testContext(profile, "runtime_target.kubernetes.node-manage", "node-manage", 7)
+	execution.Inputs["_resolvedSecretContent"] = "dummy-kubeconfig"
+	input := testInput(profile, "node-manage", 7)
+	input.Parameters = map[string]any{"action": "drain", "nodeName": "worker-1"}
+
+	_, err := manager.Apply(context.Background(), execution, input)
+	var status *StatusError
+	if !errors.As(err, &status) || status.HTTPStatus != 409 || !status.Retryable || status.Code != ErrorTargetUnavailable {
+		t.Fatalf("expected retryable PDB rejection, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "PodDisruptionBudget") {
+		t.Fatalf("unexpected PDB error: %v", err)
+	}
+	got, getErr := client.CoreV1().Nodes().Get(context.Background(), "worker-1", metav1.GetOptions{})
+	if getErr != nil || got.Spec.Unschedulable {
+		t.Fatalf("node schedulability was not restored after PDB rejection: %+v %v", got, getErr)
+	}
+	if _, getErr := client.CoreV1().Pods("default").Get(context.Background(), "web-1", metav1.GetOptions{}); getErr != nil {
+		t.Fatalf("pod should remain after PDB rejection: %v", getErr)
+	}
+}
+
+func TestKubernetesManagerDrainRefusesLocalStorage(t *testing.T) {
+	profile := mustProfile(t, "runtime-target.lifecycle.kubernetes")
+	controller := true
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "cache", Namespace: "default",
+			OwnerReferences: []metav1.OwnerReference{{Kind: "StatefulSet", Name: "cache", Controller: &controller}},
+		},
+		Spec: corev1.PodSpec{
+			NodeName: "worker-1",
+			Volumes:  []corev1.Volume{{Name: "scratch", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}},
+		},
+	}
+	client := fake.NewSimpleClientset(node, pod)
+	manager := NewKubernetesManagerWithClient(profile, func([]byte) (kubernetes.Interface, error) { return client, nil })
+	execution := testContext(profile, "runtime_target.kubernetes.node-manage", "node-manage", 6)
+	execution.Inputs["_resolvedSecretContent"] = "dummy-kubeconfig"
+	input := testInput(profile, "node-manage", 6)
+	input.Parameters = map[string]any{"action": "drain", "nodeName": "worker-1"}
+
+	_, err := manager.Apply(context.Background(), execution, input)
+	var status *StatusError
+	if !errors.As(err, &status) || status.HTTPStatus != 409 || !strings.Contains(err.Error(), "emptyDir or hostPath") {
+		t.Fatalf("expected fail-closed local-storage error, got %v", err)
+	}
+}
+
+func TestKubernetesManagerReplaceNodeAddsFirstThenRemovesOld(t *testing.T) {
+	profile := mustProfile(t, "runtime-target.lifecycle.kubernetes")
+	oldNode := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1", UID: "old-uid"}, Spec: corev1.NodeSpec{Unschedulable: true}}
+	client := fake.NewSimpleClientset(oldNode)
+	fakeProvisioner := &fakeProvisionerDelegator{addResult: provision.AddNodesResult{Joined: 1}}
+	manager := NewKubernetesManagerWithProvisioner(profile, fakeProvisioner)
+	manager.clientFunc = func([]byte) (kubernetes.Interface, error) { return client, nil }
+	execution := testContext(profile, "runtime_target.kubernetes.node-manage", "node-manage", 20)
+	execution.Inputs["_resolvedSecretContent"] = "dummy-kubeconfig"
+	input := testInput(profile, "node-manage", 20)
+	input.SSHSecretRef = &SecretReference{Provider: "local", Scope: "tenant", Name: "ssh-key", Version: "1"}
+	input.Parameters = map[string]any{
+		"action": "replace", "nodeName": "worker-1", "nodeUID": "old-uid",
+		"replacement": map[string]any{"name": "worker-2", "user": "ubuntu", "port": float64(22)},
+	}
+	manager.targets[input.TargetID] = targetRecord{
+		TenantID: "tenant-a", TargetID: input.TargetID, TargetKind: "KubernetesTarget",
+		Managed: true, DesiredVersion: "v1.36.6",
+		Outputs: map[string]string{"endpoint": "10.0.0.10:6443"},
+	}
+
+	result, err := manager.Apply(context.Background(), execution, input)
+	if err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	if fakeProvisioner.addSpec.Nodes[0].ID != "worker-2" || fakeProvisioner.removeSpec.NodeName != "worker-1" {
+		t.Fatalf("unexpected provisioner calls: add=%+v remove=%+v", fakeProvisioner.addSpec, fakeProvisioner.removeSpec)
+	}
+	if result.Outputs["replacementName"] != "worker-2" || result.Outputs["removed"] != "true" {
+		t.Fatalf("unexpected outputs: %+v", result.Outputs)
+	}
+	if _, err := client.CoreV1().Nodes().Get(context.Background(), "worker-1", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("old node was not deleted: %v", err)
+	}
+}
+
+func TestKubernetesManagerReplaceNodeKeepsOldWhenRemoveFails(t *testing.T) {
+	profile := mustProfile(t, "runtime-target.lifecycle.kubernetes")
+	oldNode := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1", UID: "old-uid"}, Spec: corev1.NodeSpec{Unschedulable: true}}
+	client := fake.NewSimpleClientset(oldNode)
+	fakeProvisioner := &fakeProvisionerDelegator{addResult: provision.AddNodesResult{Joined: 1}, removeErr: errors.New("ssh reset failed")}
+	manager := NewKubernetesManagerWithProvisioner(profile, fakeProvisioner)
+	manager.clientFunc = func([]byte) (kubernetes.Interface, error) { return client, nil }
+	execution := testContext(profile, "runtime_target.kubernetes.node-manage", "node-manage", 22)
+	execution.Inputs["_resolvedSecretContent"] = "dummy-kubeconfig"
+	input := testInput(profile, "node-manage", 22)
+	input.SSHSecretRef = &SecretReference{Provider: "local", Scope: "tenant", Name: "ssh-key", Version: "1"}
+	input.Parameters = map[string]any{
+		"action": "replace", "nodeName": "worker-1", "nodeUID": "old-uid",
+		"replacement": map[string]any{"name": "worker-2"},
+	}
+	manager.targets[input.TargetID] = targetRecord{
+		TenantID: "tenant-a", TargetID: input.TargetID, TargetKind: "KubernetesTarget",
+		Managed: true, DesiredVersion: "v1.36.6",
+		Outputs: map[string]string{"endpoint": "10.0.0.10:6443"},
+	}
+
+	_, err := manager.Apply(context.Background(), execution, input)
+	if err == nil {
+		t.Fatal("expected old-node removal failure")
+	}
+	if fakeProvisioner.addSpec.Nodes[0].ID != "worker-2" || fakeProvisioner.removeSpec.NodeName != "worker-1" {
+		t.Fatalf("unexpected calls: add=%+v remove=%+v", fakeProvisioner.addSpec, fakeProvisioner.removeSpec)
+	}
+	if _, getErr := client.CoreV1().Nodes().Get(context.Background(), "worker-1", metav1.GetOptions{}); getErr != nil {
+		t.Fatalf("old node must remain after removal failure: %v", getErr)
+	}
+}
+
+func TestKubernetesManagerReplaceNodeLeavesOldNodeWhenAddFails(t *testing.T) {
+	profile := mustProfile(t, "runtime-target.lifecycle.kubernetes")
+	oldNode := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1", UID: "old-uid"}, Spec: corev1.NodeSpec{Unschedulable: true}}
+	client := fake.NewSimpleClientset(oldNode)
+	fakeProvisioner := &fakeProvisionerDelegator{addErr: errors.New("ssh unreachable")}
+	manager := NewKubernetesManagerWithProvisioner(profile, fakeProvisioner)
+	manager.clientFunc = func([]byte) (kubernetes.Interface, error) { return client, nil }
+	execution := testContext(profile, "runtime_target.kubernetes.node-manage", "node-manage", 21)
+	execution.Inputs["_resolvedSecretContent"] = "dummy-kubeconfig"
+	input := testInput(profile, "node-manage", 21)
+	input.SSHSecretRef = &SecretReference{Provider: "local", Scope: "tenant", Name: "ssh-key", Version: "1"}
+	input.Parameters = map[string]any{
+		"action": "replace", "nodeName": "worker-1", "nodeUID": "old-uid",
+		"replacement": map[string]any{"name": "worker-2"},
+	}
+	manager.targets[input.TargetID] = targetRecord{
+		TenantID: "tenant-a", TargetID: input.TargetID, TargetKind: "KubernetesTarget",
+		Managed: true, DesiredVersion: "v1.36.6",
+		Outputs: map[string]string{"endpoint": "10.0.0.10:6443"},
+	}
+
+	_, err := manager.Apply(context.Background(), execution, input)
+	if err == nil {
+		t.Fatal("expected replacement add failure")
+	}
+	if fakeProvisioner.removeSpec.NodeName != "" {
+		t.Fatal("old node removal must not run when replacement add fails")
+	}
+	if _, getErr := client.CoreV1().Nodes().Get(context.Background(), "worker-1", metav1.GetOptions{}); getErr != nil {
+		t.Fatalf("old node must remain: %v", getErr)
+	}
+}
+
+func TestKubernetesManagerRemoveNodeAfterDrain(t *testing.T) {
+	profile := mustProfile(t, "runtime-target.lifecycle.kubernetes")
+	controller := true
+	_ = controller
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", UID: "node-uid-1"},
+		Spec:       corev1.NodeSpec{Unschedulable: true},
+	}
+	ds := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "agent", Namespace: "kube-system",
+			OwnerReferences: []metav1.OwnerReference{{Kind: "DaemonSet", Name: "agent", Controller: &controller}},
+		},
+		Spec: corev1.PodSpec{NodeName: "worker-1"},
+	}
+	client := fake.NewSimpleClientset(node, ds)
+	fakeProvisioner := &fakeProvisionerDelegator{}
+	manager := NewKubernetesManagerWithProvisioner(profile, fakeProvisioner)
+	manager.clientFunc = func([]byte) (kubernetes.Interface, error) { return client, nil }
+	execution := testContext(profile, "runtime_target.kubernetes.node-manage", "node-manage", 8)
+	execution.Inputs["_resolvedSecretContent"] = "dummy-kubeconfig"
+	input := testInput(profile, "node-manage", 8)
+	input.SSHSecretRef = &SecretReference{Provider: "local", Scope: "tenant", Name: "ssh-key", Version: "1"}
+	input.Parameters = map[string]any{"action": "remove", "nodeName": "worker-1", "nodeUID": "node-uid-1"}
+
+	result, err := manager.Apply(context.Background(), execution, input)
+	if err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if result.Outputs["removed"] != "true" || fakeProvisioner.removeSpec.NodeName != "worker-1" {
+		t.Fatalf("unexpected remove result: %+v spec=%+v", result.Outputs, fakeProvisioner.removeSpec)
+	}
+	if _, err := client.CoreV1().Nodes().Get(context.Background(), "worker-1", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("node was not deleted: %v", err)
+	}
+}
+
+func TestKubernetesManagerRemoveNodeRejectsUIDMismatch(t *testing.T) {
+	profile := mustProfile(t, "runtime-target.lifecycle.kubernetes")
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", UID: "node-uid-1"},
+		Spec:       corev1.NodeSpec{Unschedulable: true},
+	}
+	client := fake.NewSimpleClientset(node)
+	fakeProvisioner := &fakeProvisionerDelegator{}
+	manager := NewKubernetesManagerWithProvisioner(profile, fakeProvisioner)
+	manager.clientFunc = func([]byte) (kubernetes.Interface, error) { return client, nil }
+	execution := testContext(profile, "runtime_target.kubernetes.node-manage", "node-manage", 9)
+	execution.Inputs["_resolvedSecretContent"] = "dummy-kubeconfig"
+	input := testInput(profile, "node-manage", 9)
+	input.SSHSecretRef = &SecretReference{Provider: "local", Scope: "tenant", Name: "ssh-key", Version: "1"}
+	input.Parameters = map[string]any{"action": "remove", "nodeName": "worker-1", "nodeUID": "different-uid"}
+
+	_, err := manager.Apply(context.Background(), execution, input)
+	var status *StatusError
+	if !errors.As(err, &status) || status.HTTPStatus != 409 {
+		t.Fatalf("expected UID conflict, got %v", err)
+	}
+	if fakeProvisioner.removeSpec.NodeName != "" {
+		t.Fatal("SSH removal must not run when UID differs")
+	}
 }
 
 func TestParseNodesValidation(t *testing.T) {
@@ -551,5 +905,43 @@ func TestParseLifecycleInputNodeAddContract(t *testing.T) {
 	execution.Inputs = incomplete
 	if _, err := parseLifecycleInput(profile, execution); err == nil || !strings.Contains(err.Error(), "sshSecretRef is required for node add") {
 		t.Fatalf("node-add without sshSecretRef must be refused, got %v", err)
+	}
+}
+
+func TestKubernetesManagerCordonAndUncordonNode(t *testing.T) {
+	profile := mustProfile(t, "runtime-target.lifecycle.kubernetes")
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}}
+	client := fake.NewSimpleClientset(node)
+	manager := NewKubernetesManagerWithClient(profile, func([]byte) (kubernetes.Interface, error) { return client, nil })
+	execution := testContext(profile, "runtime_target.kubernetes.node-cordon", "node-cordon", 3)
+	execution.Inputs["_resolvedSecretContent"] = "dummy-kubeconfig"
+	input := testInput(profile, "node-cordon", 3)
+	input.Parameters = map[string]any{"nodeName": "worker-1"}
+
+	result, err := manager.Apply(context.Background(), execution, input)
+	if err != nil {
+		t.Fatalf("cordon: %v", err)
+	}
+	if result.Outputs["unschedulable"] != "true" || result.Outputs["nodeName"] != "worker-1" {
+		t.Fatalf("unexpected cordon outputs: %+v", result.Outputs)
+	}
+	got, err := client.CoreV1().Nodes().Get(context.Background(), "worker-1", metav1.GetOptions{})
+	if err != nil || !got.Spec.Unschedulable {
+		t.Fatalf("node not cordoned: %+v %v", got, err)
+	}
+
+	uncordonProfile := mustProfile(t, "runtime-target.lifecycle.kubernetes")
+	uncordonClient := fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}, Spec: corev1.NodeSpec{Unschedulable: true}})
+	uncordonManager := NewKubernetesManagerWithClient(uncordonProfile, func([]byte) (kubernetes.Interface, error) { return uncordonClient, nil })
+	uncordonExecution := testContext(uncordonProfile, "runtime_target.kubernetes.node-uncordon", "node-uncordon", 3)
+	uncordonExecution.Inputs["_resolvedSecretContent"] = "dummy-kubeconfig"
+	uncordonInput := testInput(uncordonProfile, "node-uncordon", 3)
+	uncordonInput.Parameters = map[string]any{"nodeName": "worker-1"}
+	if _, err := uncordonManager.Apply(context.Background(), uncordonExecution, uncordonInput); err != nil {
+		t.Fatalf("uncordon: %v", err)
+	}
+	got, err = uncordonClient.CoreV1().Nodes().Get(context.Background(), "worker-1", metav1.GetOptions{})
+	if err != nil || got.Spec.Unschedulable {
+		t.Fatalf("node not uncordoned: %+v %v", got, err)
 	}
 }

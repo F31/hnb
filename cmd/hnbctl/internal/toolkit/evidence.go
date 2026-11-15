@@ -196,14 +196,12 @@ func containsStr(list []string, want string) bool {
 	return false
 }
 
-// Evidence for the current change: the method-level provider route and the
-// existing-route Minimal full-platform delivery are certified. Bootstrap and
-// LiteHA/StandardHA/Enterprise and offline remain blocked until their own
-// evidence exists. Certifying Minimal applies at the platform level only; the
-// bootstrap route stays blocked, so existing-route evidence is never promoted
-// into a kubeadm bootstrap release.
+// Evidence for the current change: Minimal (bundled), and LiteHA with
+// in-cluster HA (3 control-plane domains, CloudNativePG + 3-node JetStream)
+// have their own real-cluster reports. StandardHA/Enterprise, the bootstrap
+// route and offline delivery remain blocked until their own evidence exists.
 var CurrentEvidence = &EvidenceMatrix{
-	Version:       "2026-11-08",
+	Version:       "2026-11-13",
 	CertifiedOS:   []string{"ubuntu-24.04", "rocky-10.1"},
 	CertifiedArch: []string{"amd64"},
 	OSAdaptations: []OSAdaptation{
@@ -214,18 +212,19 @@ var CurrentEvidence = &EvidenceMatrix{
 	Kubernetes: []EvidenceVersion{
 		{Version: "1.36.5", Status: "certified", Report: "docs/acceptance/reports/20261011-provider-ssh-ubuntu2404.md"},
 		{Version: "1.36.4", Status: "certified", Report: "docs/acceptance/reports/20261108-s4-candidate-0.1.1-kind-install.md"},
+		{Version: "1.36.6", Status: "certified", Report: "docs/acceptance/reports/20261113-incluster-ha-failover.md"},
 	},
 	CNI: []EvidenceVersion{
 		{Plugin: "cilium", Version: "1.20.1", Status: "certified", Report: "docs/acceptance/reports/20261011-provider-ssh-ubuntu2404.md (cilium)"},
 	},
 	Profiles: []EvidenceProfile{
 		{Name: "Minimal", Status: "certified", Backings: []string{"bundled"}, Reasons: []string{"existing-route bundled full platform delivery E2E passed; see docs/acceptance/reports/20261016-existing-minimal-e2e.md. Bootstrap route remains blocked by its own route gate."}},
-		{Name: "LiteHA", Status: "blocked", Backings: []string{"in-cluster-ha", "external"}, Reasons: []string{"no HA failure-domain, PostgreSQL failover or JetStream node drills; no RPO/RTO", "in-cluster-ha needs >=3 control-plane domains plus a data-plane operator drill"}},
+		{Name: "LiteHA", Status: "certified", Backings: []string{"in-cluster-ha"}, Reasons: []string{"3 control-plane domains; CNPG primary failover RTO 15.851s with RPO=0 for committed row; JetStream node failover RTO 12.523s; see docs/acceptance/reports/20261113-incluster-ha-failover.md"}},
 		{Name: "StandardHA", Status: "blocked", Backings: []string{"in-cluster-ha", "external"}, Reasons: []string{"no certified HA topology evidence"}},
 		{Name: "Enterprise", Status: "blocked", Backings: []string{"in-cluster-ha", "external"}, Reasons: []string{"no capacity or recovery evidence"}},
 	},
 	ProfilePaths: []EvidencePath{
-		{From: "Minimal", To: "LiteHA", Status: "blocked", Backings: []string{"in-cluster-ha", "external"}, Reasons: []string{"no HA failure-domain, PostgreSQL failover or JetStream node drills; no RPO/RTO"}},
+		{From: "Minimal", To: "LiteHA", Status: "certified", Backings: []string{"in-cluster-ha"}, Report: "docs/acceptance/reports/20261113-incluster-ha-failover.md"},
 		{From: "LiteHA", To: "StandardHA", Status: "blocked", Reasons: []string{"no HA topology or capacity evidence"}},
 		{From: "StandardHA", To: "Enterprise", Status: "blocked", Reasons: []string{"no capacity or recovery evidence"}},
 	},

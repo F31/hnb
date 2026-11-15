@@ -133,3 +133,64 @@ func TestExistingPlanStartsInfrastructureBeforeMigration(t *testing.T) {
 		t.Fatal("dependency stages are out of order")
 	}
 }
+
+func TestRenderRewritesImagesToInternalRegistryWithoutChangingDigest(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("Helm unavailable")
+	}
+	cfg, lock, chart, bindings := renderFixture(t)
+	cfg.Spec.Artifacts = ArtifactsConfig{Mode: ArtifactsOffline, BundlePath: "/tmp/bundle.json", ImageRegistry: "harbor.internal/hnb"}
+	rendered, err := RenderLockedChart(context.Background(), cfg, lock, chart, bindings, "startup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := "sha256:" + strings.Repeat("a", 64)
+	if !bytes.Contains(rendered, []byte("harbor.internal/hnb/apiserver@"+digest)) {
+		t.Fatalf("internal registry image missing: %s", rendered)
+	}
+	if bytes.Contains(rendered, []byte("registry.test:5000/hnb/api")) {
+		t.Fatalf("source registry leaked into rendered manifest: %s", rendered)
+	}
+}
+
+func TestArtifactsImageRegistryValidation(t *testing.T) {
+	for _, value := range []string{"harbor.internal/hnb", "harbor.internal:5000/hnb-offline"} {
+		cfg := DeploymentConfig{Spec: ConfigSpec{Artifacts: ArtifactsConfig{Mode: ArtifactsOffline, BundlePath: "/tmp/bundle.json", ImageRegistry: value}}}
+		if problems := cfg.Spec.Artifacts.validate(false); len(problems) != 0 {
+			t.Fatalf("%q rejected: %v", value, problems)
+		}
+	}
+	for _, value := range []string{"https://harbor.internal/hnb", "harbor.internal", "harbor.internal/hnb:tag", "Harbor.Internal/hnb", "harbor.internal//hnb"} {
+		cfg := DeploymentConfig{Spec: ConfigSpec{Artifacts: ArtifactsConfig{Mode: ArtifactsOffline, BundlePath: "/tmp/bundle.json", ImageRegistry: value}}}
+		if problems := cfg.Spec.Artifacts.validate(false); len(problems) == 0 {
+			t.Fatalf("%q accepted", value)
+		}
+	}
+}
+
+func TestRenderInjectsImagePullSecret(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("Helm unavailable")
+	}
+	cfg, lock, chart, bindings := renderFixture(t)
+	cfg.Spec.Artifacts = ArtifactsConfig{Mode: ArtifactsOffline, BundlePath: "/tmp/bundle.json", ImageRegistry: "harbor.hnb.local/hnb-private", ImagePullSecret: "hnb-pull"}
+	out, err := RenderLockedChart(context.Background(), cfg, lock, chart, bindings, "full")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(out, &doc); err != nil {
+		t.Fatal(err)
+	}
+	podSpec := doc["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	refs, _ := podSpec["imagePullSecrets"].([]any)
+	if len(refs) != 1 {
+		t.Fatalf("imagePullSecrets not injected: %+v", refs)
+	}
+	if refs[0].(map[string]any)["name"] != "hnb-pull" {
+		t.Fatalf("wrong imagePullSecret: %+v", refs)
+	}
+	if !strings.Contains(string(out), "harbor.hnb.local/hnb-private/apiserver") {
+		t.Fatal("rendered image was not rewritten to the private registry")
+	}
+}

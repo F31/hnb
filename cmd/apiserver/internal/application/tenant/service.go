@@ -417,9 +417,23 @@ func (r *SQLRepository) CreateTenant(ctx context.Context, tenant TenantRecord) e
 	if err != nil {
 		return err
 	}
-	_, err = r.db.ExecContext(ctx, `INSERT INTO tenants (id, name, display_name, status, quota, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		tenant.ID, tenant.Name, tenant.DisplayName, tenant.Status, quotaJSON, tenant.CreatedAt, tenant.UpdatedAt)
-	return err
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO tenants (id, name, display_name, status, quota, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+		tenant.ID, tenant.Name, tenant.DisplayName, tenant.Status, quotaJSON, tenant.CreatedAt, tenant.UpdatedAt); err != nil {
+		return err
+	}
+	// A tenant without a workspace cannot land in the console. Create the same
+	// default workspace atomically so onboarding never needs a lab SQL seed.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO workspaces (id, tenant_id, name, display_name, labels, is_active, quota, created_at, updated_at)
+		VALUES ($1,$2,'default','Default','{}',true,'{}',$3,$3)`,
+		uuid.NewString(), tenant.ID, tenant.CreatedAt); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (r *SQLRepository) GetTenant(ctx context.Context, id string) (*TenantRecord, error) {

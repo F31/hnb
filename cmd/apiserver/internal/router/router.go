@@ -323,6 +323,7 @@ func NewWithCapabilities(db *sql.DB, ts *tunnel.TunnelServer, authMW *middleware
 	coreMux.HandleFunc("POST /api/v1/resources/clusters/{id}/kubeconfig:download", coreHandlers["resources.clusters.downloadKubeconfig"])
 	coreMux.HandleFunc("POST /api/v1/resources/clusters/{id}/agent-onboarding", coreHandlers["resources.clusters.agentOnboarding"])
 	coreMux.HandleFunc("GET /api/v1/application-deliveries", handler.NewApplicationDeliveryHandler(db).List)
+	coreMux.HandleFunc("POST /api/v1/application-deliveries", handler.NewApplicationDeliveryHandler(db).Create)
 	coreMux.HandleFunc("POST /api/v1/application-deliveries/{id}/actions", resourceClusterH.ApplicationAction)
 	coreMux.HandleFunc("POST /api/v1/application-plans:preview", handler.NewApplicationPlanHandler(db).Preview)
 	readinessHandler := handler.NewApplicationReadinessHandler(db)

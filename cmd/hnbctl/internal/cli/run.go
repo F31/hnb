@@ -215,6 +215,8 @@ spec:
   artifacts:
     mode: online                  # online | mirror | offline
     bundlePath: ""
+    imageRegistry: ""           # optional internal Harbor base for offline functional tests
+    imagePullSecret: ""         # optional docker-registry Secret for a private registry
   timeouts:
     download: 15m
     readiness: 10m
@@ -279,6 +281,8 @@ spec:
   artifacts:
     mode: online
     bundlePath: ""
+    imageRegistry: ""
+    imagePullSecret: ""
   timeouts:
     download: 15m
     readiness: 10m
@@ -389,7 +393,7 @@ func runPreflight(ctx context.Context, env *Env, args []string) Result {
 		report.Checks = append(report.Checks, httpProbe.ProbeLockedArtifacts(probeCtx, lock)...)
 		cancel()
 	} else {
-		report.Checks = append(report.Checks, toolkit.PreflightCheck{CheckID: "artifacts.offline-closure", Scope: "artifacts", ObservedAt: time.Now().UTC(), Status: toolkit.StatusBlocked, Expected: "verified local dependency closure without public requests", Actual: "offline closure probe not implemented; no public artifact or entry requests made", ReasonCode: "OFFLINE_CLOSURE_UNVERIFIED", Remediation: "Complete bundle closure validation before offline installation."})
+		report.Checks = append(report.Checks, offlineClosureChecks(cfg, lock)...)
 	}
 	for _, reason := range toolkit.EvidenceGate(cfg, toolkit.CurrentEvidence) {
 		category, _, _ := strings.Cut(reason, " ")
@@ -415,6 +419,29 @@ func runPreflight(ctx context.Context, env *Env, args []string) Result {
 		return fail(ReasonOutputFailed, "cannot write preflight stdout")
 	}
 	return fail(ReasonPreflightBlocked, "preflight blocked; partial checks and missing delivery evidence cannot authorize installation")
+}
+
+// offlineClosureChecks verifies local material without issuing any HTTP probe.
+// A complete bundle is not an installation certificate; it only proves that the
+// installer can proceed without resolving public artifacts.
+func offlineClosureChecks(cfg *toolkit.DeploymentConfig, lock *toolkit.ReleaseLock) []toolkit.PreflightCheck {
+	now := time.Now().UTC()
+	if cfg.Spec.Artifacts.ImageRegistry == "" {
+		return []toolkit.PreflightCheck{{CheckID: "artifacts.offline-image-source", Scope: "artifacts", ObservedAt: now, Status: toolkit.StatusBlocked, Expected: "internal image registry base for offline material", Actual: "artifacts.imageRegistry is empty", ReasonCode: "OFFLINE_IMAGE_SOURCE_UNSET", Remediation: "Set artifacts.imageRegistry to the internal Harbor repository base for the functional offline route."}}
+	}
+	bundle, err := toolkit.LoadBundleManifest(cfg.Spec.Artifacts.BundlePath)
+	if err != nil {
+		return []toolkit.PreflightCheck{{CheckID: "artifacts.offline-closure", Scope: "artifacts", ObservedAt: now, Status: toolkit.StatusBlocked, Expected: "readable verified local bundle", Actual: "bundle manifest unavailable", ReasonCode: "OFFLINE_BUNDLE_UNREADABLE", Remediation: "Import and verify the local bundle before offline install."}}
+	}
+	verification := toolkit.VerifyOfflineBundle(bundle, lock, filepath.Dir(cfg.Spec.Artifacts.BundlePath))
+	if !verification.Complete {
+		actual := fmt.Sprintf("missing=%d corrupt=%d", len(verification.Missing), len(verification.Corrupt))
+		if len(verification.Reasons) > 0 {
+			actual = strings.Join(verification.Reasons, "; ")
+		}
+		return []toolkit.PreflightCheck{{CheckID: "artifacts.offline-closure", Scope: "artifacts", ObservedAt: now, Status: toolkit.StatusBlocked, Expected: "complete local bundle verified without public requests", Actual: actual, ReasonCode: "OFFLINE_CLOSURE_INCOMPLETE", Remediation: "Re-import/verify the full bundle; do not contact public sources."}}
+	}
+	return []toolkit.PreflightCheck{{CheckID: "artifacts.offline-closure", Scope: "artifacts", ObservedAt: now, Status: toolkit.StatusPass, Expected: "complete local bundle verified without public requests", Actual: fmt.Sprintf("bundle=%s entries=%d", bundle.BundleID, len(bundle.Entries)), ReasonCode: "CHECK_PASSED"}}
 }
 
 func readValidatedLock(cfg *toolkit.DeploymentConfig, path string) (*toolkit.ReleaseLock, []byte, error) {
@@ -561,33 +588,68 @@ func runInstall(ctx context.Context, env *Env, args []string) Result {
 	}
 	executed := false
 	if opts.execute {
-		// The execution path is reached only with an explicit request. It always
-		// enforces the delivery evidence gate first; no node or cluster is
-		// contacted while the gate refuses, and nothing is mutated.
-		gate := toolkit.EvidenceGate(cfg, toolkit.CurrentEvidence)
-		if len(gate) > 0 {
-			result = fail(ReasonPlatformNotVerified, "install execution refused: "+strings.Join(gate, "; "))
-		} else if cfg.Spec.Mode != toolkit.ModeExisting {
-			result = fail(ReasonTargetActionMissing, "install execution refused: the platform applier currently supports the existing-cluster route; bootstrap additionally requires the wired management adapter")
-		} else if opts.chartPackage == "" || opts.bindings == "" {
-			result = fail(ReasonInvalidConfig, "install execution requires --chart-package and --bindings to render the platform release")
-		} else if applierErr := runInstallExecution(ctx, env, store, writer, active.Epoch, cfg, lock, opts); applierErr != nil {
-			result = failf(ReasonPlatformNotVerified, "%v", applierErr)
+		// The execution path is reached only with an explicit request. The
+		// production path always enforces the delivery evidence gate first. The
+		// functional-test path is a separate, explicitly non-production route:
+		// it requires a complete local bundle, an internal registry base, local
+		// chart/migrations and the existing-cluster mode. It never marks the
+		// install as production-authorized.
+		if opts.functionalTest {
+			if cfg.Spec.Artifacts.Mode != toolkit.ArtifactsOffline {
+				result = fail(ReasonInvalidConfig, "functional-test requires artifacts.mode=offline")
+			} else if cfg.Spec.Mode != toolkit.ModeExisting {
+				result = fail(ReasonTargetActionMissing, "functional-test supports only the existing-cluster route")
+			} else if cfg.Spec.Artifacts.ImageRegistry == "" {
+				result = fail(ReasonInvalidConfig, "functional-test requires artifacts.imageRegistry")
+			} else if opts.chartPackage == "" || opts.bindings == "" || opts.migrationsDir == "" {
+				result = fail(ReasonInvalidConfig, "functional-test requires --chart-package, --bindings and --migrations-dir")
+			} else {
+				blocked := false
+				for _, check := range offlineClosureChecks(cfg, lock) {
+					if check.Status == toolkit.StatusBlocked {
+						blocked = true
+						result = fail(ReasonInvalidConfig, "functional-test offline closure blocked: "+check.ReasonCode+" "+check.Actual)
+						break
+					}
+				}
+				if !blocked {
+					if applierErr := runInstallExecution(ctx, env, store, writer, active.Epoch, cfg, lock, opts); applierErr != nil {
+						result = failf(ReasonPlatformNotVerified, "%v", applierErr)
+					} else {
+						result = success("")
+						executed = true
+						reasons = append(reasons, "FUNCTIONAL_TEST_ONLY: executed with local bundle and internal registry; productionAuthorized=false")
+					}
+				}
+			}
 		} else {
-			result = success("")
-			executed = true
+			gate := toolkit.EvidenceGate(cfg, toolkit.CurrentEvidence)
+			if len(gate) > 0 {
+				result = fail(ReasonPlatformNotVerified, "install execution refused: "+strings.Join(gate, "; "))
+			} else if cfg.Spec.Mode != toolkit.ModeExisting {
+				result = fail(ReasonTargetActionMissing, "install execution refused: the platform applier currently supports the existing-cluster route; bootstrap additionally requires the wired management adapter")
+			} else if opts.chartPackage == "" || opts.bindings == "" {
+				result = fail(ReasonInvalidConfig, "install execution requires --chart-package and --bindings to render the platform release")
+			} else if applierErr := runInstallExecution(ctx, env, store, writer, active.Epoch, cfg, lock, opts); applierErr != nil {
+				result = failf(ReasonPlatformNotVerified, "%v", applierErr)
+			} else {
+				result = success("")
+				executed = true
+			}
 		}
 	}
 	doc := map[string]any{
-		"schemaVersion":       "install-plan/v1",
-		"installationId":      run.RunID,
-		"run":                 run.RunID,
-		"runDir":              store.Dir,
-		"configPath":          filepath.Join(store.Dir, "deployment.yaml"),
-		"executionAuthorized": executed,
-		"ownership":           ownership,
-		"plan":                plan,
-		"reasons":             reasons,
+		"schemaVersion":        "install-plan/v1",
+		"installationId":       run.RunID,
+		"run":                  run.RunID,
+		"runDir":               store.Dir,
+		"configPath":           filepath.Join(store.Dir, "deployment.yaml"),
+		"executionAuthorized":  executed,
+		"functionalTest":       opts.functionalTest,
+		"productionAuthorized": !opts.functionalTest && executed,
+		"ownership":            ownership,
+		"plan":                 plan,
+		"reasons":              reasons,
 	}
 	finalState := toolkit.PhaseBlockedState
 	var completed []toolkit.PhaseName

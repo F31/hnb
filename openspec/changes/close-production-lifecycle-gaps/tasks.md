@@ -1,0 +1,147 @@
+# Tasks: close-production-lifecycle-gaps
+
+执行顺序 G0 → G1 → G2 → G3/G4 → G5 → G6。每项完成时必须附正式证据或明确 blocker；`functional/lab/kind/fixture/synthetic` 结果不得标记为生产完成。任务编号后的 `[PLC-xxx]` 对应 `specs/production-lifecycle-closure/spec.md`。
+
+**G0 执行状态（2026-11-15）：** 1.1–1.4、1.6 已完成；1.5 等待 SLO/审批；2.1–2.8 因当前环境不满足 3 AZ/3 worker/Harbor HA/默认 StorageClass/accepted GatewayClass 而保持 blocked。预检 6 failures，见 `docs/acceptance/reports/20261115-g0-environment-inventory.md`。
+
+**G1 非环境任务（2026-11-15）：** 3.4、3.9 完成；3.2、3.3、3.5、3.6、3.7 已做 candidate/lab 级准备但仍需正式 lock/CVE/签名/GC/外部 KMS；3.1/3.8 仍 blocked。证据 `docs/acceptance/reports/20261115-g1-release-chart-hygiene.md`、`docs/acceptance/reports/20261115-g1-image-sboms.md`。
+
+## 1. 闭环登记与基线（G0 前置）
+
+- [x] 1.1 [PLC-001] 创建 `docs/acceptance/production-closure-register.yaml`，录入本 change 全部 Requirement、owner、gate、status、evidence、blockers。
+  - 证据：`docs/acceptance/production-closure-register.yaml`（10 Requirements；8 partial、2 blocked、0 done）。
+- [x] 1.2 [PLC-001] 实现/接入登记表校验脚本：ID 唯一、Requirement 存在、`done` 必须有 production evidence、`functional` 不得用于发布。
+  - 证据：`scripts/production/check-production-closure-register.py`；`make production-closure-check` 通过。
+- [x] 1.3 [PLC-001] 建立证据分级规则：lab / functional / production 的字段、目录、保留期和过期策略；绑定 release lock、镜像 digest、target UID、环境、命令、报告。
+  - 证据：`docs/acceptance/production-evidence-grading.md`。
+- [x] 1.4 [PLC-001] 为现有 2026-11-14 functional 证据逐项登记来源和限制，明确 `productionAuthorized=false`。
+  - 证据：登记表 `evidence` 字段；现有报告均保留 functional/lab 限制。
+- [ ] 1.5 [PLC-001] 冻结需要关闭的 SLO/RTO/RPO、维护窗口、业务探针、支持边界和 GA 门；记录批准人/日期。
+  - 2026-11-15 blocked：草案 `docs/deployment/production-slo-rto-rpo.md` 已写，但审批人/日期、业务探针和外部评审批次未确认。
+- [x] 1.6 [PLC-001] N/A 数据库迁移：本变更新增闭环登记/证据字段，不新增业务中间件；如后续动作需要 schema，单独补 migration + rollback。
+  - 证据：登记表/证据分级为 Git 文档；未新增 DB/中间件。
+
+## 2. G0 环境、拓扑与基础设施
+
+- [ ] 2.1 [PLC-002] 提供/租用 3 个独立 AZ，记录 AZ 边界、网络延迟、故障域证明。
+  - 2026-11-15 blocked：当前 3 个 control-plane 在 1 个 zone；无独立 AZ 资源。
+- [ ] 2.2 [PLC-002] 部署 3 control-plane + ≥3 worker，校验 anti-affinity/topology spread 和实际分布。
+  - 2026-11-15 blocked：3 control-plane 已存在，worker=0；未部署 worker。
+- [ ] 2.3 [PLC-002] 部署 Harbor HA（2+ 实例 + 外部 PG/Redis/S3 或复制 backing），记录实例、backing、GC 和引用保护。
+  - 2026-11-15 blocked：lab Harbor 单 endpoint；无 HA backing 或第二实例。
+- [ ] 2.4 [PLC-002] 建立受信 CA/DNS，Harbor/edge/Portal 全部使用受信证书，移除 `skip_verify`。
+  - 2026-11-15 partial：lab Harbor 已重签证书 SAN 含 `172.20.0.3`、CA 验证通过；受信 DNS/生产 CA 和所有 edge 未完成。
+- [ ] 2.5 [PLC-002] 建立单一默认 StorageClass 和 accepted GatewayClass；记录 UID/provisioner/controller。
+  - 2026-11-15 blocked：`hlvm-b` 存在但无默认 StorageClass；无 accepted GatewayClass。
+- [ ] 2.6 [PLC-002] 提供 ≥3 台 4GB 边缘节点，统一 Ubuntu 24.04/amd64；记录 enrollment 前置。
+  - 2026-11-15 blocked：未提供独立 edge 节点/资源。
+- [ ] 2.7 [PLC-002] 生成容量/网络/存储/HA 预检清单，`preflight-liteha.sh` 零失败；保存报告。
+  - 2026-11-15 blocked：预检 6 failures（0 worker、1 zone、无默认 SC、无 accepted GatewayClass、Harbor 1 endpoint、bootstrap refresher）；证据 `docs/acceptance/reports/20261115-g0-environment-inventory.md`。
+- [ ] 2.8 [PLC-002] 验证 3 AZ 故障域不是同区三主机：记录独立电源/网络/主机故障域证据。
+  - 2026-11-15 blocked：当前只有 1 zone，无法产生独立故障域证据。
+
+## 3. G1 正式发布、离线闭包与供应链
+
+- [ ] 3.1 [PLC-003] 生成正式 LiteHA + in-cluster-ha + air-gap release lock，包含 Chart/CLI/镜像/迁移/OS 依赖 digest。
+  - 2026-11-15 partial：clean chart 已重锁为 `release.lock-0.1.10-clean-candidate.yaml`，`hnbctl render` 成功（20 个唯一镜像）；并以 functional upgrade run `d8b68831…` 应用成功（19/19、迁移账本 108/107/107）。正式 Harbor HA/source、SBOM/签名和环境未就绪。
+- [ ] 3.2 [PLC-003] 生成 SBOM、CVE 报告和镜像/Chart/CLI 签名；高危未豁免项阻断发布。
+  - 2026-11-15 partial：20 个 candidate 镜像 Syft SPDX SBOM 已生成（manifest sha256 `7fe9b2…`）；clean Chart/candidate lock/SBOM 已用本地 RSA 签名并验签；grype CVE DB 下载失败，受信签名身份/来源仍 blocked。
+- [ ] 3.3 [PLC-003] 生成正式离线 bundle，执行 prepare→verify→import→archive；记录缺失项为零和 digest。
+  - 2026-11-15 partial：Ubuntu candidate bundle `bundle-922e67f2940d54a2` verify `complete=true`；非正式 release，`offlineInstallCertified=false`。
+- [x] 3.4 [PLC-003] 为 OS package index、pause sandbox、迁移 checksum 建立可复现生成脚本和校验。
+  - 证据：`scripts/production/index-ubuntu-debs.py`、candidate bundle verify、`docs/acceptance/reports/20261114-production-airgap-material-attempt.md`。
+- [ ] 3.5 [PLC-003] 从生产包移除 `skip_verify`、public project、lab tunnel、root agent、公网 fallback。
+  - 2026-11-15 partial：clean chart 通过 `.helmignore` 和 forbidden-marker scan；正式 bundle/source 尚未重锁。
+- [ ] 3.6 [PLC-003] 实现 Harbor 证书/robot 凭据轮换、撤销和过期 fail-closed；记录最小权限。
+  - 2026-11-15 partial：pull-only robot A→B、pull secret 更新、删除 A 后旧 secret `401 Unauthorized` 已验证；证书轮换仍手工，外部 Secret/KMS、自动过期检查和 agent 凭据轮换未完成。
+- [ ] 3.7 [PLC-003] 验证 registry GC/引用保护不会删除在用 digest；记录前后扫描。
+  - 2026-11-15 partial：20/20 lock digest 在 `hnb-replicated` 可解析（`scripts/production/verify-locked-image-refs.sh`）；已给 20 个 digest 打 `lock-0.1.10` 标签，但 `registry garbage-collect --delete-untagged` 在 `hnb/alert-manager` 标记阶段失败，GC 中止；post-attempt 扫描仍 missing=0，但无成功 post-GC 证明。
+- [ ] 3.8 [PLC-003] 将正式离线包在禁公网环境执行 verify/import；记录环境条件、无公网 fallback 和结果。
+- [x] 3.9 [PLC-003] N/A 新数据库：复用 PostgreSQL Operation Store/Alert Store；如引入外部 KMS/HSM，单独评审安装、升级、备份、恢复、卸载。
+  - 证据：本 change 未新增 DB/中间件；KMS/HSM 仍为 G6 blocker。
+
+## 4. G2 集群安装、升级、回滚、恢复
+
+- [ ] 4.1 [PLC-004] 在真实 Ubuntu 24.04/amd64/3 AZ 上使用正式离线包执行首次安装；记录耗时和人工步骤。
+- [ ] 4.2 [PLC-004] 将 functional 安装证据替换为 production 证据；校验 `functionalTest` 不进入生产报告。
+- [ ] 4.3 [PLC-004] 用正式 target lock 执行升级；校验 lock/Chart/CLI/迁移/备份与目标 UID。
+- [ ] 4.4 [PLC-004] 执行升级失败回滚和不可逆路径拒绝；记录半安装恢复和审计。
+- [ ] 4.5 [PLC-004] 生成完整恢复 manifest：PG、JetStream、身份/撤销、制品摘要、业务卷、PVC。
+- [ ] 4.6 [PLC-004] 在隔离 3 AZ 目标执行整组恢复；验证登录、读写、消息幂等/fencing、撤销不回退和业务探针。
+- [ ] 4.7 [PLC-004] 用批准阈值计算平台/业务 RTO/RPO；未达阈值更新矩阵并保持 blocked。
+- [ ] 4.8 [PLC-004] 执行离线升级、恢复和补包；记录维护窗口、持续业务探针和不可逆拒绝。
+- [ ] 4.9 [PLC-004] 验证 synthetic release、kind/Debian、同机 registry 不能作为生产证据。
+
+## 5. G3 节点与边缘生命周期
+
+- [ ] 5.1 [PLC-005] 为 node-add 登记有效 conformance，绑定实际镜像 digest 和目标拓扑。
+- [ ] 5.2 [PLC-005] 完成节点 add/join 真实 Operation：SSH SecretReference、目标 UID、已有节点不重复 init。
+- [ ] 5.3 [PLC-005] 实现 cordon/drain，展示 Pod 迁移、失败 Pod 和回滚条件。
+  - 2026-11-15 partial：`ManageNode` 已贯通 platform-api planner → apiserver BFF/IAM → provider `node-manage`；cordon/uncordon 在云集群完成 live Operation（`eec9d668…` succeeded、`703a3073…` succeeded，节点调度性已恢复）；drain 已实现 policy/v1 eviction、DaemonSet/static 跳过、unmanaged/emptyDir/hostPath fail-closed、PDB 失败回滚；双节点 kind 上完成 provider live drain（evictedPods=1、skippedPods=2）；云集群完成完整 BFF/Operation drain（`d366bbcf…`/`8e8c8329…` succeeded，synthetic 空节点），并使用最小权限 ServiceAccount `hnb-node-manager` 轮换 target credential。Portal NodeList 已接入 cordon/uncordon/drain typed Intent、STALE 确认与 Operation 轮询；前端 typecheck/build 通过；Playwright cluster-management 已覆盖 cordon/uncordon/确认 drain 的 UI 与 Intent 形状，并提供 Operation 详情深链（API 仍为 mock）。双节点 kind 已补 PDB 拒绝、emptyDir、hostPath 三类真实 drain 失败：均返回 409 并恢复节点 schedulable。真实云节点 drain 尚未执行（受 stateful/emptyDir/PDB 与无 disposable worker 限制）。已修复 Shell 插件路由未注入 router 导致 `/resource/operations/:id` 直达 404，以及 OperationDetail 在 `allowedActions=null` 时崩溃、状态/类型标签键错误。真实后端 Playwright 已通过 BFF/platform-api 提交 synthetic 节点 drain（`383897e0…` pending_approval → UI 批准 → succeeded），并使用最小权限 SA 完成 live Operation；真实 add/remove/replace/upgrade 仍未实现。
+- [ ] 5.4 [PLC-005] 实现 remove/replace，覆盖 workload 迁移、PV/PVC 依赖、审计和半删除保护。
+  - 2026-11-15 partial：已实现 remove/replace code slice。remove：`ManageNode` 接受 `remove` + `nodeUID` + `sshSecretRef`；provider 强制节点已 cordoned/drained、UID 匹配、无普通 Pod，先 SSH `kubeadm reset`/停止 kubelet，再按 UID 删除 Node，并检测重新注册的半删除。replace：先通过 AddNodes 加入 replacement 并完成 Ready 验收，再 remove 旧节点；AddNodes 失败不删除旧节点，remove 失败保留新节点和旧节点并返回失败。`pkg/provision.RemoveNode`、provider replace/remove 及 API 校验单测通过；replace 已覆盖 AddNodes 失败保留旧节点、remove 失败保留新旧节点、UID 不匹配拒绝。Portal 已增加 remove/replace 受控抽屉（nodeUID、SSH key、replacement、drain 风险提示），Playwright mock 覆盖 remove 和 replace 的 intent、nodeUID、replacement 与 SSH SecretReference，cluster-management E2E 19 项通过；真实 SSH 节点演练尚未实现。
+- [ ] 5.5 [PLC-005] 实现 OS/Kubernetes 滚动升级；校验版本 patch、节点批次、失败暂停和回滚。
+- [ ] 5.6 [PLC-005] 节点详情接入真实磁盘/网卡/Pod/容量数据，移除 fixture 默认路径。
+- [ ] 5.7 [PLC-005] Playwright 在真实后端执行 add/drain/remove/upgrade，不使用 mock。
+  - 2026-11-15 partial：`web/e2e/real-node-approval.spec.ts` 已通过 `REAL_BACKEND=1` 对真实 cloud BFF 运行：登录真实 Console、打开 `/resource/operations/:id`、点击「批准」、轮询真实 API、刷新后断言成功；Operation `383897e0-2f02-4718-a89e-f5cc2983d605` 为 synthetic 节点 drain，状态 `pending_approval → succeeded`。add/remove/upgrade 真实后端 Playwright 仍缺失；测试默认 skip，需必须的 `HNB_ADMIN_PASSWORD`、`REAL_OPERATION_ID` 和真实 API。
+- [ ] 5.8 [PLC-006] 实现 EdgeGroup 创建、批量 enrollment/re-enrollment 和旧 generation fencing。
+- [ ] 5.9 [PLC-006] 实现断连重连、离线缓存策略和退役；验证不删除审计事实。
+- [ ] 5.10 [PLC-006] 生产 edge 使用受信 TLS、非 root agent、最小 RBAC；移除 hostNetwork/host-local forward。
+- [ ] 5.11 [PLC-006] 验证 KubeEdge 节点不重复部署 HNB Agent，edge 目标状态可观测。
+
+## 6. G4 网络与存储生命周期
+
+- [ ] 6.1 [PLC-007] 实现 CNI 安装/升级真实 BFF/Provider 路径和 conformance。
+- [ ] 6.2 [PLC-007] 实现 Gateway/HTTPRoute 创建/更新/回滚，校验 accepted GatewayClass 和受信证书。
+- [ ] 6.3 [PLC-007] 实现 NetworkPolicy/ClusterwidePolicy 应用/删除/预览和拒绝越权策略。
+- [ ] 6.4 [PLC-007] 实现 DNS/TLS 配置和入口诊断，返回真实解析、证书、路由和后端状态。
+- [ ] 6.5 [PLC-007] 启用真实网络页面；未实现动作返回 `UNSUPPORTED`，移除 fixture 数据。
+- [ ] 6.6 [PLC-007] Playwright 执行网络全链路，不使用 mock；记录失败回滚。
+- [ ] 6.7 [PLC-008] 实现 StorageClass 供给/绑定/同步/解绑，校验 StorageClass UID/版本和 target ownership。
+- [ ] 6.8 [PLC-008] 实现 PVC 创建/扩容，校验 allowVolumeExpansion、版本和失败保留原容量。
+- [ ] 6.9 [PLC-008] 实现快照/克隆/快照恢复，校验快照 UID、PVC/卷依赖和恢复后读写。
+- [ ] 6.10 [PLC-008] 实现删除/保留、retained-volume 清洗和回收；拒绝不安全回收。
+- [ ] 6.11 [PLC-008] 接入 HLVM/TopoLVM 容量/健康/SMART 降级；Unknown 不得显示 Healthy。
+- [ ] 6.12 [PLC-008] 存储页面从只读 inventory 升级为真实生命周期；移除 fixture/mock E2E。
+- [ ] 6.13 [PLC-008] 执行 PVC 扩容/快照/恢复/回收真实演练并保存报告。
+
+## 7. G5 监控、告警、SLO 与运维
+
+- [ ] 7.1 [PLC-009] 部署/接入 Prometheus、Alertmanager、Grafana 和日志后端；记录保留/容量。
+- [ ] 7.2 [PLC-009] 用受信身份注入租户/目标标签，验证客户端不可伪造标签。
+- [ ] 7.3 [PLC-009] 建立 Node NotReady、target STALE、PVC/磁盘、证书、CNI、Provider 错误、Outbox/JetStream 积压、PG/NATS/Harbor 故障告警。
+- [ ] 7.4 [PLC-009] 实现 Portal 告警中心：确认/认领/静默/跳转及告警→资源→Operation→日志/指标→Runbook。
+- [ ] 7.5 [PLC-009] 发布 SLO dashboard：错误预算、容量、证书到期；后端不可用显示 `Unknown`。
+- [ ] 7.6 [PLC-009] 编写安装、升级、回滚、节点替换、Harbor 故障、离线补包、整组恢复 runbook。
+- [ ] 7.7 [PLC-009] 实现脱敏 collect，覆盖身份续期、积压、依赖、观测水位；凭据/私钥/客户数据负向测试。
+- [ ] 7.8 [PLC-009] 执行 72h 长稳和故障演练，记录告警可定位、误报/漏报和人工步骤。
+
+## 8. G5 HA/DR 与故障域演练
+
+- [ ] 8.1 [PLC-004] 执行单 AZ/control-plane 故障、PG primary 切换、JetStream leader/节点故障、Harbor 实例故障。
+- [ ] 8.2 [PLC-004] 记录实际 RTO/RPO、业务探针、错误预算和数据丢失窗口。
+- [ ] 8.3 [PLC-004] 执行 etcd IO 争用/容量压力和 PG/NATS 容量测试，回写最小规格与告警阈值。
+- [ ] 8.4 [PLC-004] 执行离线升级、失败回滚、整组恢复和补包；验证引用、幂等/fencing、撤销不回退。
+- [ ] 8.5 [PLC-009] 验证 IPv6 公网阻断、内网 registry/服务可达和失败关闭。
+- [ ] 8.6 [PLC-004] 验证证书/robot 轮换、agent/Harbor 凭据撤销和过期 fail-closed。
+
+## 9. G6 安全、Conformance、非实现者与 GA
+
+- [ ] 9.1 [PLC-010] 执行外部安全审计/渗透测试：租户隔离、TLS、Secret、RBAC、供应链、Harbor、agent、离线包。
+- [ ] 9.2 [PLC-010] 复核 SBOM/CVE/镜像签名/ReleaseLock/Chart/CLI/迁移与运行身份一致。
+- [ ] 9.3 [PLC-010] 登记 import、node-add、upgrade、unmanage、deploy/delete/service/httproute、storage/network 动作的有效 conformance。
+- [ ] 9.4 [PLC-010] 验证过期 conformance、旧镜像 digest、旧 target UID 和越权动作被阻断。
+- [ ] 9.5 [PLC-010] 非实现者仅凭正式离线包/runbook 从零复装，复验节点/边缘/网络/存储/监控/业务探针。
+- [ ] 9.6 [PLC-010] 记录非实现者耗时、人工步骤、偏差和必须由实现者补的步骤。
+- [ ] 9.7 [PLC-010] 更新支持矩阵/验收 registry/closure register，撤掉所有 lab-only/未实测生产声明。
+- [ ] 9.8 [PLC-010] 执行 GA 评审；任一 G0–G6 门未关闭则保持生产候选并列出负责人/日期。
+- [ ] 9.9 [PLC-010] 归档证据并运行 `openspec validate --all --strict`，再执行 change archive。
+
+## Exit Criteria
+
+- G0：3 独立 AZ、3 CP+3W、Harbor HA、受信 CA/DNS、默认 StorageClass、accepted GatewayClass、≥3 边缘节点全部实测。
+- G1：正式 lock/bundle/SBOM/CVE/签名完整，禁用 `skip_verify`/public project/lab tunnel。
+- G2：真实 Ubuntu/禁公网安装、升级、回滚、整组恢复和 RTO/RPO 通过；synthetic/functional 证据不进入生产。
+- G3/G4：节点、边缘、网络、存储真实 API + Portal + Playwright 无 mock；未实现动作返回 `UNSUPPORTED`。
+- G5：监控/告警/SLO/runbook/故障演练和 IPv6/证书轮换通过。
+- G6：外部审计、conformance、非实现者复装、支持矩阵和 GA 评审完成；未实测组合保持 blocked。

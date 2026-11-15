@@ -95,6 +95,7 @@ func TestClusterRoutePermissionMatrix(t *testing.T) {
 		{name: "import", method: http.MethodPost, path: "/api/v1/runtime-intents", body: `{"kind":"ImportRuntimeTarget"}`, action: iam.ActionCreate},
 		{name: "upgrade", method: http.MethodPost, path: "/api/v1/runtime-intents", body: `{"kind":"UpgradeRuntimeTarget"}`, action: iam.ActionUpdate},
 		{name: "delete-unmanage", method: http.MethodPost, path: "/api/v1/runtime-intents", body: `{"kind":"DeleteRuntimeTarget"}`, action: iam.ActionDelete},
+		{name: "manage-node", method: http.MethodPost, path: "/api/v1/runtime-intents", body: `{"kind":"ManageNode"}`, action: iam.ActionUpdate},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -1089,6 +1089,7 @@ var clusterIntentKinds = map[string]bool{
 	"UpgradeRuntimeTarget":   true,
 	"DeleteRuntimeTarget":    true,
 	"AddNodesRuntimeTarget":  true,
+	"ManageNode":             true,
 }
 
 type bffIntentEnvelope struct {
@@ -1284,7 +1285,8 @@ func (h *ResourceClusterHandler) SubmitRuntimeIntentBatch(w http.ResponseWriter,
 
 func bffIntentSemanticDigest(envelope bffIntentEnvelope) string {
 	document := core.IntentSemanticDocument{
-		APIVersion: envelope.APIVersion, Kind: envelope.Kind, TargetID: envelope.Spec.TargetID,
+		APIVersion: envelope.APIVersion, Kind: envelope.Kind,
+		TargetRef: envelope.Spec.TargetID, TargetID: envelope.Spec.TargetID,
 		TargetKind: envelope.Spec.TargetKind, ExpectedVersion: envelope.Spec.ExpectedVersion,
 		BindingID: envelope.Spec.BindingID, BindingVersion: envelope.Spec.BindingVersion,
 		OfferingID: envelope.Spec.OfferingID, OfferingVersion: envelope.Spec.OfferingVersion,
@@ -1332,7 +1334,7 @@ func validateBFFClusterIntent(envelope bffIntentEnvelope) error {
 	switch envelope.Kind {
 	case "ImportRuntimeTarget":
 		return nil
-	case "UpgradeRuntimeTarget", "DeleteRuntimeTarget", "AddNodesRuntimeTarget":
+	case "UpgradeRuntimeTarget", "DeleteRuntimeTarget", "AddNodesRuntimeTarget", "ManageNode":
 		if !uuidStr(envelope.Spec.TargetID) {
 			return errors.New("spec.targetId must be a valid UUID")
 		}
@@ -1352,6 +1354,73 @@ func validateBFFClusterIntent(envelope bffIntentEnvelope) error {
 			if _, ok := envelope.Spec.Parameters["nodes"]; !ok {
 				return errors.New("spec.parameters.nodes is required")
 			}
+		}
+		if envelope.Kind == "ManageNode" {
+			if envelope.Spec.TargetKind != "KubernetesTarget" {
+				return errors.New("ManageNode requires KubernetesTarget")
+			}
+			action, _ := envelope.Spec.Parameters["action"].(string)
+			if action != "cordon" && action != "uncordon" && action != "drain" && action != "remove" && action != "replace" {
+				return errors.New("spec.parameters.action must be cordon, uncordon, drain, remove, or replace")
+			}
+			want := 2
+			if action == "remove" {
+				want = 3
+			}
+			if action == "replace" {
+				want = 4
+			}
+			if len(envelope.Spec.Parameters) != want {
+				switch want {
+				case 3:
+					return errors.New("spec.parameters must contain exactly action, nodeName, and nodeUID for remove")
+				case 4:
+					return errors.New("spec.parameters must contain exactly action, nodeName, nodeUID, and replacement for replace")
+				default:
+					return errors.New("spec.parameters must contain exactly action and nodeName")
+				}
+			}
+			nodeName, _ := envelope.Spec.Parameters["nodeName"].(string)
+			if nodeName == "" || len(nodeName) > 253 {
+				return errors.New("spec.parameters.nodeName is required")
+			}
+			if action == "remove" || action == "replace" {
+				nodeUID, _ := envelope.Spec.Parameters["nodeUID"].(string)
+				if strings.TrimSpace(nodeUID) == "" || len(nodeUID) > 128 {
+					return errors.New("spec.parameters.nodeUID is required for remove or replace")
+				}
+				if envelope.Spec.SSHSecretRef == nil {
+					return errors.New("spec.sshSecretRef required for node remove or replace")
+				}
+			}
+			if action == "replace" {
+				if err := validateBFFReplacement(envelope.Spec.Parameters["replacement"]); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validateBFFReplacement(raw any) error {
+	obj, ok := raw.(map[string]any)
+	if !ok {
+		return errors.New("spec.parameters.replacement must be an object")
+	}
+	for key := range obj {
+		if key != "name" && key != "user" && key != "port" {
+			return fmt.Errorf("spec.parameters.replacement.%s is not supported", key)
+		}
+	}
+	name, _ := obj["name"].(string)
+	if strings.TrimSpace(name) == "" || len(name) > 253 {
+		return errors.New("spec.parameters.replacement.name is required")
+	}
+	if rawPort, exists := obj["port"]; exists {
+		port, ok := rawPort.(float64)
+		if !ok || port < 1 || port > 65535 || port != float64(int(port)) {
+			return errors.New("spec.parameters.replacement.port must be an integer between 1 and 65535")
 		}
 	}
 	return nil

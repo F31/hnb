@@ -258,6 +258,11 @@ network-registry:
 kubernetes-provider:
   enabled: true
   replicaCount: 1
+  hostNetwork: false
+  defaultTargetId: ""
+  defaultTenantId: default
+  tenantIsolation: false
+  targetKubeconfigs: []
   image:
     repository: hnb/kubernetes-provider
   identity:
@@ -278,6 +283,13 @@ karmada-provider:
   replicaCount: 1
   image:
     repository: hnb/karmada-provider
+  nats:
+    existingAccountSecret: hnb-platform-nats
+    existingClientTLSSecret: hnb-nats-tls
+  karmada:
+    kubeconfigSecret: ""
+    kubeconfigKey: kubeconfig
+    memberStatusInterval: 30s
   resources:
     requests:
       cpu: 200m

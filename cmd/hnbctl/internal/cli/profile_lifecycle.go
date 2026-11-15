@@ -22,7 +22,7 @@ func runProfileUpgrade(ctx context.Context, env *Env, args []string) Result {
 	var to, from, configPath, lockPath, format, chartPackage, bindings, migrationsDir, runsDir string
 	var backing, operatorReadyFlag string
 	var controlNodeCount int
-	var allowDowngrade, execute, backupVerified, allowIrreversible bool
+	var allowDowngrade, execute, backupVerified, allowIrreversible, functionalTest, rollback bool
 	var workloads stringSlice
 	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -42,6 +42,8 @@ func runProfileUpgrade(ctx context.Context, env *Env, args []string) Result {
 	fs.StringVar(&runsDir, "runs-dir", "", "private upgrade history root (--execute)")
 	fs.BoolVar(&backupVerified, "backup-verified", false, "assert a verified backup exists (required when the plan migrates)")
 	fs.BoolVar(&allowIrreversible, "allow-irreversible", false, "acknowledge irreversible migrations")
+	fs.BoolVar(&functionalTest, "functional-test", false, "execute the offline functional-test upgrade route; never production-authorized")
+	fs.BoolVar(&rollback, "rollback", false, "execute a resource rollback to the supplied target lock (functional-test only)")
 	fs.StringVar(&format, "format", "human", "human or json")
 	if err := fs.Parse(args); err != nil {
 		return fail(ReasonInvalidConfig, "invalid upgrade flags: "+err.Error())
@@ -54,6 +56,15 @@ func runProfileUpgrade(ctx context.Context, env *Env, args []string) Result {
 	}
 	if format != "human" && format != "json" {
 		return fail(ReasonInvalidConfig, "--format must be human or json")
+	}
+	if functionalTest && !execute {
+		return fail(ReasonInvalidConfig, "--functional-test requires --execute")
+	}
+	if rollback && !execute {
+		return fail(ReasonInvalidConfig, "--rollback requires --execute")
+	}
+	if rollback && !functionalTest {
+		return fail(ReasonInvalidConfig, "--rollback requires --functional-test until production rollback authorization exists")
 	}
 	if backing != "" && backing != "bundled" && backing != "in-cluster-ha" && backing != "external" {
 		return fail(ReasonInvalidConfig, "--backing must be bundled, in-cluster-ha or external")
@@ -89,6 +100,18 @@ func runProfileUpgrade(ctx context.Context, env *Env, args []string) Result {
 	if _, ok := toolkit.ProfileShape(source); !ok {
 		return fail(ReasonInvalidConfig, "unknown source profile "+from)
 	}
+	if functionalTest {
+		if configPath == "" {
+			return fail(ReasonInvalidConfig, "--functional-test requires -f to validate the offline functional-test route")
+		}
+		cfg, err := readConfig(configPath)
+		if err != nil {
+			return failf(ReasonInvalidConfig, "cannot read DeploymentConfig: %v", err)
+		}
+		if cfg.Spec.Mode != toolkit.ModeExisting || cfg.Spec.Artifacts.Mode != toolkit.ArtifactsOffline || cfg.Spec.Artifacts.ImageRegistry == "" {
+			return fail(ReasonInvalidConfig, "functional-test upgrade requires existing cluster, offline artifacts and internal image registry")
+		}
+	}
 	var lock *toolkit.ReleaseLock
 	if lockPath != "" {
 		data, err := os.ReadFile(lockPath)
@@ -99,9 +122,13 @@ func runProfileUpgrade(ctx context.Context, env *Env, args []string) Result {
 			}
 		}
 	}
+	evidence := toolkit.CurrentEvidence
+	if functionalTest {
+		evidence = nil
+	}
 	plan, err := toolkit.PlanUpgrade(toolkit.UpgradeInput{
 		From: source, To: target, AllowDowngrade: allowDowngrade,
-		Lock: lock, Evidence: toolkit.CurrentEvidence,
+		Lock: lock, Evidence: evidence,
 		BackingOverride: backing, ControlPlaneDomains: controlNodeCount, OperatorReady: operatorReady,
 	})
 	if err != nil {
@@ -128,14 +155,14 @@ func runProfileUpgrade(ctx context.Context, env *Env, args []string) Result {
 		if !plan.Authorized {
 			return fail(ReasonPlatformNotVerified, "upgrade execution refused: "+strings.Join(plan.Blocked, "; "))
 		}
-		return runProfileUpgradeExecution(ctx, env, plan, configPath, lock, chartPackage, bindings, workloads, migrationsDir, runsDir, backupVerified, allowIrreversible)
+		return runProfileUpgradeExecution(ctx, env, plan, configPath, lock, chartPackage, bindings, workloads, migrationsDir, runsDir, backupVerified, allowIrreversible, functionalTest, rollback)
 	}
 	return success("")
 }
 
 // runProfileUpgradeExecution renders the target release and drives the gated
 // upgrade executor. It is only reached once PlanUpgrade is authorized.
-func runProfileUpgradeExecution(ctx context.Context, env *Env, plan toolkit.UpgradePlan, configPath string, lock *toolkit.ReleaseLock, chartPackage, bindings string, workloads stringSlice, migrationsDir, runsDir string, backupVerified, allowIrreversible bool) Result {
+func runProfileUpgradeExecution(ctx context.Context, env *Env, plan toolkit.UpgradePlan, configPath string, lock *toolkit.ReleaseLock, chartPackage, bindings string, workloads stringSlice, migrationsDir, runsDir string, backupVerified, allowIrreversible, functionalTest, rollback bool) Result {
 	if configPath == "" {
 		return fail(ReasonInvalidConfig, "--execute requires -f to load the target configuration")
 	}
@@ -198,20 +225,36 @@ func runProfileUpgradeExecution(ctx context.Context, env *Env, plan toolkit.Upgr
 		if perr != nil {
 			return failf(ReasonPlatformNotVerified, "cannot resolve migration planes: %v", perr)
 		}
+		stopForward, ferr := prepareMigrationAccess(ctx, cfg, planes)
+		if ferr != nil {
+			return failf(ReasonPlatformNotVerified, "cannot reach migration database: %v", ferr)
+		}
+		defer stopForward()
+		restore, rerr := pauseSelfMigratingWorkloads(ctx, cfg)
+		if rerr != nil {
+			return failf(ReasonPlatformNotVerified, "cannot pause apiserver for migrations: %v", rerr)
+		}
+		defer func() { _ = restore() }()
 		steps.Migrate = func(ctx context.Context) error {
 			_, merr := toolkit.RunDatabaseMigrations(ctx, planes, nil)
 			return merr
 		}
 	}
-	result, err := toolkit.RunUpgrade(ctx, toolkit.UpgradeExecutionInput{
+	execution := toolkit.UpgradeExecutionInput{
 		Store: store, Writer: writer, Epoch: active.Epoch, Plan: plan,
 		RequiresBackup: migrationsDir != "", BackupVerified: backupVerified, AllowIrreversible: allowIrreversible,
 		Timeout: cfg.Spec.Timeouts.Readiness, Steps: steps,
-	})
+	}
+	var result toolkit.UpgradeExecutionResult
+	if rollback {
+		result, err = toolkit.RunUpgradeRollback(ctx, execution)
+	} else {
+		result, err = toolkit.RunUpgrade(ctx, execution)
+	}
 	if err != nil {
 		return failf(ReasonPlatformNotVerified, "upgrade failed: %v (run %s)", err, run.RunID)
 	}
-	fmt.Fprintf(env.Stdout, "upgrade %s -> %s status=%s run=%s applied=%v\n", plan.From, plan.To, result.Status, run.RunID, result.Applied)
+	fmt.Fprintf(env.Stdout, "upgrade %s -> %s status=%s run=%s applied=%v functionalTest=%v productionAuthorized=%v rollback=%v\n", plan.From, plan.To, result.Status, run.RunID, result.Applied, functionalTest, !functionalTest, rollback)
 	return success("")
 }
 

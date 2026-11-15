@@ -10,6 +10,13 @@ import (
 // transition and that the declared migration chain is contiguous per owner.
 // Callers use it before planning or executing an upgrade.
 func (l *ReleaseLock) ValidateUpgrade(from, to Profile) []string {
+	// A same-profile transition is a patch/re-release upgrade, not a profile
+	// transition. It still has to satisfy the target profile contract and the
+	// migration-chain continuity check, but it does not need a declared
+	// profile-to-profile path.
+	if from == to {
+		return l.validateMigrationChain()
+	}
 	var problems []string
 	if len(l.SupportedUpgrades) == 0 {
 		return []string{"UPGRADE_PATH_UNDECLARED: lock declares no supported upgrades"}

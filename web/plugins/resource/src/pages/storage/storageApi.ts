@@ -7,6 +7,8 @@ import type {
   ProviderBackendSchemaList,
   StorageBackend,
   StorageBackendInput,
+  WorkloadStorageOffering,
+  WorkloadStorageOfferingInput,
   WorkloadStorageOfferingList,
 } from '@hnb/contracts/storage'
 import { getClusterApiClient } from '../cluster-management/api/clusterApi'
@@ -35,8 +37,85 @@ export function createStorageBackend(input: StorageBackendInput): Promise<Storag
   })
 }
 
+export function deleteStorageBackend(id: string, version: number): Promise<void> {
+  return client().delete<void>(`${STORAGE_PATH}/backends/${encodeURIComponent(id)}`, {
+    headers: {
+      'If-Match': `"${version}"`,
+      'Idempotency-Key': crypto.randomUUID(),
+    },
+  })
+}
+
 export function listStorageOfferings(): Promise<WorkloadStorageOfferingList> {
   return client().get<WorkloadStorageOfferingList>(`${STORAGE_PATH}/offerings`)
+}
+
+export function createStorageOffering(input: WorkloadStorageOfferingInput): Promise<WorkloadStorageOffering> {
+  return client().post<WorkloadStorageOffering>(`${STORAGE_PATH}/offerings`, input, {
+    headers: { 'Idempotency-Key': crypto.randomUUID() },
+  })
+}
+
+export function deleteStorageBinding(id: string, version: number): Promise<void> {
+  return client().delete<void>(`${STORAGE_PATH}/bindings/${encodeURIComponent(id)}`, {
+    headers: {
+      'If-Match': `"${version}"`,
+      'Idempotency-Key': crypto.randomUUID(),
+    },
+  })
+}
+
+export function reconcileStorageBinding(id: string, version: number, targetVersion: number): Promise<unknown> {
+  return client().post<unknown>(`${STORAGE_PATH}/bindings/${encodeURIComponent(id)}/intents/reconcile`, { targetVersion }, {
+    headers: {
+      'If-Match': `"${version}"`,
+      'Idempotency-Key': crypto.randomUUID(),
+    },
+  })
+}
+
+export function deleteStorageOffering(id: string, version: number): Promise<void> {
+  return client().delete<void>(`${STORAGE_PATH}/offerings/${encodeURIComponent(id)}`, {
+    headers: {
+      'If-Match': `"${version}"`,
+      'Idempotency-Key': crypto.randomUUID(),
+    },
+  })
+}
+
+export interface StorageClassInventoryItem {
+  uid: string
+  resourceVersion: string
+  name: string
+  provisioner: string
+  isDefault: boolean
+  freshness: 'Fresh' | 'Stale' | 'Unknown'
+  observedAt: string
+}
+
+export interface StorageTargetInventory {
+  targetId: string
+  freshness: 'Fresh' | 'Stale' | 'Unknown'
+  observedAt: string
+  storageClasses: StorageClassInventoryItem[]
+}
+
+export function getStorageTargetInventory(targetId: string): Promise<StorageTargetInventory> {
+  return client().get<StorageTargetInventory>(`${STORAGE_PATH}/targets/${encodeURIComponent(targetId)}/inventory?kind=StorageClass`)
+}
+
+export interface ImportStorageClassBindingInput {
+  targetId: string
+  targetVersion: number
+  storageClassName: string
+  storageClassUid: string
+  storageClassResourceVersion: string
+}
+
+export function importStorageClassBinding(offeringId: string, input: ImportStorageClassBindingInput): Promise<unknown> {
+  return client().post<unknown>(`${STORAGE_PATH}/offerings/${encodeURIComponent(offeringId)}/bindings/intents/import`, input, {
+    headers: { 'Idempotency-Key': crypto.randomUUID() },
+  })
 }
 
 export function listStorageOfferingBindings(offeringId: string): Promise<StorageClassBindingList> {

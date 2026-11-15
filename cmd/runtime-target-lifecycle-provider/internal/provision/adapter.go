@@ -12,6 +12,8 @@ type ProvisionSpec = shared.ProvisionSpec
 type Result = shared.Result
 type AddNodesSpec = shared.AddNodesSpec
 type AddNodesResult = shared.AddNodesResult
+type RemoveNodeSpec = shared.RemoveNodeSpec
+type RemoveNodeResult = shared.RemoveNodeResult
 type StepError = shared.StepError
 type SSHRunner = shared.SSHRunner
 type SSHConfigFunc = shared.SSHConfigFunc
@@ -30,6 +32,7 @@ const DefaultSSHUser = shared.DefaultSSHUser
 const RoleControlPlane = shared.RoleControlPlane
 const RoleWorker = shared.RoleWorker
 const AdminKubeconfigScript = shared.AdminKubeconfigScript
+const RemoveNodeScript = shared.RemoveNodeScript
 
 var New = shared.New
 var WithBootstrapper = shared.WithBootstrapper

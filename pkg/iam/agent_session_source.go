@@ -183,23 +183,28 @@ func (i *HTTPAgentSessionIssuer) post(ctx context.Context, path string, body []b
 // half its lifetime. A revoked/rejected session is a permanent stop; a
 // transient issuer failure keeps the old token only until its original exp.
 type AgentSessionTokenSource struct {
-	ctx               context.Context
-	cancel            context.CancelFunc
-	verifier          *AgentTunnelTokenVerifier
-	issuer            AgentSessionIssuer
-	tenantID          string
-	targetID          string
-	enrollmentSecret  string
-	clock             renewalClock
-	once              sync.Once
-	mu                sync.Mutex
-	changed           chan struct{}
-	value             string
-	expiry            time.Time
-	lastErr           error
-	store             AgentSessionPersistenceStore
-	sessionPath       string
-	observerTokenPath string
+	ctx                context.Context
+	cancel             context.CancelFunc
+	verifier           *AgentTunnelTokenVerifier
+	issuer             AgentSessionIssuer
+	tenantID           string
+	targetID           string
+	enrollmentSecret   string
+	enrollmentProvider func() (string, error)
+	clock              renewalClock
+	runMu              sync.Mutex
+	running            bool
+	runID              int64
+	mu                 sync.Mutex
+	changed            chan struct{}
+	value              string
+	expiry             time.Time
+	generation         int64
+	lastErr            error
+	version            int64
+	store              AgentSessionPersistenceStore
+	sessionPath        string
+	observerTokenPath  string
 }
 
 func NewAgentSessionTokenSource(parent context.Context, verifier *AgentTunnelTokenVerifier, issuer AgentSessionIssuer, tenantID, targetID, enrollmentSecret string) (*AgentSessionTokenSource, error) {
@@ -232,6 +237,45 @@ func (s *AgentSessionTokenSource) ConfigurePersistence(store AgentSessionPersist
 	s.mu.Unlock()
 }
 
+// ConfigureEnrollmentSecretProvider enables operator-driven re-enrollment: on
+// a revoked or rejected session the provider is re-read, and a rotated secret
+// is exchanged exactly like the initial one. An unchanged or missing file
+// keeps the fail-closed behavior, so the single-use security boundary holds.
+func (s *AgentSessionTokenSource) ConfigureEnrollmentSecretProvider(provider func() (string, error)) {
+	s.mu.Lock()
+	s.enrollmentProvider = provider
+	s.mu.Unlock()
+}
+
+// ForceReenroll exchanges a rotated enrollment secret after the current
+// session was revoked or rejected. It reports false when no new secret is
+// available or the exchange fails.
+func (s *AgentSessionTokenSource) ForceReenroll(ctx context.Context) bool {
+	s.mu.Lock()
+	provider, current := s.enrollmentProvider, s.enrollmentSecret
+	s.mu.Unlock()
+	if provider == nil {
+		return false
+	}
+	secret, err := provider()
+	if err != nil || secret == "" || secret == current || len(secret) > 512 {
+		return false
+	}
+	credential, err := s.issuer.ExchangeAgentSession(ctx, secret, s.tenantID, s.targetID)
+	if err != nil {
+		return false
+	}
+	if err := s.verify(credential); err != nil {
+		return false
+	}
+	s.mu.Lock()
+	s.enrollmentSecret = secret
+	s.mu.Unlock()
+	s.set(credential)
+	s.startRun()
+	return true
+}
+
 // ConfigureObserverTokenFile writes the session-bound observer token to a
 // private file whenever the session is exchanged or rotated. The observer
 // reporter reads that file for each ingest request.
@@ -241,8 +285,29 @@ func (s *AgentSessionTokenSource) ConfigureObserverTokenFile(path string) {
 	s.mu.Unlock()
 }
 
+// Generation returns the generation of the current durable session. It is zero
+// until the persisted credential is loaded or a new session is exchanged.
+func (s *AgentSessionTokenSource) Generation() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.generation
+}
+
+func (s *AgentSessionTokenSource) startRun() {
+	s.runMu.Lock()
+	if s.running {
+		s.runMu.Unlock()
+		return
+	}
+	s.running = true
+	s.runID++
+	id := s.runID
+	s.runMu.Unlock()
+	go s.run(id)
+}
+
 func (s *AgentSessionTokenSource) Token(ctx context.Context) (string, error) {
-	s.once.Do(func() { go s.run() })
+	s.startRun()
 	for {
 		s.mu.Lock()
 		if s.value != "" && s.expiry.After(s.clock.Now()) {
@@ -272,7 +337,14 @@ func (s *AgentSessionTokenSource) Close() error {
 	return nil
 }
 
-func (s *AgentSessionTokenSource) run() {
+func (s *AgentSessionTokenSource) run(id int64) {
+	defer func() {
+		s.runMu.Lock()
+		if s.runID == id {
+			s.running = false
+		}
+		s.runMu.Unlock()
+	}()
 	if !s.loadPersisted() && !s.exchange() {
 		return
 	}
@@ -281,6 +353,7 @@ func (s *AgentSessionTokenSource) run() {
 		s.mu.Lock()
 		remaining := s.expiry.Sub(s.clock.Now())
 		current := s.value
+		version := s.version
 		s.mu.Unlock()
 		if remaining <= 0 {
 			s.fail(ErrServiceCredentialUnavailable)
@@ -288,6 +361,12 @@ func (s *AgentSessionTokenSource) run() {
 		}
 		if !s.wait(remaining / 2) {
 			return
+		}
+		s.mu.Lock()
+		replaced := s.version != version
+		s.mu.Unlock()
+		if replaced {
+			continue
 		}
 		credential, err := s.issuer.RenewAgentSession(s.ctx, current)
 		if err != nil {
@@ -374,6 +453,8 @@ func (s *AgentSessionTokenSource) verify(credential AgentSessionCredential) erro
 func (s *AgentSessionTokenSource) set(credential AgentSessionCredential) {
 	s.mu.Lock()
 	s.value, s.expiry, s.lastErr = credential.Credential, credential.ExpiresAt, nil
+	s.generation = credential.Generation
+	s.version++
 	store, path, observerPath := s.store, s.sessionPath, s.observerTokenPath
 	s.mu.Unlock()
 	if store != nil && path != "" {

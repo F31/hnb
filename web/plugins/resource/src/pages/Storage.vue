@@ -4,32 +4,42 @@ import { createComponentRegistry } from '@hnb/schema-engine'
 import { useI18n } from 'vue-i18n'
 import {
   HNBAlert,
+  HNBButton,
   HNBPageShell,
   HNBPageState,
   HNBTable,
+  HNBTableActions,
+  HNBConfirmation,
   HNBTabs,
   MetricCard,
   StatusBadge,
 } from '@hnb/ui-kit'
-import type { HNBTableColumn, HNBTab, StatusSemantic } from '@hnb/ui-kit'
+import type { HNBTableAction, HNBTableColumn, HNBTab, StatusSemantic } from '@hnb/ui-kit'
 import type {
   StorageAlertRule,
   StorageBackend,
   StorageClassBinding,
   StorageOverview,
   WorkloadStorageOffering,
+  WorkloadStorageOfferingInput,
   ProviderBackendSchema,
   StorageBackendInput,
 } from '@hnb/contracts/storage'
 import {
   getStorageOverview,
   createStorageBackend,
+  createStorageOffering,
+  deleteStorageBackend,
+  deleteStorageBinding,
+  reconcileStorageBinding,
+  deleteStorageOffering,
   listStorageAlertRules,
   listStorageBackends,
   listStorageOfferingBindings,
   listStorageOfferings,
   listStorageProviderSchemas,
 } from './storage/storageApi'
+import { getCluster } from './cluster-management/api/clusterApi'
 import { BACKEND_CONFIGURATION_COMPONENT, registerStorageComponents } from './storage/runtime/registerStorageComponents'
 import { formatCapacity } from './storage/storagePresentation'
 import type { CapacityStatus } from './storage/storagePresentation'
@@ -48,6 +58,36 @@ const providerSchemas = ref<ProviderBackendSchema[]>([])
 const selectedProvider = ref('')
 const creatingBackend = ref(false)
 const backendFormError = ref('')
+const bindOfferingOpen = computed({
+  get: () => bindOfferingTarget.value !== null,
+  set: (open: boolean) => { if (!open) bindOfferingTarget.value = null },
+})
+const deleteBackendTarget = ref<StorageBackend | null>(null)
+const deleteBackendBusy = ref(false)
+const deleteBackendError = ref('')
+const bindOfferingTarget = ref<WorkloadStorageOffering | null>(null)
+const deleteOfferingTarget = ref<WorkloadStorageOffering | null>(null)
+const deleteOfferingBusy = ref(false)
+const deleteBindingTarget = ref<(StorageClassBinding & { offeringName: string }) | null>(null)
+const deleteBindingBusy = ref(false)
+const deleteBindingError = ref('')
+const reconcileBindingTarget = ref<BindingRow | null>(null)
+const reconcileBindingBusy = ref(false)
+const reconcileBindingError = ref('')
+const deleteOfferingError = ref('')
+const creatingOffering = ref(false)
+const offeringFormError = ref('')
+const offeringForm = ref({
+  name: '',
+  backendId: '',
+  description: '',
+  serviceMode: 'Block' as WorkloadStorageOfferingInput['serviceMode'],
+  accessModes: ['ReadWriteOnce'] as WorkloadStorageOfferingInput['accessModes'],
+  volumeExpansion: 'Unknown' as WorkloadStorageOfferingInput['volumeExpansion'],
+  snapshots: 'Unknown' as WorkloadStorageOfferingInput['snapshots'],
+  clones: 'Unknown' as WorkloadStorageOfferingInput['clones'],
+  protectionClass: 'standard',
+})
 const storageComponents = createComponentRegistry()
 registerStorageComponents(storageComponents)
 
@@ -162,6 +202,19 @@ const backendColumns = computed<HNBTableColumn<StorageBackend>[]>(() => [
     title: t('resource.storage.column.observation'),
     render: (row) => metadata(row.source, row.observedAt, row.freshness),
   },
+  {
+    key: 'actions',
+    title: t('resource.storage.column.actions'),
+    render: (row) => h(HNBTableActions, {
+      actions: [{ label: t('resource.storage.action.delete'), key: 'delete', variant: 'danger' }] as HNBTableAction[],
+      onAction: (key: string) => {
+        if (key === 'delete') {
+          deleteBackendTarget.value = row
+          deleteBackendError.value = ''
+        }
+      },
+    }),
+  },
 ])
 
 const offeringColumns = computed<HNBTableColumn<WorkloadStorageOffering>[]>(() => [
@@ -191,6 +244,71 @@ const offeringColumns = computed<HNBTableColumn<WorkloadStorageOffering>[]>(() =
         }, `${binding.storageClassName} (${binding.targetId})`)
       }))
     },
+  },
+  {
+    key: 'actions',
+    title: t('resource.storage.column.actions'),
+    render: (row) => h(HNBTableActions, {
+      actions: [
+        { label: t('resource.storage.action.bind'), key: 'bind' },
+        { label: t('resource.storage.action.delete'), key: 'delete', variant: 'danger' },
+      ] as HNBTableAction[],
+      onAction: (key: string) => {
+        if (key === 'bind') {
+          bindOfferingTarget.value = row
+        } else if (key === 'delete') {
+          deleteOfferingTarget.value = row
+          deleteOfferingError.value = ''
+        }
+      },
+    }),
+  },
+])
+
+type BindingRow = StorageClassBinding & { offeringName: string }
+
+const bindingRows = computed<BindingRow[]>(() => Object.entries(offeringBindings.value).flatMap(([offeringId, items]) =>
+  items.map((binding) => ({
+    ...binding,
+    offeringName: offerings.value.data.find((offering) => offering.id === offeringId)?.name ?? offeringId,
+  })),
+))
+
+const bindingColumns = computed<HNBTableColumn<BindingRow>[]>(() => [
+  { key: 'offeringName', title: t('resource.storage.binding.offering') },
+  { key: 'targetId', title: t('resource.storage.binding.target') },
+  { key: 'storageClassName', title: t('resource.storage.binding.storageClass') },
+  {
+    key: 'syncState',
+    title: t('resource.storage.binding.syncState'),
+    render: (row) => h(StatusBadge, { label: row.syncState, semantic: row.syncState === 'Active' ? 'success' : row.syncState === 'Drifted' || row.syncState === 'Rejected' ? 'error' : 'info' }),
+  },
+  {
+    key: 'freshness',
+    title: t('resource.storage.binding.freshness'),
+    render: (row) => h(StatusBadge, {
+      label: t(`resource.storage.freshness.${row.freshness}`),
+      semantic: row.freshness === 'Fresh' ? 'success' : row.freshness === 'Stale' ? 'warning' : 'info',
+    }),
+  },
+  {
+    key: 'actions',
+    title: t('resource.storage.column.actions'),
+    render: (row) => h(HNBTableActions, {
+      actions: [
+        { label: t('resource.storage.action.reconcile'), key: 'reconcile' },
+        { label: t('resource.storage.action.unbind'), key: 'delete', variant: 'danger' },
+      ] as HNBTableAction[],
+      onAction: (key: string) => {
+        if (key === 'reconcile') {
+          reconcileBindingTarget.value = row
+          reconcileBindingError.value = ''
+        } else if (key === 'delete') {
+          deleteBindingTarget.value = row
+          deleteBindingError.value = ''
+        }
+      },
+    }),
   },
 ])
 
@@ -274,6 +392,114 @@ async function submitBackend(input: StorageBackendInput): Promise<void> {
   } finally {
     creatingBackend.value = false
   }
+}
+
+async function confirmDeleteBackend(): Promise<void> {
+  const target = deleteBackendTarget.value
+  if (!target || deleteBackendBusy.value) return
+  deleteBackendBusy.value = true
+  deleteBackendError.value = ''
+  try {
+    await deleteStorageBackend(target.id, target.version)
+    deleteBackendTarget.value = null
+    await loadBackends()
+  } catch (error) {
+    deleteBackendError.value = errorMessage(error)
+  } finally {
+    deleteBackendBusy.value = false
+  }
+}
+
+async function confirmDeleteOffering(): Promise<void> {
+  const target = deleteOfferingTarget.value
+  if (!target || deleteOfferingBusy.value) return
+  deleteOfferingBusy.value = true
+  deleteOfferingError.value = ''
+  try {
+    await deleteStorageOffering(target.id, target.version)
+    deleteOfferingTarget.value = null
+    await loadOfferings()
+  } catch (error) {
+    deleteOfferingError.value = errorMessage(error)
+  } finally {
+    deleteOfferingBusy.value = false
+  }
+}
+
+async function confirmReconcileBinding(): Promise<void> {
+  const target = reconcileBindingTarget.value
+  if (!target || reconcileBindingBusy.value) return
+  reconcileBindingBusy.value = true
+  reconcileBindingError.value = ''
+  try {
+    const cluster = await getCluster(target.targetId)
+    if (!cluster.expectedVersion || cluster.expectedVersion < 1) {
+      throw new Error(t('resource.storage.binding.versionRequired'))
+    }
+    await reconcileStorageBinding(target.id, target.version, cluster.expectedVersion)
+    reconcileBindingTarget.value = null
+    await loadOfferings()
+  } catch (error) {
+    reconcileBindingError.value = errorMessage(error)
+  } finally {
+    reconcileBindingBusy.value = false
+  }
+}
+
+async function confirmDeleteBinding(): Promise<void> {
+  const target = deleteBindingTarget.value
+  if (!target || deleteBindingBusy.value) return
+  deleteBindingBusy.value = true
+  deleteBindingError.value = ''
+  try {
+    await deleteStorageBinding(target.id, target.version)
+    deleteBindingTarget.value = null
+    await loadOfferings()
+  } catch (error) {
+    deleteBindingError.value = errorMessage(error)
+  } finally {
+    deleteBindingBusy.value = false
+  }
+}
+
+async function submitOffering(): Promise<void> {
+  const form = offeringForm.value
+  if (!form.name.trim() || form.accessModes.length === 0) {
+    offeringFormError.value = t('resource.storage.offeringForm.required')
+    return
+  }
+  creatingOffering.value = true
+  offeringFormError.value = ''
+  try {
+    await createStorageOffering({
+      ...(form.backendId ? { backendId: form.backendId } : {}),
+      name: form.name.trim(),
+      ...(form.description.trim() ? { description: form.description.trim() } : {}),
+      consumptionModel: 'KubernetesPersistentVolume',
+      serviceMode: form.serviceMode,
+      accessModes: [...form.accessModes],
+      volumeExpansion: form.volumeExpansion,
+      snapshots: form.snapshots,
+      clones: form.clones,
+      protectionClass: form.protectionClass.trim() || 'standard',
+    })
+    offeringForm.value = {
+      name: '', backendId: '', description: '', serviceMode: 'Block',
+      accessModes: ['ReadWriteOnce'], volumeExpansion: 'Unknown', snapshots: 'Unknown', clones: 'Unknown', protectionClass: 'standard',
+    }
+    await loadOfferings()
+  } catch (error) {
+    offeringFormError.value = errorMessage(error)
+  } finally {
+    creatingOffering.value = false
+  }
+}
+
+function toggleOfferingAccessMode(mode: WorkloadStorageOfferingInput['accessModes'][number]): void {
+  const modes = offeringForm.value.accessModes
+  const index = modes.indexOf(mode)
+  if (index >= 0) modes.splice(index, 1)
+  else modes.push(mode)
 }
 
 async function loadOfferings(): Promise<void> {
@@ -409,6 +635,70 @@ onMounted(() => {
       </template>
 
       <template #panel-services>
+        <form class="offering-form" :aria-label="t('resource.storage.offeringForm.ariaLabel')" @submit.prevent="submitOffering">
+          <h2>{{ t('resource.storage.offeringForm.title') }}</h2>
+          <div class="form-grid">
+            <label>
+              <span>{{ t('resource.storage.offeringForm.name') }}</span>
+              <input v-model="offeringForm.name" required maxlength="256" />
+            </label>
+            <label>
+              <span>{{ t('resource.storage.offeringForm.backend') }}</span>
+              <select v-model="offeringForm.backendId">
+                <option value="">{{ t('resource.storage.offeringForm.noBackend') }}</option>
+                <option v-for="backend in backends.data" :key="backend.id" :value="backend.id">{{ backend.displayName }}</option>
+              </select>
+            </label>
+            <label>
+              <span>{{ t('resource.storage.offeringForm.serviceMode') }}</span>
+              <select v-model="offeringForm.serviceMode">
+                <option value="Block">Block</option>
+                <option value="File">File</option>
+              </select>
+            </label>
+            <label>
+              <span>{{ t('resource.storage.offeringForm.protectionClass') }}</span>
+              <input v-model="offeringForm.protectionClass" required maxlength="128" />
+            </label>
+            <fieldset class="access-modes">
+              <legend>{{ t('resource.storage.offeringForm.accessModes') }}</legend>
+              <label v-for="mode in ['ReadWriteOnce', 'ReadOnlyMany', 'ReadWriteMany', 'ReadWriteOncePod'] as const" :key="mode">
+                <input type="checkbox" :checked="offeringForm.accessModes.includes(mode)" @change="toggleOfferingAccessMode(mode)" />
+                <span>{{ mode }}</span>
+              </label>
+            </fieldset>
+            <label>
+              <span>{{ t('resource.storage.offeringForm.volumeExpansion') }}</span>
+              <select v-model="offeringForm.volumeExpansion">
+                <option value="Unknown">Unknown</option>
+                <option value="Supported">Supported</option>
+                <option value="Unsupported">Unsupported</option>
+              </select>
+            </label>
+            <label>
+              <span>{{ t('resource.storage.offeringForm.snapshots') }}</span>
+              <select v-model="offeringForm.snapshots">
+                <option value="Unknown">Unknown</option>
+                <option value="Supported">Supported</option>
+                <option value="Unsupported">Unsupported</option>
+              </select>
+            </label>
+            <label>
+              <span>{{ t('resource.storage.offeringForm.clones') }}</span>
+              <select v-model="offeringForm.clones">
+                <option value="Unknown">Unknown</option>
+                <option value="Supported">Supported</option>
+                <option value="Unsupported">Unsupported</option>
+              </select>
+            </label>
+            <label class="wide">
+              <span>{{ t('resource.storage.offeringForm.description') }}</span>
+              <input v-model="offeringForm.description" maxlength="2048" />
+            </label>
+          </div>
+          <p v-if="offeringFormError" class="form-error" role="alert">{{ offeringFormError }}</p>
+          <HNBButton type="submit" variant="primary" :loading="creatingOffering">{{ t('resource.storage.offeringForm.create') }}</HNBButton>
+        </form>
         <HNBTable
           :columns="offeringColumns"
           :data="offerings.data"
@@ -418,6 +708,18 @@ onMounted(() => {
           min-width="900px"
           :aria-label="$t('resource.storage.tab.services')"
           :empty-title="$t('resource.storage.state.emptyServices')"
+          :error-retry-text="$t('resource.storage.state.retry')"
+          @error-retry="loadOfferings"
+        />
+        <HNBTable
+          :columns="bindingColumns"
+          :data="bindingRows"
+          :loading="offerings.loading"
+          :error="offerings.error"
+          row-key="id"
+          min-width="900px"
+          :aria-label="$t('resource.storage.binding.title')"
+          :empty-title="$t('resource.storage.binding.empty')"
           :error-retry-text="$t('resource.storage.state.retry')"
           @error-retry="loadOfferings"
         />
@@ -438,6 +740,55 @@ onMounted(() => {
         />
       </template>
     </HNBTabs>
+
+    <BindStorageClassDialog
+      v-model="bindOfferingOpen"
+      :offering="bindOfferingTarget"
+      @bound="loadOfferings"
+    />
+
+    <HNBConfirmation
+      :model-value="reconcileBindingTarget !== null"
+      :title="t('resource.storage.action.reconcileTitle')"
+      :description="t('resource.storage.action.reconcileMessage', { name: reconcileBindingTarget?.storageClassName ?? '' })"
+      :error="reconcileBindingError"
+      :loading="reconcileBindingBusy"
+      @update:model-value="(open: boolean) => { if (!open && !reconcileBindingBusy) reconcileBindingTarget = null }"
+      @confirm="confirmReconcileBinding"
+    />
+
+    <HNBConfirmation
+      :model-value="deleteBindingTarget !== null"
+      :title="t('resource.storage.action.unbindTitle')"
+      :description="t('resource.storage.action.unbindMessage', { name: deleteBindingTarget?.storageClassName ?? '' })"
+      :error="deleteBindingError"
+      :loading="deleteBindingBusy"
+      danger
+      @update:model-value="(open: boolean) => { if (!open && !deleteBindingBusy) deleteBindingTarget = null }"
+      @confirm="confirmDeleteBinding"
+    />
+
+    <HNBConfirmation
+      :model-value="deleteOfferingTarget !== null"
+      :title="t('resource.storage.action.deleteOfferingTitle')"
+      :description="t('resource.storage.action.deleteOfferingMessage', { name: deleteOfferingTarget?.name ?? '' })"
+      :error="deleteOfferingError"
+      :loading="deleteOfferingBusy"
+      danger
+      @update:model-value="(open: boolean) => { if (!open && !deleteOfferingBusy) deleteOfferingTarget = null }"
+      @confirm="confirmDeleteOffering"
+    />
+
+    <HNBConfirmation
+      :model-value="deleteBackendTarget !== null"
+      :title="t('resource.storage.action.deleteTitle')"
+      :description="t('resource.storage.action.deleteMessage', { name: deleteBackendTarget?.displayName ?? '' })"
+      :error="deleteBackendError"
+      :loading="deleteBackendBusy"
+      danger
+      @update:model-value="(open: boolean) => { if (!open && !deleteBackendBusy) deleteBackendTarget = null }"
+      @confirm="confirmDeleteBackend"
+    />
   </HNBPageShell>
 </template>
 
@@ -453,6 +804,16 @@ onMounted(() => {
 .provider-picker { display: flex; align-items: center; gap: var(--hnb-space-sm); color: var(--hnb-color-text-secondary); }
 .provider-picker select { min-height: 34px; padding: 0 var(--hnb-space-sm); color: var(--hnb-color-text-primary); background: var(--hnb-color-bg-surface); border: 1px solid var(--hnb-color-border); border-radius: var(--hnb-radius-md); }
 
+.offering-form { display: flex; flex-direction: column; gap: var(--hnb-space-md); padding: var(--hnb-space-md); margin-bottom: var(--hnb-space-lg); border: 1px solid var(--hnb-color-border); border-radius: var(--hnb-radius-lg); background: var(--hnb-color-bg-surface); }
+.offering-form h2 { margin: 0; font-size: 15px; }
+.offering-form .form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--hnb-space-md); }
+.offering-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--hnb-color-text-secondary); }
+.offering-form label.wide { grid-column: 1 / -1; }
+.offering-form input:not([type='checkbox']), .offering-form select { min-height: 34px; padding: 0 var(--hnb-space-sm); color: var(--hnb-color-text-primary); background: var(--hnb-color-bg-surface); border: 1px solid var(--hnb-color-border); border-radius: var(--hnb-radius-md); }
+.access-modes { display: flex; flex-wrap: wrap; gap: 10px; grid-column: 1 / -1; border: 0; padding: 0; margin: 0; }
+.access-modes legend { margin-bottom: 4px; font-size: 13px; color: var(--hnb-color-text-secondary); }
+.access-modes label { flex-direction: row; align-items: center; gap: 6px; }
+.form-error { margin: 0; color: var(--hnb-color-status-danger, #f04438); font-size: 13px; }
 .overview-metadata,
 :deep(.storage-metadata) {
   display: flex;

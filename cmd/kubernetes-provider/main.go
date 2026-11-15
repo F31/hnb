@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -28,16 +30,33 @@ func main() {
 	if err != nil {
 		log.Fatalf("kubernetes config: %v", err)
 	}
-	client, err := kubernetes.NewForConfig(restConfig)
+	defaultExecutor, client, err := newExecutor(restConfig, cfg)
 	if err != nil {
 		log.Fatalf("kubernetes client: %v", err)
 	}
-	dynClient, err := dynamic.NewForConfig(restConfig)
-	if err != nil {
-		log.Fatalf("kubernetes dynamic client: %v", err)
-	}
 	if _, err := client.Discovery().ServerVersion(); err != nil {
 		log.Fatalf("kubernetes discovery: %v", err)
+	}
+	defaultTargetID := strings.TrimSpace(os.Getenv("DEFAULT_TARGET_ID"))
+	if defaultTargetID != "" {
+		parsed, err := uuid.Parse(defaultTargetID)
+		if err != nil || parsed.String() != defaultTargetID {
+			log.Fatalf("DEFAULT_TARGET_ID must be a canonical UUID")
+		}
+	}
+	defaultTenantID := getEnv("DEFAULT_TENANT_ID", "default")
+	tenantIsolation := getBoolEnv("TARGET_TENANT_ISOLATION", false)
+	targetDir := strings.TrimSpace(os.Getenv("TARGET_KUBECONFIG_DIR"))
+	if targetDir != "" {
+		log.Printf("kubernetes target kubeconfig directory %s (hot reload enabled)", targetDir)
+	}
+	buildTarget := func(path string) (provider.ExecutorAPI, error) {
+		restConfig, err := kubernetesConfig(path)
+		if err != nil {
+			return nil, err
+		}
+		executor, _, err := newExecutor(restConfig, cfg)
+		return executor, err
 	}
 
 	authenticator, err := loadServiceAuthenticator("hnb-kubernetes-provider")
@@ -45,7 +64,7 @@ func main() {
 		log.Fatalf("service identity: %v", err)
 	}
 	handler := iam.RequireServiceIdentity(authenticator, iam.ActionExecute, iam.RuntimeExecutionScope(64<<10), "/healthz")(
-		provider.NewHandler(provider.NewExecutorWithDynamic(client, dynClient, cfg.AllowedNamespaces, cfg.MaxReplicas)),
+		provider.NewHandler(provider.NewReloadingMultiExecutor(defaultExecutor, defaultTargetID, defaultTenantID, tenantIsolation, targetDir, buildTarget)),
 	)
 	server := &http.Server{Addr: cfg.ListenAddress, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -60,6 +79,18 @@ func main() {
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("serve: %v", err)
 	}
+}
+
+func newExecutor(restConfig *rest.Config, cfg provider.Config) (*provider.Executor, kubernetes.Interface, error) {
+	client, err := kubernetes.NewForConfig(restConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	dynClient, err := dynamic.NewForConfig(restConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	return provider.NewExecutorWithDynamic(client, dynClient, cfg.AllowedNamespaces, cfg.MaxReplicas), client, nil
 }
 
 func loadServiceAuthenticator(expectedAudience string) (*iam.ServiceAuthenticator, error) {
@@ -90,6 +121,28 @@ func loadServiceAuthenticator(expectedAudience string) (*iam.ServiceAuthenticato
 		return nil, err
 	}
 	return iam.NewServiceAuthenticator(verifier)
+}
+
+func getBoolEnv(key string, fallback bool) bool {
+	value := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
+	switch value {
+	case "":
+		return fallback
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		log.Printf("invalid %s=%q; using %t", key, value, fallback)
+		return fallback
+	}
+}
+
+func getEnv(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
 }
 
 func envOrDefault(key, fallback string) string {

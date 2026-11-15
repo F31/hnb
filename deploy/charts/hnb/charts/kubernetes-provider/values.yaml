@@ -12,6 +12,22 @@ executorRBAC:
   # Empty reuses serviceAccountName (then the chart default).
   serviceAccountName: ""
 maxReplicas: 10
+# Route steps to per-target kubeconfigs. When targetKubeconfigs is non-empty,
+# the provider requires target_id on each application step; DEFAULT_TARGET_ID
+# maps the management-cluster target back to the in-cluster client.
+hostNetwork: false
+defaultTargetId: ""
+defaultTenantId: default
+# When true, non-default tenants must have a tenants/<tenantId>/kubeconfig;
+# the target-level kubeconfig is only used for defaultTenantId.
+tenantIsolation: false
+targetKubeconfigDir: /var/run/hnb-targets
+targetKubeconfigs: []
+#  - name: edge-target
+#    targetId: 47f3334e-54d1-5e6f-9bad-edb6fa4bbbfc
+#    tenantId: default
+#    secretName: hnb-edge-target-kubeconfig
+#    key: kubeconfig
 image:
   repository: hnb/{{ .Chart.Name }}
   digest: ""

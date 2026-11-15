@@ -213,3 +213,18 @@ func TestBundleManifestRoundTrips(t *testing.T) {
 		t.Fatal("unsupported manifest schema accepted")
 	}
 }
+
+func TestBundleClosureErrorNamesMissingMaterial(t *testing.T) {
+	lock, dir, _, _ := offlineFixture(t)
+	lock.NodeArtifacts = nil
+	_, err := BuildOfflineBundle(lock, dir, nil, nil, offlineNow())
+	if err == nil {
+		t.Fatal("expected incomplete closure")
+	}
+	msg := err.Error()
+	for _, want := range []string{"pause sandbox image", "ubuntu-24.04/amd64 OS dependency index"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("closure error %q does not name %q", msg, want)
+		}
+	}
+}

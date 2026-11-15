@@ -48,6 +48,7 @@ export class PluginManager {
 
   constructor(loader?: PluginLoader) {
     this.loader = loader || new PluginLoader()
+    this.loader.setRouter?.(getRouterManager().getRouter())
   }
 
   setRemoteBundlesEnabled(enabled: boolean): void {

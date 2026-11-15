@@ -101,15 +101,15 @@ watch(detail, (value) => {
     <template v-else-if="detail">
       <div class="summary-card">
         <div class="summary-row">
-          <span class="label">{{ t('resource.operationCenter.status') }}</span>
+          <span class="label">{{ t('resource.operationCenter.statusLabel') }}</span>
           <span class="status-badge" :data-status="detail.status">{{ t(`resource.operationCenter.status.${detail.status}`) }}</span>
         </div>
         <div class="summary-row">
-          <span class="label">{{ t('resource.operationCenter.type') }}</span>
+          <span class="label">{{ t('resource.operationCenter.typeLabel') }}</span>
           <span>{{ t(`resource.operationCenter.type.${detail.type}`) }}</span>
         </div>
         <div class="summary-row">
-          <span class="label">{{ t('resource.operationCenter.target') }}</span>
+          <span class="label">{{ t('resource.operationCenter.targetLabel') }}</span>
           <a
             v-if="detail.links.target"
             class="deep-link"
@@ -119,7 +119,7 @@ watch(detail, (value) => {
           <span v-else>{{ detail.targetId }}</span>
         </div>
         <div class="summary-row">
-          <span class="label">{{ t('resource.operationCenter.intent') }}</span>
+          <span class="label">{{ t('resource.operationCenter.intentLabel') }}</span>
           <a
             v-if="detail.links.intent"
             class="deep-link"
@@ -144,12 +144,12 @@ watch(detail, (value) => {
         </div>
       </div>
 
-      <div v-if="detail.allowedActions.length" class="action-card">
+      <div v-if="detail.allowedActions?.length" class="action-card">
         <h2>{{ t('resource.operationCenter.actionsTitle') }}</h2>
         <p v-if="actionError" class="action-error" role="alert">{{ actionError }}</p>
         <div class="action-row">
           <button
-            v-for="action in detail.allowedActions"
+            v-for="action in detail.allowedActions ?? []"
             :key="action"
             class="action-button"
             :class="{ danger: action === 'reject' || action === 'cancel' }"

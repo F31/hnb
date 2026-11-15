@@ -99,6 +99,14 @@ func (h *ApplicationReadinessHandler) Record(w http.ResponseWriter, r *http.Requ
 		response.InternalError(w, "store application verification failed")
 		return
 	}
+	if result.Ready {
+		if _, err := h.db.ExecContext(r.Context(), `
+			UPDATE application_delivery_bindings SET status='Ready', updated_at=now()
+			WHERE id=$1 AND tenant_id=$2`, bindingID, trusted.TenantID); err != nil {
+			response.InternalError(w, "update application delivery status failed")
+			return
+		}
+	}
 	response.Success(w, result)
 }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -60,6 +61,13 @@ type KubernetesManager struct {
 	// plaintext so the provider can persist/reopen the target record inside
 	// the provisioned cluster. nil disables record persistence (tests).
 	kubeconfigLoader func(ctx context.Context, tenantID string, ref provision.SecretReference) ([]byte, error)
+}
+
+// nodeRemover is the optional SSH capability required by node-manage remove.
+// The provider remains usable with provisioners that only implement
+// Provision/AddNodes; remove then fails closed with UNSUPPORTED_ACTION.
+type nodeRemover interface {
+	RemoveNode(ctx context.Context, spec provision.RemoveNodeSpec) (provision.RemoveNodeResult, error)
 }
 
 // NewKubernetesManager creates a manager that uses the resolved kubeconfig
@@ -190,6 +198,42 @@ func (m *KubernetesManager) Apply(ctx context.Context, execution ExecutionContex
 		// Node addition inherits cluster identity; it does not change the version.
 		input.DesiredVersion = record.DesiredVersion
 		outputs, err := m.addNodes(ctx, execution, input, record)
+		if err != nil {
+			return Result{}, err
+		}
+		provisionOutputs = outputs
+	case "node-manage":
+		action, _ := input.Parameters["action"].(string)
+		switch strings.TrimSpace(action) {
+		case "cordon", "uncordon":
+			outputs, err := m.setNodeSchedulable(ctx, execution, input, strings.TrimSpace(action) == "cordon")
+			if err != nil {
+				return Result{}, err
+			}
+			provisionOutputs = outputs
+		case "drain":
+			outputs, err := m.drainNode(ctx, execution, input)
+			if err != nil {
+				return Result{}, err
+			}
+			provisionOutputs = outputs
+		case "remove":
+			outputs, err := m.removeNode(ctx, execution, input)
+			if err != nil {
+				return Result{}, err
+			}
+			provisionOutputs = outputs
+		case "replace":
+			outputs, err := m.replaceNode(ctx, execution, input, record)
+			if err != nil {
+				return Result{}, err
+			}
+			provisionOutputs = outputs
+		default:
+			return Result{}, fail(400, ErrorUnsupportedAction, false, "unsupported node manage action %q", action)
+		}
+	case "node-cordon", "node-uncordon":
+		outputs, err := m.setNodeSchedulable(ctx, execution, input, input.Action == "node-cordon")
 		if err != nil {
 			return Result{}, err
 		}
@@ -614,6 +658,405 @@ func (m *KubernetesManager) provisionNamespace(ctx context.Context, execution Ex
 		return targetError("create managed namespace", err)
 	}
 	return nil
+}
+
+func (m *KubernetesManager) setNodeSchedulable(ctx context.Context, execution ExecutionContext, input LifecycleInput, unschedulable bool) (map[string]string, error) {
+	nodeName, _ := input.Parameters["nodeName"].(string)
+	nodeName = strings.TrimSpace(nodeName)
+	if nodeName == "" || len(nodeName) > 253 {
+		return nil, fail(400, ErrorInvalidRequest, false, "nodeName is required for node cordon action")
+	}
+	client, err := m.k8sClient(ctx, execution, input)
+	if err != nil {
+		return nil, err
+	}
+	node, err := client.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
+	if err != nil {
+		return nil, targetError("get node for cordon action", err)
+	}
+	before := node.Spec.Unschedulable
+	if node.Spec.Unschedulable != unschedulable {
+		node.Spec.Unschedulable = unschedulable
+		if _, err := client.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{}); err != nil {
+			return nil, targetError("update node schedulability", err)
+		}
+	}
+	return map[string]string{"nodeName": nodeName, "unschedulable": fmt.Sprintf("%t", unschedulable), "changed": fmt.Sprintf("%t", before != unschedulable)}, nil
+}
+
+// drainNode cordons a node and evicts every non-DaemonSet, non-static pod
+// through the policy/v1 eviction API. It is deliberately fail-closed: an
+// unmanaged pod, a local-storage pod, or a PodDisruptionBudget rejection
+// aborts the drain and restores the node's prior schedulability when this
+// operation performed the cordon. Successful evictions are waited on so the
+// Operation does not report completion while pods are still terminating.
+func (m *KubernetesManager) drainNode(ctx context.Context, execution ExecutionContext, input LifecycleInput) (map[string]string, error) {
+	nodeName, _ := input.Parameters["nodeName"].(string)
+	nodeName = strings.TrimSpace(nodeName)
+	if nodeName == "" || len(nodeName) > 253 {
+		return nil, fail(400, ErrorInvalidRequest, false, "nodeName is required for node drain action")
+	}
+	client, err := m.k8sClient(ctx, execution, input)
+	if err != nil {
+		return nil, err
+	}
+	node, err := client.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
+	if err != nil {
+		return nil, targetError("get node for drain action", err)
+	}
+	performedCordon := !node.Spec.Unschedulable
+	if performedCordon {
+		node.Spec.Unschedulable = true
+		if _, err := client.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{}); err != nil {
+			return nil, targetError("cordon node for drain action", err)
+		}
+	}
+	restoreSchedulable := func() {
+		if !performedCordon {
+			return
+		}
+		latest, getErr := client.CoreV1().Nodes().Get(context.Background(), nodeName, metav1.GetOptions{})
+		if getErr != nil {
+			return
+		}
+		if latest.Spec.Unschedulable {
+			latest.Spec.Unschedulable = false
+			_, _ = client.CoreV1().Nodes().Update(context.Background(), latest, metav1.UpdateOptions{})
+		}
+	}
+	abort := func(code ErrorCode, retryable bool, format string, args ...any) (map[string]string, error) {
+		restoreSchedulable()
+		return nil, fail(409, code, retryable, format, args...)
+	}
+
+	pods, err := client.CoreV1().Pods("").List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + nodeName})
+	if err != nil {
+		restoreSchedulable()
+		return nil, targetError("list pods for drain action", err)
+	}
+	type evictionTarget struct {
+		namespace string
+		name      string
+	}
+	evictions := make([]evictionTarget, 0, len(pods.Items))
+	skipped := 0
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if pod.Spec.NodeName != nodeName || pod.DeletionTimestamp != nil {
+			continue
+		}
+		if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		if isMirrorOrStaticPod(pod) || isDaemonSetPod(pod) {
+			skipped++
+			continue
+		}
+		controller := metav1.GetControllerOf(pod)
+		if controller == nil {
+			return abort(ErrorResourceConflict, false, "drain refused: pod %s/%s has no controller; use an explicit workload migration first", pod.Namespace, pod.Name)
+		}
+		if podHasLocalStorage(pod) {
+			return abort(ErrorResourceConflict, false, "drain refused: pod %s/%s uses emptyDir or hostPath storage; migrate its data first", pod.Namespace, pod.Name)
+		}
+		evictions = append(evictions, evictionTarget{namespace: pod.Namespace, name: pod.Name})
+	}
+	evictedNames := make([]string, 0, len(evictions))
+	for _, target := range evictions {
+		eviction := &policyv1.Eviction{ObjectMeta: metav1.ObjectMeta{Name: target.name, Namespace: target.namespace}}
+		if err := client.PolicyV1().Evictions(target.namespace).Evict(ctx, eviction); err != nil {
+			if apierrors.IsTooManyRequests(err) {
+				return abort(ErrorTargetUnavailable, true, "drain blocked by PodDisruptionBudget for pod %s/%s: %v", target.namespace, target.name, err)
+			}
+			return abort(ErrorTargetUnavailable, true, "evict pod %s/%s: %v", target.namespace, target.name, err)
+		}
+		evictedNames = append(evictedNames, target.namespace+"/"+target.name)
+	}
+
+	deadline := time.Now().Add(2 * time.Minute)
+	for len(evictedNames) > 0 {
+		if err := ctx.Err(); err != nil {
+			restoreSchedulable()
+			return nil, targetError("wait for drain evictions", err)
+		}
+		remaining := evictedNames[:0]
+		for _, name := range evictedNames {
+			parts := strings.SplitN(name, "/", 2)
+			if len(parts) != 2 {
+				continue
+			}
+			_, getErr := client.CoreV1().Pods(parts[0]).Get(ctx, parts[1], metav1.GetOptions{})
+			if apierrors.IsNotFound(getErr) {
+				continue
+			}
+			if getErr != nil {
+				restoreSchedulable()
+				return nil, targetError("wait for pod termination", getErr)
+			}
+			remaining = append(remaining, name)
+		}
+		evictedNames = remaining
+		if len(evictedNames) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			return abort(ErrorTargetUnavailable, true, "drain timed out waiting for %d pod(s) to terminate", len(evictedNames))
+		}
+		select {
+		case <-ctx.Done():
+			restoreSchedulable()
+			return nil, targetError("wait for drain evictions", ctx.Err())
+		case <-time.After(2 * time.Second):
+		}
+	}
+
+	return map[string]string{
+		"nodeName":      nodeName,
+		"unschedulable": "true",
+		"changed":       fmt.Sprintf("%t", performedCordon),
+		"evictedPods":   fmt.Sprintf("%d", len(evictions)),
+		"skippedPods":   fmt.Sprintf("%d", skipped),
+		"drainComplete": "true",
+	}, nil
+}
+
+type replacementNode struct {
+	Name string
+	User string
+	Port int
+}
+
+func parseReplacement(parameters map[string]any) (replacementNode, error) {
+	raw, ok := parameters["replacement"].(map[string]any)
+	if !ok {
+		return replacementNode{}, fmt.Errorf("must be an object with name, user, and port")
+	}
+	for key := range raw {
+		if key != "name" && key != "user" && key != "port" {
+			return replacementNode{}, fmt.Errorf("unsupported field %q", key)
+		}
+	}
+	name := strings.TrimSpace(stringValue(raw["name"]))
+	if name == "" || len(name) > 253 {
+		return replacementNode{}, fmt.Errorf("name is required and must be at most 253 characters")
+	}
+	user := strings.TrimSpace(stringValue(raw["user"]))
+	if user == "" {
+		user = "root"
+	}
+	port := 22
+	if rawPort, exists := raw["port"]; exists {
+		parsed, err := int64Value(rawPort)
+		if err != nil || parsed < 1 || parsed > 65535 {
+			return replacementNode{}, fmt.Errorf("port must be between 1 and 65535")
+		}
+		port = int(parsed)
+	}
+	return replacementNode{Name: name, User: user, Port: port}, nil
+}
+
+// replaceNode adds a replacement worker first and only removes the old node
+// after the replacement has passed readiness acceptance. If addition fails the
+// old node is untouched. If removal fails the new node remains and the old node
+// is not deleted, leaving a recoverable partial state for a retry.
+func (m *KubernetesManager) replaceNode(ctx context.Context, execution ExecutionContext, input LifecycleInput, record targetRecord) (map[string]string, error) {
+	oldName, _ := input.Parameters["nodeName"].(string)
+	oldName = strings.TrimSpace(oldName)
+	oldUID, _ := input.Parameters["nodeUID"].(string)
+	oldUID = strings.TrimSpace(oldUID)
+	if oldName == "" || oldUID == "" {
+		return nil, fail(400, ErrorInvalidRequest, false, "nodeName and nodeUID are required for node replace")
+	}
+	replacement, err := parseReplacement(input.Parameters)
+	if err != nil {
+		return nil, fail(400, ErrorInvalidRequest, false, "parameters.replacement: %v", err)
+	}
+	if replacement.Name == oldName {
+		return nil, fail(400, ErrorInvalidRequest, false, "replacement node must differ from the old node")
+	}
+	if input.SSHSecretRef == nil {
+		return nil, fail(400, ErrorInvalidRequest, false, "sshSecretRef is required for node replace")
+	}
+	if record.Outputs["endpoint"] == "" || record.DesiredVersion == "" {
+		return nil, fail(409, ErrorResourceConflict, false, "node replace requires a toolkit-provisioned target with recorded endpoint and desired version")
+	}
+	if m.provisioner == nil {
+		return nil, fail(400, ErrorUnsupportedAction, false, "node replace is not enabled for this provider build")
+	}
+	if _, ok := m.provisioner.(nodeRemover); !ok {
+		return nil, fail(400, ErrorUnsupportedAction, false, "node replace requires SSH removal capability")
+	}
+	client, err := m.k8sClient(ctx, execution, input)
+	if err != nil {
+		return nil, err
+	}
+	// Preflight the old node before changing the cluster. This prevents joining
+	// a replacement for a node that is not actually ready to be removed.
+	if _, err := m.validateNodeRemoval(ctx, client, oldName, oldUID); err != nil {
+		return nil, err
+	}
+	if _, err := client.CoreV1().Nodes().Get(ctx, replacement.Name, metav1.GetOptions{}); err == nil {
+		return nil, fail(409, ErrorResourceConflict, false, "replacement node %q already exists", replacement.Name)
+	} else if !apierrors.IsNotFound(err) {
+		return nil, targetError("check replacement node", err)
+	}
+	addResult, err := m.provisioner.AddNodes(ctx, provision.AddNodesSpec{
+		TenantID: execution.TenantID, TargetID: input.TargetID,
+		ControlPlaneEndpoint: record.Outputs["endpoint"], DesiredVersion: record.DesiredVersion,
+		IdempotencyKey: input.IdempotencyKey,
+		Nodes:          []provision.NodeSpec{{ID: replacement.Name, Host: replacement.Name, Port: replacement.Port, User: replacement.User, Role: provision.RoleWorker}},
+		SSHCredential: provision.SecretReference{
+			Provider: input.SSHSecretRef.Provider, Scope: input.SSHSecretRef.Scope,
+			Name: input.SSHSecretRef.Name, Version: input.SSHSecretRef.Version,
+		},
+	})
+	if err != nil {
+		return nil, fail(409, ErrorTargetUnavailable, true, "join replacement node: %v", err)
+	}
+	outputs, err := m.removeNode(ctx, execution, input)
+	if err != nil {
+		return nil, fail(409, ErrorTargetUnavailable, true, "replacement %s joined but old node removal failed; old node was not deleted: %v", replacement.Name, err)
+	}
+	outputs["replacementName"] = replacement.Name
+	outputs["replacementJoined"] = fmt.Sprintf("%d", addResult.Joined+addResult.AlreadyJoined)
+	return outputs, nil
+}
+
+// validateNodeRemoval is shared by remove and replace so a replacement is
+// never joined for a node that still has workloads.
+func (m *KubernetesManager) validateNodeRemoval(ctx context.Context, client kubernetes.Interface, nodeName, nodeUID string) (*corev1.Node, error) {
+	node, err := client.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
+	if err != nil {
+		return nil, targetError("get node for removal", err)
+	}
+	if string(node.UID) != nodeUID {
+		return nil, fail(409, ErrorResourceConflict, false, "node UID changed; refusing to remove a different node with the same name")
+	}
+	if !node.Spec.Unschedulable {
+		return nil, fail(409, ErrorResourceConflict, false, "node must be cordoned and drained before removal")
+	}
+	pods, err := client.CoreV1().Pods("").List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + nodeName})
+	if err != nil {
+		return nil, targetError("list pods for removal", err)
+	}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if pod.Spec.NodeName != nodeName || pod.DeletionTimestamp != nil {
+			continue
+		}
+		if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		if isMirrorOrStaticPod(pod) || isDaemonSetPod(pod) {
+			continue
+		}
+		return nil, fail(409, ErrorResourceConflict, false, "node removal requires a completed drain; pod %s/%s is still present", pod.Namespace, pod.Name)
+	}
+	return node, nil
+}
+
+// removeNode is the destructive half of node replacement. It requires an
+// explicit drained/cordoned node, a matching Node UID, and an SSH credential.
+// SSH reset happens before the Node object is deleted; if SSH fails nothing is
+// deleted. A node that re-registers after reset is reported as a failed
+// half-delete instead of being silently accepted.
+func (m *KubernetesManager) removeNode(ctx context.Context, execution ExecutionContext, input LifecycleInput) (map[string]string, error) {
+	nodeName, _ := input.Parameters["nodeName"].(string)
+	nodeName = strings.TrimSpace(nodeName)
+	nodeUID, _ := input.Parameters["nodeUID"].(string)
+	nodeUID = strings.TrimSpace(nodeUID)
+	if nodeName == "" || len(nodeName) > 253 {
+		return nil, fail(400, ErrorInvalidRequest, false, "nodeName is required for node remove action")
+	}
+	if nodeUID == "" || len(nodeUID) > 128 {
+		return nil, fail(400, ErrorInvalidRequest, false, "nodeUID is required for node remove action")
+	}
+	if input.SSHSecretRef == nil {
+		return nil, fail(400, ErrorInvalidRequest, false, "sshSecretRef is required for node remove action")
+	}
+	remover, ok := m.provisioner.(nodeRemover)
+	if !ok {
+		return nil, fail(400, ErrorUnsupportedAction, false, "node remove is not enabled for this provider build")
+	}
+	client, err := m.k8sClient(ctx, execution, input)
+	if err != nil {
+		return nil, err
+	}
+	node, err := m.validateNodeRemoval(ctx, client, nodeName, nodeUID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := remover.RemoveNode(ctx, provision.RemoveNodeSpec{
+		TenantID: execution.TenantID, TargetID: input.TargetID, NodeName: nodeName,
+		IdempotencyKey: input.IdempotencyKey,
+		SSHCredential: provision.SecretReference{
+			Provider: input.SSHSecretRef.Provider, Scope: input.SSHSecretRef.Scope,
+			Name: input.SSHSecretRef.Name, Version: input.SSHSecretRef.Version,
+		},
+	}); err != nil {
+		return nil, fail(409, ErrorTargetUnavailable, true, "reset node over SSH: %v", err)
+	}
+	if err := client.CoreV1().Nodes().Delete(ctx, nodeName, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{UID: &node.UID},
+	}); err != nil && !apierrors.IsNotFound(err) {
+		return nil, targetError("delete reset node", err)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		latest, getErr := client.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
+		if apierrors.IsNotFound(getErr) {
+			break
+		}
+		if getErr != nil {
+			return nil, targetError("wait for node removal", getErr)
+		}
+		if latest.UID != node.UID {
+			return nil, fail(409, ErrorTargetUnavailable, false, "node re-registered after SSH reset; kubelet removal was not durable")
+		}
+		if time.Now().After(deadline) {
+			return nil, fail(409, ErrorTargetUnavailable, true, "timed out waiting for node removal")
+		}
+		select {
+		case <-ctx.Done():
+			return nil, targetError("wait for node removal", ctx.Err())
+		case <-time.After(time.Second):
+		}
+	}
+	return map[string]string{
+		"nodeName":    nodeName,
+		"nodeUID":     nodeUID,
+		"removed":     "true",
+		"removalMode": "ssh-reset-and-node-delete",
+	}, nil
+}
+
+func isMirrorOrStaticPod(pod *corev1.Pod) bool {
+	if pod.Annotations["kubernetes.io/config.mirror"] != "" {
+		return true
+	}
+	if pod.Annotations["kubernetes.io/config.source"] == "file" || pod.Annotations["kubernetes.io/config.source"] == "http" {
+		return true
+	}
+	for _, owner := range pod.OwnerReferences {
+		if owner.Kind == "Node" {
+			return true
+		}
+	}
+	return false
+}
+
+func isDaemonSetPod(pod *corev1.Pod) bool {
+	controller := metav1.GetControllerOf(pod)
+	return controller != nil && controller.Kind == "DaemonSet"
+}
+
+func podHasLocalStorage(pod *corev1.Pod) bool {
+	for _, volume := range pod.Spec.Volumes {
+		if volume.EmptyDir != nil || volume.HostPath != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *KubernetesManager) validateConnectivity(ctx context.Context, execution ExecutionContext, input LifecycleInput) error {

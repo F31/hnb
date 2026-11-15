@@ -1196,7 +1196,7 @@ func (s *Server) writeStoreError(w http.ResponseWriter, r *http.Request, err err
 
 func (s *Server) admitClusterIntent(w http.ResponseWriter, r *http.Request, trusted iam.TrustedContext, intent *engine.RuntimeIntent) (iam.TrustedContext, *store.RuntimeTarget, bool) {
 	var target *store.RuntimeTarget
-	if intent.Kind == engine.IntentUpgradeRuntimeTarget || intent.Kind == engine.IntentDeleteRuntimeTarget {
+	if intent.Kind == engine.IntentUpgradeRuntimeTarget || intent.Kind == engine.IntentDeleteRuntimeTarget || intent.Kind == engine.IntentManageNode {
 		var err error
 		target, err = s.store.GetRuntimeTarget(r.Context(), intent.Spec.TargetID, trusted.TenantID)
 		if err != nil {
@@ -1213,6 +1213,14 @@ func (s *Server) admitClusterIntent(w http.ResponseWriter, r *http.Request, trus
 		if target.ProjectionVersion != intent.Spec.ExpectedVersion {
 			writeError(w, http.StatusConflict, "target-version-conflict", "runtime target version changed")
 			return trusted, nil, false
+		}
+	}
+	if intent.Kind == engine.IntentManageNode && intent.Spec.CredentialSecretRef == nil && target != nil && target.CredentialRef != nil {
+		intent.Spec.CredentialSecretRef = &engine.SecretReferenceEntry{
+			Provider: target.CredentialRef.Provider,
+			Scope:    target.CredentialRef.Scope,
+			Name:     target.CredentialRef.Name,
+			Version:  target.CredentialRef.Version,
 		}
 	}
 

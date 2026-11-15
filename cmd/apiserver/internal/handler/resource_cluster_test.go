@@ -458,3 +458,36 @@ func TestClusterAcceptanceSeparatesAcceptedFromAvailable(t *testing.T) {
 		t.Fatalf("unknown lifecycle must not be accepted: %+v", unknown)
 	}
 }
+
+func TestValidateBFFManageNodeIntent(t *testing.T) {
+	valid := bffIntentEnvelope{Kind: "ManageNode", Spec: bffIntentSpec{TargetID: "018f6c2a-4a64-7b58-9cc3-9f70462f36c2", TargetKind: "KubernetesTarget", ExpectedVersion: 1, Parameters: map[string]any{"action": "cordon", "nodeName": "worker-1"}}}
+	if err := validateBFFClusterIntent(valid); err != nil {
+		t.Fatalf("valid ManageNode rejected: %v", err)
+	}
+	drain := valid
+	drain.Spec.Parameters = map[string]any{"action": "drain", "nodeName": "worker-1"}
+	if err := validateBFFClusterIntent(drain); err != nil {
+		t.Fatalf("valid drain ManageNode rejected: %v", err)
+	}
+	replace := valid
+	replace.Spec.SSHSecretRef = &bffIntentSecretRef{Provider: "local", Scope: "tenant", Name: "ssh", Version: "1"}
+	replace.Spec.Parameters = map[string]any{"action": "replace", "nodeName": "worker-1", "nodeUID": "uid-1", "replacement": map[string]any{"name": "worker-2", "port": float64(22)}}
+	if err := validateBFFClusterIntent(replace); err != nil {
+		t.Fatalf("valid replace ManageNode rejected: %v", err)
+	}
+	for name, mutate := range map[string]func(*bffIntentEnvelope){
+		"edge":   func(e *bffIntentEnvelope) { e.Spec.TargetKind = "EdgeRuntimeTarget" },
+		"action": func(e *bffIntentEnvelope) { e.Spec.Parameters["action"] = "delete" },
+		"node":   func(e *bffIntentEnvelope) { e.Spec.Parameters["nodeName"] = "" },
+		"extra":  func(e *bffIntentEnvelope) { e.Spec.Parameters["x"] = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := valid
+			e.Spec.Parameters = map[string]any{"action": "cordon", "nodeName": "worker-1"}
+			mutate(&e)
+			if err := validateBFFClusterIntent(e); err == nil {
+				t.Fatal("invalid ManageNode accepted")
+			}
+		})
+	}
+}

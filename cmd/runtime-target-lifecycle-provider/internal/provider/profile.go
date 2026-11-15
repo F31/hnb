@@ -34,6 +34,7 @@ func ProfileForProviderID(providerID string) (Profile, error) {
 				"runtime_target.kubernetes.register":               "import",
 				"runtime_target.kubernetes.upgrade":                "upgrade",
 				"runtime_target.kubernetes.add-nodes":              "node-add",
+				"runtime_target.kubernetes.node-manage":            "node-manage",
 				"runtime_target.kubernetes.unregister":             "unmanage",
 			},
 		}, nil

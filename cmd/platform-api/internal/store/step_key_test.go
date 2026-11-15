@@ -31,3 +31,17 @@ func TestValidateStepIdempotencyKeyRejectsUndeliverableKey(t *testing.T) {
 		t.Fatal("a realistically scoped over-long key was accepted")
 	}
 }
+
+func TestIntentIdemKeyBoundsLongTenantKeys(t *testing.T) {
+	base := "0261ce06-c150-4074-a571-55c787223b6c:ImportRuntimeTarget:create:" + strings.Repeat("i", 60)
+	key := intentIdemKey(base, "runtime_target.kubernetes.register")
+	if len(key) > MaxStepIdempotencyKeyLength {
+		t.Fatalf("bounded key has %d characters", len(key))
+	}
+	if key != intentIdemKey(base, "runtime_target.kubernetes.register") {
+		t.Fatal("bounded key is not deterministic")
+	}
+	if short := intentIdemKey("short", "step"); short != "short:step" {
+		t.Fatalf("short key changed: %q", short)
+	}
+}

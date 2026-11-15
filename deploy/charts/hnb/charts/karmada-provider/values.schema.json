@@ -24,6 +24,36 @@
     "enabled": {
       "type": "boolean"
     },
+    "nats": {
+      "type": "object",
+      "properties": {
+        "existingAccountSecret": {
+          "type": "string"
+        },
+        "existingClientTLSSecret": {
+          "type": "string"
+        },
+        "streamReplicas": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        }
+      }
+    },
+    "karmada": {
+      "type": "object",
+      "properties": {
+        "kubeconfigSecret": {
+          "type": "string"
+        },
+        "kubeconfigKey": {
+          "type": "string"
+        },
+        "memberStatusInterval": {
+          "type": "string"
+        }
+      }
+    },
     "replicaCount": {
       "type": "integer",
       "minimum": 0

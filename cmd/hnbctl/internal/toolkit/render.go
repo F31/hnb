@@ -26,8 +26,14 @@ func RenderLockedChart(ctx context.Context, cfg *DeploymentConfig, lock *Release
 	if stage != "startup" && stage != "full" {
 		return nil, fmt.Errorf("stage must be startup or full")
 	}
-	if cfg.Spec.Profile != ProfileMinimal {
-		return nil, fmt.Errorf("HA profiles have no installation certification")
+	if _, ok := ProfileShape(cfg.Spec.Profile); !ok {
+		return nil, fmt.Errorf("unknown deployment profile %q", cfg.Spec.Profile)
+	}
+	if stage == "startup" && cfg.Spec.Profile != ProfileMinimal {
+		return nil, fmt.Errorf("startup stage is only valid for the Minimal profile")
+	}
+	if cfg.Spec.Profile != ProfileMinimal && !CurrentEvidence.ProfileCertified(cfg.Spec.Profile) {
+		return nil, fmt.Errorf("profile %s has no certified evidence", cfg.Spec.Profile)
 	}
 	packageBytes, err := os.ReadFile(chartPath)
 	if err != nil {
@@ -55,9 +61,6 @@ func RenderLockedChart(ctx context.Context, cfg *DeploymentConfig, lock *Release
 			if !knownBacking(backing) {
 				return nil, fmt.Errorf("unknown global.backings %q", backing)
 			}
-			if backing == BackingInClusterHA {
-				return nil, fmt.Errorf("in-cluster-ha backing requires a certified HA profile")
-			}
 		}
 	}
 	// Reject inline connection credentials even if a later override would hide
@@ -79,6 +82,14 @@ func RenderLockedChart(ctx context.Context, cfg *DeploymentConfig, lock *Release
 	}
 	global := entry("global")
 	global["imageRegistry"] = ""
+	imageRegistry := strings.TrimSpace(cfg.Spec.Artifacts.ImageRegistry)
+	if imageRegistry != "" && !validImageRegistry(imageRegistry) {
+		return nil, fmt.Errorf("artifacts.imageRegistry is invalid")
+	}
+	imagePullSecret := strings.TrimSpace(cfg.Spec.Artifacts.ImagePullSecret)
+	if imagePullSecret != "" && !validName(imagePullSecret) {
+		return nil, fmt.Errorf("artifacts.imagePullSecret is invalid")
+	}
 	if pg, ok := global["postgresql"].(map[string]any); ok && pg["dsn"] != nil && pg["dsn"] != "" {
 		return nil, fmt.Errorf("bindings must not use a global database DSN")
 	}
@@ -127,16 +138,29 @@ func RenderLockedChart(ctx context.Context, cfg *DeploymentConfig, lock *Release
 			return nil, fmt.Errorf("lock must identify each image's amd64 manifest")
 		}
 		repository := strings.Split(image.Ref, "@")[0]
+		tag := ""
 		if colon := strings.LastIndex(repository, ":"); colon > strings.LastIndex(repository, "/") {
+			tag = repository[colon+1:]
 			repository = repository[:colon]
 		}
+		if imageRegistry != "" {
+			repository = strings.TrimSuffix(imageRegistry, "/") + "/" + image.Name
+		}
 		imageValues := map[string]any{"repository": repository, "digest": image.ManifestDigest}
+		if tag != "" {
+			imageValues["tag"] = tag
+		}
 		if image.Name == "sandbox" {
 			entry("apiserver")["sandbox"] = imageValues
+			entry("operation-worker")["sandbox"] = imageValues
+			entry("cluster-agent")["sandbox"] = imageValues
 		} else {
 			entry(image.Name)["image"] = imageValues
 		}
 		allowedImages[repository+"@"+image.ManifestDigest] = true
+		if tag != "" {
+			allowedImages[repository+":"+tag+"@"+image.ManifestDigest] = true
+		}
 		if image.Name == "cluster-agent" {
 			entry("apiserver")["agentOnboarding"] = map[string]any{"image": repository + "@" + image.ManifestDigest}
 		}
@@ -149,11 +173,19 @@ func RenderLockedChart(ctx context.Context, cfg *DeploymentConfig, lock *Release
 	}
 	defer gz.Close()
 	reader := tar.NewReader(gz)
-	overlayName := "minimal"
-	if stage == "startup" {
-		overlayName = "startup"
+	overlayNames := []string{"minimal"}
+	switch cfg.Spec.Profile {
+	case ProfileLiteHA:
+		overlayNames = append(overlayNames, "lite-ha")
+	case ProfileStandardHA:
+		overlayNames = append(overlayNames, "lite-ha", "standard-ha")
+	case ProfileEnterprise:
+		overlayNames = append(overlayNames, "lite-ha", "standard-ha", "enterprise")
 	}
-	var overlay []byte
+	if stage == "startup" {
+		overlayNames = []string{"startup"}
+	}
+	overlays := map[string][]byte{}
 	for {
 		header, err := reader.Next()
 		if err == io.EOF {
@@ -162,19 +194,25 @@ func RenderLockedChart(ctx context.Context, cfg *DeploymentConfig, lock *Release
 		if err != nil {
 			return nil, fmt.Errorf("invalid chart archive")
 		}
-		if strings.TrimPrefix(header.Name, "./") == name+"/overlays/"+overlayName+".yaml" {
+		base := strings.TrimPrefix(header.Name, "./")
+		for _, overlayName := range overlayNames {
+			if base != name+"/overlays/"+overlayName+".yaml" {
+				continue
+			}
 			if header.Typeflag != tar.TypeReg || header.Size > 1024*1024 {
 				return nil, fmt.Errorf("invalid chart overlay")
 			}
-			overlay, err = io.ReadAll(reader)
+			contents, err := io.ReadAll(reader)
 			if err != nil {
 				return nil, fmt.Errorf("cannot read chart overlay")
 			}
-			break
+			overlays[overlayName] = contents
 		}
 	}
-	if len(overlay) == 0 {
-		return nil, fmt.Errorf("verified chart lacks selection overlay")
+	for _, overlayName := range overlayNames {
+		if len(overlays[overlayName]) == 0 {
+			return nil, fmt.Errorf("verified chart lacks selection overlay %s", overlayName)
+		}
 	}
 	dir, err := os.MkdirTemp("", "hnb-render-")
 	if err != nil {
@@ -192,11 +230,16 @@ func RenderLockedChart(ctx context.Context, cfg *DeploymentConfig, lock *Release
 	if err := os.WriteFile(filepath.Join(dir, "bindings.yaml"), encoded, 0o600); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "overlay.yaml"), overlay, 0o600); err != nil {
-		return nil, err
+	commandArgs := []string{"template", cfg.Metadata.Name, verifiedChart, "--namespace", cfg.Spec.Platform.Namespace}
+	for _, overlayName := range overlayNames {
+		path := filepath.Join(dir, overlayName+".yaml")
+		if err := os.WriteFile(path, overlays[overlayName], 0o600); err != nil {
+			return nil, err
+		}
+		commandArgs = append(commandArgs, "-f", path)
 	}
-	command := exec.CommandContext(ctx, "helm", "template", cfg.Metadata.Name, verifiedChart, "--namespace", cfg.Spec.Platform.Namespace,
-		"-f", filepath.Join(dir, "overlay.yaml"), "-f", filepath.Join(dir, "bindings.yaml"))
+	commandArgs = append(commandArgs, "-f", filepath.Join(dir, "bindings.yaml"))
+	command := exec.CommandContext(ctx, "helm", commandArgs...)
 	output, err := command.Output()
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -232,6 +275,11 @@ func RenderLockedChart(ctx context.Context, cfg *DeploymentConfig, lock *Release
 			}
 			metadata["namespace"] = cfg.Spec.Platform.Namespace
 		}
+		if imagePullSecret != "" {
+			if err := injectImagePullSecret(doc, imagePullSecret); err != nil {
+				return nil, err
+			}
+		}
 		if err := validateRenderValues(doc, allowedImages); err != nil {
 			return nil, err
 		}
@@ -245,6 +293,57 @@ func RenderLockedChart(ctx context.Context, cfg *DeploymentConfig, lock *Release
 	return result.Bytes(), nil
 }
 
+func injectImagePullSecret(doc map[string]any, secret string) error {
+	kind, _ := doc["kind"].(string)
+	var podSpec map[string]any
+	switch kind {
+	case "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job":
+		spec, ok := doc["spec"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("rendered %s lacks spec", kind)
+		}
+		template, ok := spec["template"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("rendered %s lacks pod template", kind)
+		}
+		podSpec, ok = template["spec"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("rendered %s lacks pod spec", kind)
+		}
+	case "CronJob":
+		spec, ok := doc["spec"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("rendered CronJob lacks spec")
+		}
+		job, ok := spec["jobTemplate"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("rendered CronJob lacks job template")
+		}
+		template, ok := job["spec"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("rendered CronJob lacks job spec")
+		}
+		podSpec, ok = template["template"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("rendered CronJob lacks pod template")
+		}
+		podSpec, ok = podSpec["spec"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("rendered CronJob lacks pod spec")
+		}
+	default:
+		return nil
+	}
+	refs, _ := podSpec["imagePullSecrets"].([]any)
+	for _, ref := range refs {
+		if m, ok := ref.(map[string]any); ok && m["name"] == secret {
+			return nil
+		}
+	}
+	podSpec["imagePullSecrets"] = append(refs, map[string]any{"name": secret})
+	return nil
+}
+
 func validateRenderValues(value any, allowedImages map[string]bool) error {
 	switch v := value.(type) {
 	case map[string]any:
@@ -252,7 +351,7 @@ func validateRenderValues(value any, allowedImages map[string]bool) error {
 			return fmt.Errorf("rendered database credential is inline")
 		}
 		if image, ok := v["image"].(string); ok && !allowedImages[image] {
-			return fmt.Errorf("rendered image is outside the release lock")
+			return fmt.Errorf("rendered image %q is outside the release lock", image)
 		}
 		for _, child := range v {
 			if err := validateRenderValues(child, allowedImages); err != nil {

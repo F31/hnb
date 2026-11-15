@@ -271,6 +271,57 @@ func (p *Provisioner) AddNodes(ctx context.Context, spec AddNodesSpec) (AddNodes
 	return result, nil
 }
 
+// RemoveNode stops kubelet and resets the Kubernetes node over SSH. It does
+// not delete the Node object; the provider performs the API deletion with a
+// UID precondition after this reset succeeds, so a failed SSH step never
+// produces a half-deleted cluster member.
+func (p *Provisioner) RemoveNode(ctx context.Context, spec RemoveNodeSpec) (RemoveNodeResult, error) {
+	result := RemoveNodeResult{NodeName: spec.NodeName}
+	if p.bootstrap == nil || p.bootstrap.SSH == nil {
+		return result, stepErr("configuration", fmt.Errorf("SSH runner is required"))
+	}
+	if p.bootstrap.Key == nil {
+		return result, stepErr("ssh-key", fmt.Errorf("ssh key resolver not configured"))
+	}
+	if spec.NodeName == "" || !regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`).MatchString(spec.NodeName) {
+		return result, stepErr("plan", fmt.Errorf("invalid node name or SSH address"))
+	}
+	user := spec.User
+	if user == "" {
+		user = DefaultSSHUser
+	}
+	port := spec.Port
+	if port <= 0 {
+		port = DefaultSSHPort
+	}
+	key, err := p.bootstrap.Key.ResolveSSHKey(ctx, spec.TenantID, spec.SSHCredential)
+	if err != nil {
+		return result, stepErr("ssh-key", err)
+	}
+	node := NodeSpec{ID: spec.NodeName, Host: spec.NodeName, Port: port, User: user, Role: RoleWorker}
+	out, err := p.run(ctx, node, key, "remove-node", RemoveNodeScript)
+	if err != nil {
+		return result, stepErr("remove-node", fmt.Errorf("%w: %s", err, tail(out)))
+	}
+	if !strings.Contains(out, "__HNB_NODE_REMOVED__") {
+		return result, stepErr("remove-node", fmt.Errorf("removal evidence marker missing"))
+	}
+	return result, nil
+}
+
+// RemoveNodeScript is intentionally narrow: it stops the kubelet and resets
+// local Kubernetes state, but leaves the node OS and any non-Kubernetes data
+// untouched. The provider deletes the Node object only after this succeeds.
+const RemoveNodeScript = `set -eu
+if command -v kubeadm >/dev/null 2>&1; then
+  kubeadm reset -f >/dev/null 2>&1 || true
+fi
+systemctl stop kubelet >/dev/null 2>&1 || true
+systemctl disable kubelet >/dev/null 2>&1 || true
+rm -rf /etc/kubernetes/manifests /var/lib/kubelet /etc/cni/net.d
+echo __HNB_NODE_REMOVED__
+`
+
 func validateAddNodesSpec(spec AddNodesSpec) error {
 	if len(spec.Nodes) == 0 {
 		return fmt.Errorf("node add requires at least one node")

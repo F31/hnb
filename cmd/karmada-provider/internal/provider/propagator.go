@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -44,6 +45,36 @@ func NewPropagator(kubeconfig string) (*Propagator, error) {
 }
 
 func (p *Propagator) ApplyPropagationPolicy(ctx context.Context, name, namespace string, clusterLabels map[string]string, placement string) error {
+	return p.ApplyPropagationPolicyWithClusters(ctx, name, namespace, clusterLabels, nil, placement)
+}
+
+func (p *Propagator) ApplyPropagationPolicyWithClusters(ctx context.Context, name, namespace string, clusterLabels map[string]string, clusterNames []string, placement string) error {
+	placementSpec := map[string]any{}
+	clusterAffinity := map[string]any{}
+	if len(clusterNames) > 0 {
+		names := make([]any, 0, len(clusterNames))
+		for _, clusterName := range clusterNames {
+			if clusterName = strings.TrimSpace(clusterName); clusterName != "" {
+				names = append(names, clusterName)
+			}
+		}
+		if len(names) > 0 {
+			clusterAffinity["clusterNames"] = names
+		}
+	}
+	if len(clusterAffinity) == 0 && len(clusterLabels) > 0 {
+		clusterAffinity["labelSelector"] = map[string]any{"matchLabels": clusterLabels}
+	}
+	if len(clusterAffinity) > 0 {
+		placementSpec["clusterAffinity"] = clusterAffinity
+	}
+	placementSpec["clusterTolerations"] = []any{}
+	if placement = strings.TrimSpace(placement); placement != "" {
+		placementSpec["replicaScheduling"] = map[string]any{
+			"replicaDivisionPreference": placement,
+		}
+	}
+
 	policy := &unstructured.Unstructured{
 		Object: map[string]any{
 			"apiVersion": "policy.karmada.io/v1alpha1",
@@ -61,17 +92,8 @@ func (p *Propagator) ApplyPropagationPolicy(ctx context.Context, name, namespace
 						"name":       name,
 					},
 				},
-				"placement": map[string]any{
-					"clusterAffinity": map[string]any{
-						"labelSelector": map[string]any{
-							"matchLabels": clusterLabels,
-						},
-					},
-					"clusterTolerations": []any{},
-					"replicaScheduling": map[string]any{
-						"replicaDivisionPreference": placement,
-					},
-				},
+				"propagateDeps": true,
+				"placement":     placementSpec,
 			},
 		},
 	}
@@ -88,6 +110,11 @@ func (p *Propagator) ApplyPropagationPolicy(ctx context.Context, name, namespace
 		_, err = p.dynClient.Resource(gvr).Namespace(namespace).Create(ctx, policy, metav1.CreateOptions{})
 	} else {
 		policy.SetResourceVersion(existing.GetResourceVersion())
+		// Karmada stamps immutable labels (for example the policy permanent
+		// ID) after creation. A full Update must carry those labels forward or
+		// the admission webhook rejects the next propagation request.
+		policy.SetLabels(existing.GetLabels())
+		policy.SetAnnotations(existing.GetAnnotations())
 		klog.V(2).Infof("Updating PropagationPolicy %s/%s", namespace, name)
 		_, err = p.dynClient.Resource(gvr).Namespace(namespace).Update(ctx, policy, metav1.UpdateOptions{})
 	}

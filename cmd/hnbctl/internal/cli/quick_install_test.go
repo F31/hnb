@@ -306,3 +306,12 @@ func TestBootstrapExecuteRefusesWithoutEvidence(t *testing.T) {
 		t.Fatalf("bootstrap execute created a run while gated")
 	}
 }
+
+func TestFunctionalTestInstallRequiresExecute(t *testing.T) {
+	if _, err := parseInstallOptions([]string{"--kubeconfig", "/tmp/kubeconfig", "--functional-test"}); err == nil || !strings.Contains(err.Error(), "--execute") {
+		t.Fatal("functional-test without execute was accepted")
+	}
+	if _, err := parseInstallOptions([]string{"--kubeconfig", "/tmp/kubeconfig", "--functional-test", "--execute"}); err != nil {
+		t.Fatalf("functional-test with execute rejected: %v", err)
+	}
+}

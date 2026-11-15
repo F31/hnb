@@ -99,6 +99,9 @@ func PlanUpgrade(in UpgradeInput) (UpgradePlan, error) {
 		plan.Blocked = append(plan.Blocked, to.SupersetOf(from)...)
 	}
 
+	if in.From == in.To && in.BackingOverride != "" && from.Backings != to.Backings {
+		plan.Blocked = append(plan.Blocked, "BACKING_CHANGE_NOT_SUPPORTED: same-profile patch upgrades cannot override the data-plane backing")
+	}
 	if in.Lock != nil && !downgrade {
 		plan.Blocked = append(plan.Blocked, in.Lock.ValidateUpgrade(in.From, in.To)...)
 		plan.Blocked = append(plan.Blocked, in.Lock.CheckProfileContract(in.To, in.KubernetesVersion)...)

@@ -240,14 +240,13 @@ func TestRecoveryVerifyCLIRefusesForeignLock(t *testing.T) {
 	}
 }
 
-func TestRecoveryCLIRejectsExecutionSubcommand(t *testing.T) {
+func TestRecoveryRestoreExecutionRequiresFunctionalRoute(t *testing.T) {
+	configPath, _, _, manifestPath, backupDir := recoveryCLIFixture(t)
 	code, out, errOut := runCLI(t, "recovery", "restore",
-		"-f", "x.yaml", "--receipt", "r", "--backup-manifest", "b", "--backup-dir", "d")
-	if code != ExitBlocked {
-		t.Fatalf("recovery execution must be blocked, got %d (%s %s)", code, out, errOut)
-	}
-	if !strings.Contains(out+errOut, "recovery execution is unavailable") {
-		t.Fatalf("unexpected execution message: %s %s", out, errOut)
+		"-f", configPath, "--backup-manifest", manifestPath, "--backup-dir", backupDir,
+		"--execute", "--yes")
+	if code == ExitSuccess || !strings.Contains(out+errOut, "--functional-test --yes") {
+		t.Fatalf("non-functional restore execution accepted: %d (%s %s)", code, out, errOut)
 	}
 }
 

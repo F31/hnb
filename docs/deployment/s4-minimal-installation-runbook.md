@@ -73,6 +73,20 @@ kubectl -n $NS create secret tls hnb-tls --cert=server.crt --key=server.key
   的每个命名空间渲染窄权限 `hnb-kubernetes-provider-executor` Role/RoleBinding（Deployment/
   ReplicaSet、Service/Pod/PVC/Secret/ConfigMap、Gateway HTTPRoute）。独立目标集群不要开启，
   应在目标侧 onboarding 中应用等价 RBAC（参考 `deploy/lab/kubernetes-provider-target-rbac.yaml`）。
+- **Karmada Pull（lab）**：若启用 Karmada Pull 成员，先运行
+  `KARMADA_KUBECONFIG=... scripts/lab/prepare-karmada-pull-bootstrap.sh` 补齐
+  `kube-public/cluster-info` 读取、节点 CSR 和 agent RBAC generator；该脚本把
+  `system:karmada:agent:rbac-generator` 绑到 `cluster-admin`，仅供 lab，生产必须替换。
+- **多目标路由（lab）**：同一 `kubernetes-provider` 可为独立目标挂载额外 kubeconfig：
+  `kubernetes-provider.defaultTargetId` 指向管理集群 target UUID，
+  `targetKubeconfigs[]` 提供 `name/targetId/secretName/key`，Secret 挂载到
+  `/var/run/hnb-targets/<targetId>/kubeconfig`。apiserver 会把 binding 的 `target_id`
+  注入每个应用 step；provider 按 UUID 选择客户端。经反向隧道访问目标时需
+  `hostNetwork=true`。provider 会在每次请求检查 target kubeconfig 的 mtime/size 并热加载；
+  运行中轮换 Secret 后无需重启。当前仍未实现 per-tenant 隔离，生产不得按此直接放行。
+- **provider bootstrap 过期恢复（lab）**：`APISERVER_URL=... scripts/lab/refresh-provider-tokens.sh`
+  会重新签发 provider/lifecycle 凭据、更新 `hnb-provider-tokens` 并重启 operation-worker。
+  这是手工恢复路径，不是自动持久化。
 - **SecretReference 必须显式**：应用 deploy 不再隐式引用 `demo-secret`。仅当目标命名空间已存在
   该 Secret 时传 `secretName`；无 Secret 的工作负载不要传，避免 Pod 因 FailedMount 挂死。
 
@@ -87,11 +101,16 @@ hnbctl install -f hnb.yaml --lock release.lock.yaml --runs-dir runs \
 ```
 
 - 迁移按 platform → market → artifact 顺序在各自平面库执行，DSN 从平面 Secret 读取、不打印。
-- **DSN 主机解析**：迁移阶段在操作机上直连数据库，DSN 主机名（`postgresql`）必须在操作机
-  可解析并可连通。existing 集群路线的标准做法：
-  `kubectl -n hnb-system port-forward svc/postgresql 15432:5432 &` 并在操作机
-  `/etc/hosts` 加 `127.0.0.1 postgresql`（注意端口转发只绑定到 `[::1]` 时，IPv4 连接会落到
-  本机其它监听进程，curl/psql 需显式使用 `[::1]` 或更换端口）。
+- **数据库可达性与基线**：安装器自动 `kubectl port-forward` 到 DSN 主机、解析随机本地端口并
+  重写各平面 DSN，无需宿主 `/etc/hosts` 或长期 5432 转发；迁移前短暂缩容 apiserver，完成后恢复。
+  新库若已被 apiserver 先建出空 `users` 表，仅在 ledger 为空且 `users` 无数据时清理该基线。
+- **Harbor（kind 实验室）**：`scripts/lab/prepare-kind-registry.sh` 将 Harbor nginx 接入 `kind`
+  网络并按容器 IP 写 `https://<ip>:8443` 的 hosts.toml；Harbor/节点重启后重跑。
+- **节点无法解析 Harbor 时**：`scripts/lab/import-image-to-nodes.sh IMAGE_TAR SOURCE_IMAGE
+  TARGET_IMAGE` 用每个节点上的 privileged import Pod 将 docker-save tar 导入 containerd，
+  并打上渲染清单使用的 Harbor tag；这是预载 workaround，不是在线 pull。
+- **信任锚**：`prepare-secrets.sh` 从 `conformance-trust.json` 创建 `hnb-conformance-trust`
+  （key `trust.json`/`keys.json`），缺失时 platform-api 会卡在挂载。
 - 幂等：失败后用同一 `--runs-dir` 重新执行即可续跑；ledger 保证迁移不重复应用。
 
 ## 5.1 主机集群 Agent onboarding（Minimal 必做）
@@ -111,6 +130,7 @@ TOKEN=$(curl -s -X POST "$API/api/v1/auth/login" -H 'Content-Type: application/j
 curl -s -X POST "$API/api/v1/resources/clusters/00000000-0000-4000-8000-00000000000a/agent-onboarding" \
   -H "Authorization: Bearer $TOKEN" -d '{}' | jq -r .token > agent-token
 # 3) 令牌进 Secret，bindings 引用（onboarding.existingTokenSecret/tokenKey/tenantId/clusterId/tunnelUrl）
+#    prepare-secrets.sh 只创建 lab 占位；有效令牌仍以本步骤为准
 kubectl -n $NS create secret generic hnb-agent-token --from-file=agent-token=agent-token
 # 4) 重新 render + apply，重启 cluster-agent
 ```

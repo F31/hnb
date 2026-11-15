@@ -108,11 +108,31 @@ func MigrationOwnerForPlane(name string) (MigrationOwner, bool) {
 // records the database-migration phase. It never runs while the gate refuses.
 func RunInstallMigrations(ctx context.Context, store RunStore, writer string, epoch int64, cfg *DeploymentConfig,
 	planes []MigrationPlane, applier MigrationApplier, evidence *EvidenceMatrix) ([]MigrationOutcomeReport, error) {
+	return runInstallMigrations(ctx, store, writer, epoch, cfg, planes, applier, evidence, true)
+}
+
+// RunFunctionalInstallMigrations is the explicitly non-production functional-test
+// route. It applies migrations without claiming delivery certification.
+func RunFunctionalInstallMigrations(ctx context.Context, store RunStore, writer string, epoch int64, cfg *DeploymentConfig,
+	planes []MigrationPlane, applier MigrationApplier) ([]MigrationOutcomeReport, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("FUNCTIONAL_TEST_ROUTE_INVALID: no configuration")
+	}
+	if cfg.Spec.Mode != ModeExisting || cfg.Spec.Artifacts.Mode != ArtifactsOffline || cfg.Spec.Artifacts.ImageRegistry == "" {
+		return nil, fmt.Errorf("FUNCTIONAL_TEST_ROUTE_INVALID: requires existing cluster, offline artifacts and internal image registry")
+	}
+	return runInstallMigrations(ctx, store, writer, epoch, cfg, planes, applier, nil, false)
+}
+
+func runInstallMigrations(ctx context.Context, store RunStore, writer string, epoch int64, cfg *DeploymentConfig,
+	planes []MigrationPlane, applier MigrationApplier, evidence *EvidenceMatrix, requireCertification bool) ([]MigrationOutcomeReport, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("PLATFORM_NOT_CERTIFIED: no configuration")
 	}
-	if reasons := EvidenceGate(cfg, evidence); len(reasons) > 0 {
-		return nil, fmt.Errorf("PLATFORM_NOT_CERTIFIED: %s", joinReasons(reasons))
+	if requireCertification {
+		if reasons := EvidenceGate(cfg, evidence); len(reasons) > 0 {
+			return nil, fmt.Errorf("PLATFORM_NOT_CERTIFIED: %s", joinReasons(reasons))
+		}
 	}
 	if len(planes) == 0 {
 		return nil, fmt.Errorf("MIGRATION_INPUT_INVALID: no planes declared")

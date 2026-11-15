@@ -46,6 +46,8 @@ func TestCompatibilityMatrixEvaluatesEveryCell(t *testing.T) {
 		{IntentUpgradeRuntimeTarget, "KubernetesTarget", "upgrade", true},
 		{IntentDeleteRuntimeTarget, "KubernetesTarget", "unmanage", true},
 		{IntentAddNodesRuntimeTarget, "KubernetesTarget", "node-add", false},
+		{IntentManageNode, "KubernetesTarget", "node-manage", true},
+		{IntentManageNode, "EdgeRuntimeTarget", "node-manage", false},
 		{IntentCreateKubernetesTarget, "EdgeRuntimeTarget", "create", false},
 		{IntentImportRuntimeTarget, "EdgeRuntimeTarget", "import", true},
 		{IntentUpgradeRuntimeTarget, "EdgeRuntimeTarget", "upgrade", true},

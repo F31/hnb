@@ -31,6 +31,7 @@ type fakeAgentSessionIssuer struct {
 	exchangeCalls   int
 	renewCalls      int
 	renewErr        error
+	nextSecret      string
 	observerVersion int
 }
 
@@ -38,7 +39,7 @@ func (f *fakeAgentSessionIssuer) ExchangeAgentSession(ctx context.Context, secre
 	f.mu.Lock()
 	f.exchangeCalls++
 	f.mu.Unlock()
-	if secret != "single-use-secret" || tenantID != f.tenantID || targetID != f.targetID {
+	if (secret != "single-use-secret" && secret != f.nextSecret) || tenantID != f.tenantID || targetID != f.targetID {
 		return AgentSessionCredential{}, ErrServiceCredentialRejected
 	}
 	return f.issue(ctx)
@@ -136,6 +137,47 @@ func TestAgentSessionTokenSourceRotatesAtHalfLifeAndFailsClosed(t *testing.T) {
 	clock.Advance(30 * time.Second)
 	if _, err := source.Token(context.Background()); !errors.Is(err, ErrServiceIdentityRevoked) {
 		t.Fatalf("revoked session returned a token: %v", err)
+	}
+}
+
+func TestAgentSessionTokenSourceForceReenrollWithRotatedSecret(t *testing.T) {
+	source, issuer, _, verifier := newAgentSessionSourceFixture(t)
+	defer source.Close()
+	ctx := context.Background()
+	first, err := source.Token(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer.mu.Lock()
+	issuer.nextSecret = "rotated-secret"
+	issuer.generation = 2
+	issuer.sessionID = uuid.NewString()
+	issuer.mu.Unlock()
+	source.ConfigureEnrollmentSecretProvider(func() (string, error) { return "rotated-secret", nil })
+	if !source.ForceReenroll(ctx) {
+		t.Fatal("expected rotated enrollment to succeed")
+	}
+	second, err := source.Token(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second == first {
+		t.Fatal("expected a new session credential")
+	}
+	if source.Generation() != 2 {
+		t.Fatalf("generation = %d, want 2", source.Generation())
+	}
+	if _, err := verifier.VerifyClaims(ctx, second, "tenant-a", "target-a"); err != nil {
+		t.Fatal(err)
+	}
+	if source.ForceReenroll(ctx) {
+		t.Fatal("unchanged enrollment secret must stay fail-closed")
+	}
+	issuer.mu.Lock()
+	exchanges := issuer.exchangeCalls
+	issuer.mu.Unlock()
+	if exchanges != 2 {
+		t.Fatalf("exchange calls = %d, want 2", exchanges)
 	}
 }
 

@@ -17,6 +17,7 @@ import type {
   ClusterListResponse,
   ClusterNodeListResponse,
   ClusterSummary,
+  NodeReplacement,
   ProvisionNodeSpec,
   RegisterClusterSecretRequest,
   RiskConfirmation,
@@ -378,6 +379,124 @@ export function buildImportIntent(
     kind: 'ImportRuntimeTarget',
     metadata: { idempotencyKey: newIdempotencyKey(), correlationId: newCorrelationId() },
     spec,
+  }
+}
+
+/** 构建向已有自建集群加入 worker 的 RuntimeIntent（需 targetId + expectedVersion + SSH SecretReference） */
+export function buildAddNodesIntent(
+  cluster: ClusterSummary,
+  sshSecretRef: SecretReference,
+  nodes: string[],
+): RuntimeIntentEnvelope {
+  if (cluster.kind !== 'kubernetes') {
+    throw new Error('node add is only supported for KubernetesTarget')
+  }
+  if (!cluster.expectedVersion || cluster.expectedVersion < 1) {
+    throw new Error('cluster expectedVersion is required for node add')
+  }
+  return {
+    apiVersion: 'hnb.io/v1',
+    kind: 'AddNodesRuntimeTarget',
+    metadata: { idempotencyKey: newIdempotencyKey(), correlationId: newCorrelationId() },
+    spec: {
+      targetKind: 'KubernetesTarget',
+      targetId: cluster.clusterId,
+      expectedVersion: cluster.expectedVersion,
+      sshSecretRef,
+      parameters: {
+        nodes: nodes.map((name) => ({ name, role: 'worker' as const })),
+      },
+    },
+  }
+}
+
+/** 构建节点 remove Intent；调用方必须先注册 SSH SecretReference */
+export function buildNodeRemoveIntent(
+  cluster: ClusterSummary,
+  nodeName: string,
+  nodeUID: string,
+  sshSecretRef: SecretReference,
+): RuntimeIntentEnvelope {
+  return buildNodeLifecycleIntent(cluster, 'remove', sshSecretRef, {
+    nodeName: nodeName.trim(),
+    nodeUID: nodeUID.trim(),
+  })
+}
+
+/** 构建节点 replace Intent；先加新节点，再删除旧节点 */
+export function buildNodeReplaceIntent(
+  cluster: ClusterSummary,
+  nodeName: string,
+  nodeUID: string,
+  sshSecretRef: SecretReference,
+  replacement: NodeReplacement,
+): RuntimeIntentEnvelope {
+  return buildNodeLifecycleIntent(cluster, 'replace', sshSecretRef, {
+    nodeName: nodeName.trim(),
+    nodeUID: nodeUID.trim(),
+    replacement: {
+      name: replacement.name.trim(),
+      ...(replacement.user ? { user: replacement.user.trim() } : {}),
+      ...(replacement.port ? { port: replacement.port } : {}),
+    },
+  })
+}
+
+function buildNodeLifecycleIntent(
+  cluster: ClusterSummary,
+  action: 'remove' | 'replace',
+  sshSecretRef: SecretReference,
+  parameters: Record<string, string | NodeReplacement>,
+): RuntimeIntentEnvelope {
+  if (cluster.kind !== 'kubernetes') {
+    throw new Error('node lifecycle is only supported for KubernetesTarget')
+  }
+  if (!cluster.expectedVersion || cluster.expectedVersion < 1) {
+    throw new Error('cluster expectedVersion is required for node lifecycle')
+  }
+  return {
+    apiVersion: 'hnb.io/v1',
+    kind: 'ManageNode',
+    metadata: { idempotencyKey: newIdempotencyKey(), correlationId: newCorrelationId() },
+    spec: {
+      targetKind: 'KubernetesTarget',
+      targetId: cluster.clusterId,
+      expectedVersion: cluster.expectedVersion,
+      sshSecretRef,
+      parameters: { action, ...parameters },
+    },
+  }
+}
+
+/** 节点生命周期动作；当前服务端支持 cordon/uncordon/drain。 */
+export type ManageNodeAction = 'cordon' | 'uncordon' | 'drain'
+
+/** 构建节点 cordon/uncordon/drain 的 RuntimeIntent */
+export function buildManageNodeIntent(
+  cluster: ClusterSummary,
+  nodeName: string,
+  action: ManageNodeAction,
+): RuntimeIntentEnvelope {
+  if (cluster.kind !== 'kubernetes') {
+    throw new Error('node management is only supported for KubernetesTarget')
+  }
+  if (!cluster.expectedVersion || cluster.expectedVersion < 1) {
+    throw new Error('cluster expectedVersion is required for node management')
+  }
+  const name = nodeName.trim()
+  if (!name) {
+    throw new Error('nodeName is required for node management')
+  }
+  return {
+    apiVersion: 'hnb.io/v1',
+    kind: 'ManageNode',
+    metadata: { idempotencyKey: newIdempotencyKey(), correlationId: newCorrelationId() },
+    spec: {
+      targetKind: 'KubernetesTarget',
+      targetId: cluster.clusterId,
+      expectedVersion: cluster.expectedVersion,
+      parameters: { action, nodeName: name },
+    },
   }
 }
 

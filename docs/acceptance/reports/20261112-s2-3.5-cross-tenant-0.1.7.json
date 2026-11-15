@@ -1,0 +1,44 @@
+{
+ "tenantAClaims": {
+  "sub": "df68f7f6-a6fb-4e68-b394-98656cb3b329",
+  "tenant_id": null,
+  "tenantId": "default",
+  "membership_id": null
+ },
+ "tenantBClaims": {
+  "sub": "9e79d9be-ff71-4d4c-8758-8f4db6cfe339",
+  "tenant_id": null,
+  "tenantId": "77864e00-8670-49a2-ab28-203f071053ce",
+  "membership_id": null
+ },
+ "bClusters": {
+  "status": 200,
+  "total": 0,
+  "items": 0
+ },
+ "bTarget": 404,
+ "bDeliveries": {
+  "status": 200,
+  "total": 0,
+  "items": 0
+ },
+ "bReadiness": 404,
+ "bAction": 403,
+ "aTarget": 200,
+ "aReadiness": 200,
+ "interleaved": {
+  "runs": 20,
+  "failures": 0
+ },
+ "assertions": {
+  "b_clusters_empty": true,
+  "b_target_denied": true,
+  "b_deliveries_empty": true,
+  "b_readiness_denied": true,
+  "b_action_denied": true,
+  "a_target_visible": true,
+  "a_readiness_visible": true,
+  "late_response_isolated": true
+ },
+ "status": "passed"
+}

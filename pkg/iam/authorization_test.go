@@ -169,6 +169,7 @@ func TestClusterActionMappings(t *testing.T) {
 		{kind: "ImportRuntimeTarget", want: ActionCreate},
 		{kind: "UpgradeRuntimeTarget", want: ActionUpdate},
 		{kind: "AddNodesRuntimeTarget", want: ActionUpdate},
+		{kind: "ManageNode", want: ActionUpdate},
 		{kind: "DeleteRuntimeTarget", want: ActionDelete},
 	}
 	for _, test := range tests {

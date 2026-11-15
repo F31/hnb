@@ -1,0 +1,47 @@
+# Production LiteHA preflight
+
+`scripts/production/preflight-liteha.sh` is a read-only gate for the first
+production profile: **LiteHA + in-cluster-ha + air-gap**. It never installs,
+mutates, or certifies. A non-zero exit means the environment is not ready for
+production evidence.
+
+## Usage
+
+```bash
+export KUBECONFIG=/path/to/management-cluster
+export HARBOR_URL=https://harbor.example.com
+export HNBCTL=./cmd/hnbctl/hnbctl
+export HNB_AIRGAP_LOCK=/srv/hnb/release.lock.yaml
+export HNB_AIRGAP_BUNDLE=/srv/hnb/bundle.json
+export HNB_AIRGAP_CACHE=/srv/hnb/material-cache
+./scripts/production/preflight-liteha.sh
+```
+
+Required checks:
+
+- at least 3 control-plane nodes and 3 workers;
+- all nodes on Ubuntu 24.04 and amd64 for the current LiteHA candidate;
+- at least 3 distinct `topology.kubernetes.io/zone` values;
+- CNPG `instances/ready` >= 3/3;
+- JetStream `replicas/ready` >= 3/3;
+- a default StorageClass and an accepted GatewayClass;
+- Harbor reachable through trusted TLS, with >= 2 ready endpoints or an
+  externally HA endpoint;
+- a verified air-gap bundle/lock/cache closure;
+- an available `alert-manager` deployment;
+- no lab `provider-bootstrap-refresher`.
+
+## Interpretation
+
+- `FAIL` is a production blocker and must be fixed or explicitly excluded from
+  the support matrix.
+- `WARN` needs an approved exception before GA.
+- `PASS` only proves the checked preconditions. It does not prove HA failover,
+  backup/restore, business probes, or offline installation; those require the
+  drills in `openspec/changes/deliver-production-liteha-closure/tasks.md`.
+
+## Current lab result
+
+The 2026-11-14 run against the lab management cluster is recorded in
+`docs/acceptance/reports/20261114-production-liteha-preflight.md`. It is
+**BLOCKED** and must not be used as production evidence.

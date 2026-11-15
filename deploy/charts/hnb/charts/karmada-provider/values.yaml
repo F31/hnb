@@ -7,6 +7,15 @@ nats:
   url: ""
   # Plane account Secret providing user/password for NATS authentication.
   existingAccountSecret: ""
+  # Client TLS Secret with ca.crt, tls.crt, and tls.key.
+  existingClientTLSSecret: ""
+  # JetStream stream replica count. Use 3 on a three-node NATS cluster so any
+  # server can accept KARMADA publishes; 1 is only for single-node/lab.
+  streamReplicas: 1
+karmada:
+  kubeconfigSecret: ""
+  kubeconfigKey: kubeconfig
+  memberStatusInterval: 30s
 db:
   existingSecret: ""
   secretKey: dsn

@@ -14,7 +14,8 @@
         "import": "REQUIRED",
         "upgrade": "REQUIRED",
         "unmanage": "REQUIRED",
-        "node-add": "UNSUPPORTED"
+        "node-add": "UNSUPPORTED",
+        "node-manage": "REQUIRED"
       }
     },
     {
@@ -26,7 +27,8 @@
         "import": "REQUIRED",
         "upgrade": "REQUIRED",
         "unmanage": "REQUIRED",
-        "node-add": "UNSUPPORTED"
+        "node-add": "UNSUPPORTED",
+        "node-manage": "UNSUPPORTED"
       }
     }
   ]

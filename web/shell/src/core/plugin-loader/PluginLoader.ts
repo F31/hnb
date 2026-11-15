@@ -157,7 +157,10 @@ export class PluginLoader {
   }
 
   private registerRoutes(routes: RouteConfig[]): void {
-    if (!this.router) return
+    if (!this.router) {
+      console.warn('[PluginLoader] router not set; skipping plugin routes')
+      return
+    }
     const registry = getPluginRegistry()
     for (const route of routes) {
       if (!route.path || !route.componentKey) {
@@ -177,7 +180,7 @@ export class PluginLoader {
         ),
         meta: {
           pluginId,
-          permissionCode: route.permissionCode,
+          permissionCode: route.permissionCode ?? route.permission,
         },
       })
     }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"sort"
@@ -32,6 +33,7 @@ const (
 	IntentUpgradeRuntimeTarget         IntentKind = "UpgradeRuntimeTarget"
 	IntentDeleteRuntimeTarget          IntentKind = "DeleteRuntimeTarget"
 	IntentAddNodesRuntimeTarget        IntentKind = "AddNodesRuntimeTarget"
+	IntentManageNode                   IntentKind = "ManageNode"
 	IntentImportStorageClassBinding    IntentKind = "ImportStorageClassBinding"
 	IntentReconcileStorageClassBinding IntentKind = "ReconcileStorageClassBinding"
 	IntentInstallStorageDriver         IntentKind = "InstallStorageDriver"
@@ -52,6 +54,7 @@ var intentKindValid = map[IntentKind]bool{
 	IntentUpgradeRuntimeTarget:         true,
 	IntentDeleteRuntimeTarget:          true,
 	IntentAddNodesRuntimeTarget:        true,
+	IntentManageNode:                   true,
 	IntentImportStorageClassBinding:    true,
 	IntentReconcileStorageClassBinding: true,
 	IntentInstallStorageDriver:         true,
@@ -68,7 +71,7 @@ func requiresReleaseID(kind IntentKind) bool {
 	switch kind {
 	case IntentCreateKubernetesTarget, IntentImportRuntimeTarget,
 		IntentUpgradeRuntimeTarget, IntentDeleteRuntimeTarget,
-		IntentAddNodesRuntimeTarget,
+		IntentAddNodesRuntimeTarget, IntentManageNode,
 		IntentImportStorageClassBinding, IntentReconcileStorageClassBinding:
 		return false
 	case IntentInstallStorageDriver, IntentUpgradeStorageDriver, IntentUninstallStorageDriver:
@@ -126,6 +129,9 @@ func validateScalarParameters(kind IntentKind, parameters map[string]any) error 
 			continue
 		}
 		if kind == IntentAddNodesRuntimeTarget && key == "nodes" {
+			continue
+		}
+		if kind == IntentManageNode && key == "replacement" {
 			continue
 		}
 		return &ValidationError{Field: "spec.parameters." + key, Reason: "only scalar parameter values are allowed"}
@@ -241,7 +247,7 @@ type SecretReferenceEntry struct {
 func IsClusterIntentKind(kind IntentKind) bool {
 	return kind == IntentCreateKubernetesTarget || kind == IntentImportRuntimeTarget ||
 		kind == IntentUpgradeRuntimeTarget || kind == IntentDeleteRuntimeTarget ||
-		kind == IntentAddNodesRuntimeTarget
+		kind == IntentAddNodesRuntimeTarget || kind == IntentManageNode
 }
 
 func IsStorageIntentKind(kind IntentKind) bool {
@@ -702,7 +708,7 @@ func validateClusterIntentSpec(intent *RuntimeIntent) error {
 			}
 			intent.Spec.CloudCoreEndpoint = normalized
 		}
-	case IntentUpgradeRuntimeTarget, IntentDeleteRuntimeTarget, IntentAddNodesRuntimeTarget:
+	case IntentUpgradeRuntimeTarget, IntentDeleteRuntimeTarget, IntentAddNodesRuntimeTarget, IntentManageNode:
 		if _, err := uuid.Parse(intent.Spec.TargetID); err != nil {
 			return &ValidationError{Field: "spec.targetId", Reason: "must be a valid UUID"}
 		}
@@ -721,9 +727,87 @@ func validateClusterIntentSpec(intent *RuntimeIntent) error {
 				return err
 			}
 		}
+		if intent.Kind == IntentManageNode {
+			if intent.Spec.TargetKind != "KubernetesTarget" {
+				return &ValidationError{Field: "spec.targetKind", Reason: "node management requires KubernetesTarget"}
+			}
+			if err := validateNodeManagement(intent.Spec.Parameters); err != nil {
+				return err
+			}
+			if action, _ := intent.Spec.Parameters["action"].(string); (action == "remove" || action == "replace") && intent.Spec.SSHSecretRef == nil {
+				return &ValidationError{Field: "spec.sshSecretRef", Reason: "required for node remove or replace"}
+			}
+		}
 	}
 	if intent.Spec.CredentialSecretRef != nil && strings.TrimSpace(intent.Spec.CredentialSecretRef.Name) == "" {
 		return &ValidationError{Field: "spec.credentialSecretRef.name", Reason: "required"}
+	}
+	return nil
+}
+
+func validateNodeManagement(parameters map[string]any) error {
+	rawAction, present := parameters["action"]
+	if !present {
+		return &ValidationError{Field: "spec.parameters", Reason: "node management requires action and nodeName"}
+	}
+	action, ok := rawAction.(string)
+	if !ok || (strings.TrimSpace(action) != "cordon" && strings.TrimSpace(action) != "uncordon" && strings.TrimSpace(action) != "drain" && strings.TrimSpace(action) != "remove" && strings.TrimSpace(action) != "replace") {
+		return &ValidationError{Field: "spec.parameters.action", Reason: "must be cordon, uncordon, drain, remove, or replace"}
+	}
+	want := 2
+	if strings.TrimSpace(action) == "remove" {
+		want = 3
+	}
+	if strings.TrimSpace(action) == "replace" {
+		want = 4
+	}
+	if len(parameters) != want {
+		switch want {
+		case 3:
+			return &ValidationError{Field: "spec.parameters", Reason: "node remove requires action, nodeName, and nodeUID"}
+		case 4:
+			return &ValidationError{Field: "spec.parameters", Reason: "node replace requires action, nodeName, nodeUID, and replacement"}
+		default:
+			return &ValidationError{Field: "spec.parameters", Reason: "node management requires action and nodeName"}
+		}
+	}
+	nodeName, ok := parameters["nodeName"].(string)
+	if !ok || len(nodeName) == 0 || len(nodeName) > 253 || !nodeAdditionNamePattern.MatchString(nodeName) {
+		return &ValidationError{Field: "spec.parameters.nodeName", Reason: "must be an RFC-1123 subdomain"}
+	}
+	if strings.TrimSpace(action) == "remove" || strings.TrimSpace(action) == "replace" {
+		nodeUID, ok := parameters["nodeUID"].(string)
+		if !ok || strings.TrimSpace(nodeUID) == "" || len(nodeUID) > 128 {
+			return &ValidationError{Field: "spec.parameters.nodeUID", Reason: "required for node remove or replace"}
+		}
+	}
+	if strings.TrimSpace(action) == "replace" {
+		if err := validateReplacement(parameters["replacement"]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateReplacement(raw any) error {
+	obj, ok := raw.(map[string]any)
+	if !ok {
+		return &ValidationError{Field: "spec.parameters.replacement", Reason: "must be an object"}
+	}
+	for key := range obj {
+		if key != "name" && key != "user" && key != "port" {
+			return &ValidationError{Field: "spec.parameters.replacement." + key, Reason: "unsupported field"}
+		}
+	}
+	name, _ := obj["name"].(string)
+	if strings.TrimSpace(name) == "" || len(name) > 253 {
+		return &ValidationError{Field: "spec.parameters.replacement.name", Reason: "required and must be at most 253 characters"}
+	}
+	if rawPort, exists := obj["port"]; exists {
+		port, ok := rawPort.(float64)
+		if !ok || port < 1 || port > 65535 || math.Trunc(port) != port {
+			return &ValidationError{Field: "spec.parameters.replacement.port", Reason: "must be an integer between 1 and 65535"}
+		}
 	}
 	return nil
 }

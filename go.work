@@ -23,6 +23,7 @@ use (
 	cmd/platform-api
 	cmd/plugin-worker
 	cmd/provider-conformance
+	cmd/provider-bootstrap-refresher
 	cmd/rbac-syncer
 	cmd/runtime-target-lifecycle-provider
 	cmd/tunnel-server

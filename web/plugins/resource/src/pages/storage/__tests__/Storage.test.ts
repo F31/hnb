@@ -8,7 +8,10 @@ import { createTestI18n } from '../../cluster-management/__tests__/testUtils'
 function mountStorage(get: ApiClient['get'], locale: 'zh-CN' | 'en-US' = 'en-US') {
   setClusterApiClient({ get } as unknown as ApiClient)
   return mount(Storage, {
-    global: { plugins: [createTestI18n(locale)] },
+    global: {
+      plugins: [createTestI18n(locale)],
+      stubs: { BindStorageClassDialog: true },
+    },
   })
 }
 

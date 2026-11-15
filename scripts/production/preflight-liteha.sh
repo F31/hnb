@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Read-only preflight for the production LiteHA + in-cluster-ha + air-gap profile.
+# It does not install, mutate, or certify anything. Any FAIL is a production blocker.
+set -u -o pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+HNBCTL="${HNBCTL:-hnbctl}"
+HARBOR_URL="${HARBOR_URL:-}"
+HNB_AIRGAP_BUNDLE="${HNB_AIRGAP_BUNDLE:-}"
+HNB_AIRGAP_LOCK="${HNB_AIRGAP_LOCK:-}"
+HNB_AIRGAP_CACHE="${HNB_AIRGAP_CACHE:-}"
+failures=0
+warnings=0
+
+pass() { printf 'PASS  %s\n' "$*"; }
+warn() { printf 'WARN  %s\n' "$*"; warnings=$((warnings + 1)); }
+fail() { printf 'FAIL  %s\n' "$*"; failures=$((failures + 1)); }
+
+need_cmd() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    fail "missing command: $1"
+    return 1
+  fi
+}
+
+need_cmd kubectl || exit 1
+if ! kubectl version >/dev/null 2>&1; then
+  fail "kubectl cannot reach a cluster (check KUBECONFIG)"
+  exit 1
+fi
+
+context="$(kubectl config current-context 2>/dev/null || true)"
+printf 'HNB LiteHA production preflight\ncontext=%s\n\n' "$context"
+
+# 1. Topology: 3 control planes, workers, and real failure domains.
+control_planes="$(kubectl get nodes --no-headers 2>/dev/null | grep -cE 'control-plane|master' || true)"
+workers="$(kubectl get nodes --no-headers 2>/dev/null | grep -vcE 'control-plane|master' || true)"
+if [ "${control_planes:-0}" -ge 3 ]; then
+  pass "control-plane nodes: $control_planes"
+else
+  fail "control-plane nodes: $control_planes (LiteHA requires >=3)"
+fi
+if [ "${workers:-0}" -ge 3 ]; then
+  pass "worker nodes: $workers"
+else
+  fail "worker nodes: $workers (LiteHA production reference requires >=3)"
+fi
+os_images="$(kubectl get nodes -o go-template='{{range .items}}{{.status.nodeInfo.osImage}}{{"\n"}}{{end}}' 2>/dev/null | sed '/^$/d' | sort -u)"
+if [ -n "$os_images" ] && [ "$(printf '%s\n' "$os_images" | wc -l | tr -d ' ')" -eq 1 ] && printf '%s' "$os_images" | grep -q '^Ubuntu 24.04'; then
+  pass "node OS image: $os_images"
+else
+  fail "node OS images: ${os_images:-unknown} (LiteHA candidate supports Ubuntu 24.04/amd64 only)"
+fi
+archs="$(kubectl get nodes -o go-template='{{range .items}}{{.status.nodeInfo.architecture}}{{"\n"}}{{end}}' 2>/dev/null | sed '/^$/d' | sort -u)"
+if [ -n "$archs" ] && [ "$(printf '%s\n' "$archs" | wc -l | tr -d ' ')" -eq 1 ] && [ "$archs" = "amd64" ]; then
+  pass "node architecture: $archs"
+else
+  fail "node architectures: ${archs:-unknown} (requires amd64)"
+fi
+zones="$(kubectl get nodes -o go-template='{{range .items}}{{index .metadata.labels "topology.kubernetes.io/zone"}}{{"\n"}}{{end}}' 2>/dev/null | sed '/^$/d' | sort -u)"
+zone_count="$(printf '%s\n' "$zones" | sed '/^$/d' | wc -l | tr -d ' ')"
+if [ "${zone_count:-0}" -ge 3 ]; then
+  pass "failure domains (zones): $zone_count"
+else
+  fail "failure domains (zones): $zone_count (3 hosts in one zone do not satisfy LiteHA)"
+fi
+
+# 2. Backing: CNPG and JetStream must be replicated and ready.
+pg="$(kubectl -n hnb-system get cluster.postgresql.cnpg.io postgresql -o jsonpath='{.spec.instances}{" "}{.status.readyInstances}' 2>/dev/null || true)"
+if [ -n "$pg" ]; then
+  set -- $pg
+  if [ "${1:-0}" -ge 3 ] && [ "${2:-0}" -ge 3 ]; then
+    pass "CNPG instances/ready: $pg"
+  else
+    fail "CNPG instances/ready: $pg (requires 3/3)"
+  fi
+else
+  fail "CNPG cluster hnb-system/postgresql not found"
+fi
+nats="$(kubectl -n hnb-system get statefulset nats -o jsonpath='{.spec.replicas}{" "}{.status.readyReplicas}' 2>/dev/null || true)"
+if [ -n "$nats" ]; then
+  set -- $nats
+  if [ "${1:-0}" -ge 3 ] && [ "${2:-0}" -ge 3 ]; then
+    pass "JetStream replicas/ready: $nats"
+  else
+    fail "JetStream replicas/ready: $nats (requires 3/3)"
+  fi
+else
+  fail "JetStream statefulset hnb-system/nats not found"
+fi
+
+# 3. Storage and gateway prerequisites.
+if kubectl get storageclass >/dev/null 2>&1; then
+  default_sc="$(kubectl get storageclass -o jsonpath='{range .items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")]}{.metadata.name}{"\n"}{end}' 2>/dev/null | head -1)"
+  if [ -n "$default_sc" ]; then
+    pass "default StorageClass: $default_sc"
+  else
+    fail "no default StorageClass"
+  fi
+else
+  fail "StorageClass API unavailable"
+fi
+if kubectl get gatewayclass >/dev/null 2>&1; then
+  accepted_gwc="$(kubectl get gatewayclass -o jsonpath='{range .items[?(@.status.conditions[?(@.type=="Accepted")].status=="True")]}{.metadata.name}{"\n"}{end}' 2>/dev/null | head -1)"
+  if [ -n "$accepted_gwc" ]; then
+    pass "GatewayClass accepted: $accepted_gwc"
+  else
+    fail "no accepted GatewayClass"
+  fi
+else
+  warn "Gateway API CRDs not installed; Gateway lifecycle is not production-ready"
+fi
+
+# 4. Harbor: HA endpoint count, trusted TLS, no insecure fallback.
+if [ -n "$HARBOR_URL" ]; then
+  case "$HARBOR_URL" in
+    https://*) : ;;
+    *) fail "HARBOR_URL must use https; plain http is not production-safe" ;;
+  esac
+  if curl --fail --silent --show-error --max-time 15 "${HARBOR_URL%/}/api/v2.0/systeminfo" >/dev/null 2>&1; then
+    pass "Harbor trusted TLS reachable: $HARBOR_URL"
+  else
+    fail "Harbor unreachable with trusted TLS: $HARBOR_URL (do not use skip_verify)"
+  fi
+  harbor_endpoints="$(kubectl -n hnb-app get endpoints harbor-live -o jsonpath='{range .subsets[*].addresses[*]}{.ip}{"\n"}{end}' 2>/dev/null | sed '/^$/d' | wc -l | tr -d ' ')"
+  if [ "${harbor_endpoints:-0}" -ge 2 ]; then
+    pass "in-cluster Harbor ready endpoints: $harbor_endpoints"
+  else
+    fail "in-cluster Harbor ready endpoints: ${harbor_endpoints:-0} (HA requires >=2 or an external HA endpoint)"
+  fi
+else
+  fail "HARBOR_URL is not set; cannot prove trusted TLS or HA"
+fi
+
+# 5. Air-gap material closure.
+if [ -n "$HNB_AIRGAP_BUNDLE" ] && [ -n "$HNB_AIRGAP_LOCK" ] && [ -n "$HNB_AIRGAP_CACHE" ]; then
+  if command -v "$HNBCTL" >/dev/null 2>&1; then
+    if "$HNBCTL" bundle verify --lock "$HNB_AIRGAP_LOCK" --cache-dir "$HNB_AIRGAP_CACHE" --manifest "$HNB_AIRGAP_BUNDLE" >/dev/null 2>&1; then
+      pass "air-gap bundle closure verified"
+    else
+      fail "air-gap bundle closure verification failed"
+    fi
+  else
+    fail "hnbctl not found for air-gap verification"
+  fi
+else
+  fail "air-gap bundle/lock/cache not provided (HNB_AIRGAP_BUNDLE/HNB_AIRGAP_LOCK/HNB_AIRGAP_CACHE)"
+fi
+
+# 6. Observability required by LiteHA.
+if kubectl -n hnb-system get deployment alert-manager >/dev/null 2>&1; then
+  am_ready="$(kubectl -n hnb-system get deployment alert-manager -o jsonpath='{.status.availableReplicas}' 2>/dev/null || true)"
+  if [ "${am_ready:-0}" -ge 1 ]; then
+    pass "alert-manager available replicas: $am_ready"
+  else
+    fail "alert-manager has no available replicas"
+  fi
+else
+  fail "alert-manager is not deployed; LiteHA monitoring/alerting is incomplete"
+fi
+
+# 7. Obvious lab-only/security gaps.
+if kubectl -n hnb-system get secret -o name 2>/dev/null | grep -q 'provider-bootstrap'; then
+  warn "provider-bootstrap secret present; replace with external Secret/KMS lifecycle before GA"
+fi
+if kubectl -n hnb-system get deploy provider-bootstrap-refresher >/dev/null 2>&1; then
+  fail "provider-bootstrap-refresher is deployed; lab bootstrap refresh is not a production secret manager"
+fi
+
+printf '\nsummary: failures=%d warnings=%d\n' "$failures" "$warnings"
+if [ "$failures" -gt 0 ]; then
+  printf 'result: BLOCKED (not production-ready)\n'
+  exit 1
+fi
+printf 'result: PREFLIGHT PASS (HA/DR/air-gap evidence still required)\n'

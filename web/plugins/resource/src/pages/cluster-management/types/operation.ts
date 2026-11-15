@@ -76,7 +76,7 @@ export interface OperationLinks {
 export interface OperationDetail extends OperationSummary {
   executionPlanId: string
   steps: OperationStep[]
-  allowedActions: OperationAction[]
+  allowedActions: OperationAction[] | null
   links: OperationLinks
 }
 

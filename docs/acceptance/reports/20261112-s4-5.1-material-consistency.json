@@ -1,0 +1,179 @@
+{
+  "schemaVersion": "s4-candidate-inventory/v1",
+  "releaseVersion": "0.1.8",
+  "verifiedAt": "2026-11-12T12:00:00Z",
+  "releaseLock": {
+    "file": "release.lock.yaml",
+    "digest": "sha256:51a584196612a3d7fe1d8a2bfc2d80bd6daaca16081a0ab48f5928e8ffcffe6c",
+    "status": "candidate"
+  },
+  "chart": {
+    "ref": "hnb-0.1.8.tgz",
+    "version": "0.1.8",
+    "digest": "sha256:e04ffea9dc4f516d914c8f3206d7f717d21ff716ae0f3efb72fc5e7032719577",
+    "locked": "sha256:e04ffea9dc4f516d914c8f3206d7f717d21ff716ae0f3efb72fc5e7032719577",
+    "match": true
+  },
+  "cli": {
+    "ref": "hnbctl",
+    "digest": "sha256:7d00b73db0c98f961964f215a194d8b735607fecbe37f3b7cf33950a5971cef4",
+    "locked": "sha256:7d00b73db0c98f961964f215a194d8b735607fecbe37f3b7cf33950a5971cef4",
+    "match": true
+  },
+  "images": [
+    {
+      "name": "alert-manager",
+      "ref": "harbor.hnb.local/hnb/alert-manager:0.1.1",
+      "digest": "sha256:02cff571b4c3d2c4aeb430cf6e7fec6a7dd6f0cfee4efd2301fdfa08285c05b2",
+      "manifestDigest": "sha256:0d9893f7ba091fc6f63120cf1973132a908e8e52d6a0b43f60a39601cd0d273c"
+    },
+    {
+      "name": "apiserver",
+      "ref": "harbor.hnb.local/hnb/apiserver:0.1.8",
+      "digest": "sha256:3a306a85d9973a40c93af106aef352efb68392f2be6662da3c862d75f6ad2142",
+      "manifestDigest": "sha256:0677fc38ac600037297ef8301a0ced219d239136bf67efe29560c0e1bc4208fc"
+    },
+    {
+      "name": "app-market",
+      "ref": "harbor.hnb.local/hnb/app-market:0.1.1",
+      "digest": "sha256:9c73e1fbc2f0a2cccaddcef4c01b3191c49b2401c7af9e5bd68a064e61d50ae5",
+      "manifestDigest": "sha256:d98d7b344f32f380fbd536134583ba533926a9459696fc47f80faa1fc39585a3"
+    },
+    {
+      "name": "cilium-provider",
+      "ref": "harbor.hnb.local/hnb/cilium-provider:0.1.1",
+      "digest": "sha256:03393afbe0e8f1e3a79e611de482fad0949912a5741f9c3f488dd7133c234c96",
+      "manifestDigest": "sha256:237f588274b254467338046550c587f94ab786fbb5ae2ffb212a64fba2c3fc3d"
+    },
+    {
+      "name": "cluster-agent",
+      "ref": "harbor.hnb.local/hnb/cluster-agent:0.1.3",
+      "digest": "sha256:ff5593fd105853a0a1599b605247a37b15160f1dc9f12b0d6dcde58f73ac000a",
+      "manifestDigest": "sha256:6ad5a621bad8d2f02ce2c78131967d8e383509266750f4a52c5094b9c3da43bb"
+    },
+    {
+      "name": "cluster-router",
+      "ref": "harbor.hnb.local/hnb/cluster-router:0.1.1",
+      "digest": "sha256:0a31668f5a9688129c2c37c5e7f5c76c681f3e03edc8b7bef0422cdd552aa75f",
+      "manifestDigest": "sha256:dfeb2ddd1a452282a4ad81d253001f07ec9439e8927c7cfb3ac4ce6e65967a0f"
+    },
+    {
+      "name": "extension-controller",
+      "ref": "harbor.hnb.local/hnb/extension-controller:0.1.1",
+      "digest": "sha256:b60eff099ca90a1a98c40395f976ac40eb9e34ddab2c8ea9f49f0c0e5c07f8e5",
+      "manifestDigest": "sha256:9e39e897d7a77796641ba40f8813285dbed4afbdcd48640196ab2329ea397eeb"
+    },
+    {
+      "name": "gateway-provider",
+      "ref": "harbor.hnb.local/hnb/gateway-provider:0.1.1",
+      "digest": "sha256:18085d26f92008489efafd41c35e313db845dddfcc979c0406d2af3ed1255068",
+      "manifestDigest": "sha256:e8642d0457212453ee3b38634e191b774d99304a8ddd5fcd8a4b564097d16897"
+    },
+    {
+      "name": "kubernetes-provider",
+      "ref": "harbor.hnb.local/hnb/kubernetes-provider:0.1.4",
+      "digest": "sha256:9ae851b30d7f2fa367d830a94d501877b563abbe34001a5dd4d87bc2e5cbc3d2",
+      "manifestDigest": "sha256:8ffe130c710d198265bb7ccb333769d154382deb8333efd20266acde2b1936bc"
+    },
+    {
+      "name": "network-registry",
+      "ref": "harbor.hnb.local/hnb/network-registry:0.1.1",
+      "digest": "sha256:c968d7b083e5436e7e424a358c65c927afa1620e1211ac10d1ff10ae35a4f7ad",
+      "manifestDigest": "sha256:02152d7304ec63f36750f5c5c0422885537fb72c579a391b23f3c157342b9380"
+    },
+    {
+      "name": "operation-worker",
+      "ref": "harbor.hnb.local/hnb/operation-worker:0.1.8",
+      "digest": "sha256:fbf0671e678ca8a7fd20f08cfcbcc98e81adfdf3b37c9a4c4da04671b5e3b86e",
+      "manifestDigest": "sha256:8d94ffb49d9bb7250f0a24c80bdb28c70f217742496f83b431ab04b0823a6ad3"
+    },
+    {
+      "name": "platform-api",
+      "ref": "harbor.hnb.local/hnb/platform-api:0.1.1",
+      "digest": "sha256:736cd9c038cee44f4c85e37cd0a99795a4ca4078f9d18e7f062ebda0b96b42b4",
+      "manifestDigest": "sha256:39702f08c35748a43e06e4b6d041294088825a749979914d2192f50b6fa0cab8"
+    },
+    {
+      "name": "plugin-worker",
+      "ref": "harbor.hnb.local/hnb/plugin-worker:0.1.1",
+      "digest": "sha256:93ca00c9c8a079a63312ccda2a761566b24d36b7412ea80fedfc9e7ab7aff367",
+      "manifestDigest": "sha256:f9ba75fab49a59a937d8914753ebabbb099ee6d622488bf26704b759d376c73a"
+    },
+    {
+      "name": "portal",
+      "ref": "harbor.hnb.local/hnb/portal:0.1.1",
+      "digest": "sha256:7714fc62f4a34bc11b3d068848c664c10ad00775c54de72b4913e43133580669",
+      "manifestDigest": "sha256:1339a884d303f5dfddeb859c6130b21ee9082c81d14bc9be46e5f9d26b7d87a0"
+    },
+    {
+      "name": "rbac-syncer",
+      "ref": "harbor.hnb.local/hnb/rbac-syncer:0.1.1",
+      "digest": "sha256:1a8bea78b961b4b0f0ec2cbee8f5c78b442b9097c6080bca2b3b9aa3d0888c6f",
+      "manifestDigest": "sha256:0b26c4b0f6f6529e3825c372a835b350ac915b9b0e4d629ca7bdf360bcde4cc1"
+    },
+    {
+      "name": "runtime-target-lifecycle-provider",
+      "ref": "harbor.hnb.local/hnb/runtime-target-lifecycle-provider:0.1.1",
+      "digest": "sha256:e6daad6f9125d49e4ec066599903d49b1aca92a220d295fbccf6377c004f89da",
+      "manifestDigest": "sha256:e21847aa4de27025d815186efcb31872e14ee7642e384aeb2afa9a5dc8b5cafe"
+    },
+    {
+      "name": "tunnel-server",
+      "ref": "harbor.hnb.local/hnb/tunnel-server:0.1.1",
+      "digest": "sha256:b932d554a1ce4438c5e2fbde68fceee12861011d21a66a9a76c876a99e056979",
+      "manifestDigest": "sha256:0a0b6c4f1b3c7a3c5b5eddae1de429c1251af8929162410a45896fdc48d66e1e"
+    },
+    {
+      "name": "postgresql",
+      "ref": "harbor.hnb.local/hnb/postgresql:16",
+      "digest": "sha256:43f9275df91e012c3da3d86bea5d7bb5e67a473296cc906c5f9e80b8176b1a37",
+      "manifestDigest": "sha256:43f9275df91e012c3da3d86bea5d7bb5e67a473296cc906c5f9e80b8176b1a37"
+    },
+    {
+      "name": "nats",
+      "ref": "harbor.hnb.local/hnb/nats:2.11.1-scratch",
+      "digest": "sha256:41dddbc7a9265892086db802a374dbf910b5d0db786c8ba12e27a81f2ede8f05",
+      "manifestDigest": "sha256:41dddbc7a9265892086db802a374dbf910b5d0db786c8ba12e27a81f2ede8f05"
+    },
+    {
+      "name": "sandbox",
+      "ref": "harbor.hnb.local/hnb/sandbox:1.37.0",
+      "digest": "sha256:66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4",
+      "manifestDigest": "sha256:66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4"
+    }
+  ],
+  "runningImageMatches": 19,
+  "runningImageMismatches": [],
+  "migrations": {
+    "total": 321,
+    "byOwner": {
+      "platform": 107,
+      "market": 107,
+      "artifact": 107
+    },
+    "checksumMatches": 321
+  },
+  "compatibility": {
+    "os": [
+      "ubuntu-24.04",
+      "rocky-10.1"
+    ],
+    "arch": [
+      "amd64"
+    ],
+    "kubernetesVersions": [
+      "1.36.4"
+    ],
+    "profiles": [
+      "Minimal"
+    ],
+    "reports": []
+  },
+  "gaps": [
+    "lock declares kubernetesVersions 1.36.4; 0.1.8 clean install runs kind v1.36.1",
+    "no Ubuntu/Rocky 0.1.8 compatibility reports",
+    "portal artifact is 0.1.1 and lacks /application/delivery",
+    "cluster-agent 0.1.5 re-enrollment fix is not in the 0.1.8 lock (0.1.3)",
+    "app actions not all promoted to production-ready matrix"
+  ]
+}

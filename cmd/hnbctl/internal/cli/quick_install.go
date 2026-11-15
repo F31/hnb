@@ -2,17 +2,24 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"database/sql"
 	"flag"
 	"fmt"
 	"io"
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/F31/hnb/cmd/hnbctl/internal/toolkit"
+	_ "github.com/lib/pq"
 	"golang.org/x/term"
 )
 
@@ -21,7 +28,7 @@ type installOptions struct {
 	host, internal, user, key, kubeconfig, profile, domain, namespace, name, tls, storage string
 	backing                                                                               string
 	format                                                                                string
-	plan, yes, execute                                                                    bool
+	plan, yes, execute, functionalTest                                                    bool
 	controlNodeCount                                                                      int
 	chartPackage, bindings                                                                string
 	workloads                                                                             stringSlice
@@ -64,6 +71,7 @@ func parseInstallOptions(args []string) (installOptions, error) {
 	fs.StringVar(&o.format, "format", "", "human or json (shortcut default: human; -f default: json)")
 	fs.BoolVar(&o.plan, "plan", false, "only generate a plan/snapshots; no remote probes or mutations")
 	fs.BoolVar(&o.execute, "execute", false, "attempt the install execution path; still refuses unless delivery evidence is certified and an applier exists")
+	fs.BoolVar(&o.functionalTest, "functional-test", false, "execute the offline functional-test route with local bundle/internal registry; never production-authorized")
 	fs.StringVar(&o.chartPackage, "chart-package", "", "verified chart package to render for the platform applier (--execute)")
 	fs.StringVar(&o.bindings, "bindings", "", "render bindings file (Secret references) for the platform applier (--execute)")
 	fs.Var(&o.workloads, "workload", "workload to wait for rollout as Kind/name (repeatable; --execute)")
@@ -96,6 +104,9 @@ func parseInstallOptions(args []string) (installOptions, error) {
 	o.quick = o.config == ""
 	if o.plan && o.execute {
 		return o, fmt.Errorf("--plan and --execute are mutually exclusive")
+	}
+	if o.functionalTest && !o.execute {
+		return o, fmt.Errorf("--functional-test requires --execute")
 	}
 	if o.quick && ((o.host == "") == (o.kubeconfig == "")) {
 		return o, fmt.Errorf("provide exactly one of --host or --kubeconfig (or use -f)")
@@ -263,8 +274,14 @@ func runInstallExecution(ctx context.Context, env *Env, store toolkit.RunStore, 
 	if err != nil {
 		return err
 	}
-	result, err := toolkit.RunPlatformInstall(ctx, store, writer, epoch, cfg,
-		cfg.Spec.Cluster.KubeconfigFile, rendered, workloads, toolkit.KubectlRunner{}, toolkit.CurrentEvidence)
+	var result toolkit.PlatformInstallResult
+	if opts.functionalTest {
+		result, err = toolkit.RunFunctionalPlatformInstall(ctx, store, writer, epoch, cfg,
+			cfg.Spec.Cluster.KubeconfigFile, rendered, workloads, toolkit.KubectlRunner{})
+	} else {
+		result, err = toolkit.RunPlatformInstall(ctx, store, writer, epoch, cfg,
+			cfg.Spec.Cluster.KubeconfigFile, rendered, workloads, toolkit.KubectlRunner{}, toolkit.CurrentEvidence)
+	}
 	if err != nil {
 		return err
 	}
@@ -276,11 +293,282 @@ func runInstallExecution(ctx context.Context, env *Env, store toolkit.RunStore, 
 		if err != nil {
 			return err
 		}
-		if _, err := toolkit.RunInstallMigrations(ctx, store, writer, epoch, cfg, planes, nil, toolkit.CurrentEvidence); err != nil {
+		stopForward, err := prepareMigrationAccess(ctx, cfg, planes)
+		if err != nil {
+			return err
+		}
+		defer stopForward()
+		restore, err := pauseSelfMigratingWorkloads(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		if err := resetFreshUnmanagedSchema(ctx, planes); err != nil {
+			restore()
+			return err
+		}
+		var migrationErr error
+		if opts.functionalTest {
+			_, migrationErr = toolkit.RunFunctionalInstallMigrations(ctx, store, writer, epoch, cfg, planes, nil)
+		} else {
+			_, migrationErr = toolkit.RunInstallMigrations(ctx, store, writer, epoch, cfg, planes, nil, toolkit.CurrentEvidence)
+		}
+		if migrationErr != nil {
+			restore()
+			return migrationErr
+		}
+		if err := restore(); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// prepareMigrationAccess makes the migration DSN reachable from the installer
+// process. Cluster-internal PostgreSQL hosts are reached through a temporary
+// kubectl port-forward; the DSN host is rewritten per plane and never logged.
+func prepareMigrationAccess(ctx context.Context, cfg *toolkit.DeploymentConfig, planes []toolkit.MigrationPlane) (func(), error) {
+	if len(planes) == 0 {
+		return func() {}, nil
+	}
+	parsed, err := url.Parse(planes[0].DSN)
+	if err != nil || parsed.Host == "" {
+		return nil, fmt.Errorf("MIGRATION_DSN_INVALID")
+	}
+	host := parsed.Hostname()
+	if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+		return func() {}, nil
+	}
+	// External DSNs already name a reachable endpoint. Only cluster-internal
+	// service names need a temporary kubectl port-forward.
+	if net.ParseIP(host) != nil {
+		return func() {}, nil
+	}
+	service := strings.Split(host, ".")[0]
+	remotePort := parsed.Port()
+	if remotePort == "" {
+		remotePort = "5432"
+	}
+	if err := waitForServiceReady(ctx, cfg.Spec.Cluster.KubeconfigFile, cfg.Spec.Platform.Namespace, service, 5*time.Minute); err != nil {
+		return nil, err
+	}
+	localPort, stop, err := startServicePortForward(ctx, cfg.Spec.Cluster.KubeconfigFile, cfg.Spec.Platform.Namespace, service, remotePort)
+	if err != nil {
+		return nil, err
+	}
+	localHost := net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
+	for i := range planes {
+		dsn, err := rewriteDSNHost(planes[i].DSN, localHost)
+		if err != nil {
+			stop()
+			return nil, err
+		}
+		planes[i].DSN = dsn
+	}
+	if err := waitForDatabase(ctx, planes[0].DSN, 3*time.Minute); err != nil {
+		stop()
+		return nil, err
+	}
+	return stop, nil
+}
+
+// waitForServiceReady prevents a port-forward race after apply: the service may
+// exist while its backing pod is still Pending (for example, waiting for a PVC).
+func waitForServiceReady(ctx context.Context, kubeconfig, namespace, service string, timeout time.Duration) error {
+	runner := toolkit.KubectlRunner{}
+	deadline := time.Now().Add(timeout)
+	for {
+		out, err := runner.Run(ctx, kubeconfig, nil, "-n", namespace, "get", "endpoints", service,
+			"-o", `jsonpath={range .subsets[*].addresses[*]}{.ip}{"\n"}{end}`)
+		if err == nil && strings.TrimSpace(out) != "" {
+			return nil
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return fmt.Errorf("MIGRATION_DATABASE_SERVICE_NOT_READY: %s", service)
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+func waitForDatabase(ctx context.Context, dsn string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		db, err := sql.Open("postgres", dsn)
+		if err == nil {
+			pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err = db.PingContext(pingCtx)
+			cancel()
+			_ = db.Close()
+			if err == nil {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return fmt.Errorf("MIGRATION_DATABASE_NOT_READY")
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+func rewriteDSNHost(dsn, hostport string) (string, error) {
+	parsed, err := url.Parse(dsn)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return "", fmt.Errorf("MIGRATION_DSN_INVALID")
+	}
+	parsed.Host = hostport
+	return parsed.String(), nil
+}
+
+var forwardedPortPattern = regexp.MustCompile(`Forwarding from (?:127\.0\.0\.1|\[::1\]):(\d+) ->`)
+
+func parseForwardedPort(line string) (int, bool) {
+	match := forwardedPortPattern.FindStringSubmatch(line)
+	if len(match) != 2 {
+		return 0, false
+	}
+	port, err := strconv.Atoi(match[1])
+	if err != nil || port <= 0 || port > 65535 {
+		return 0, false
+	}
+	return port, true
+}
+
+type lineSink struct {
+	lines chan string
+	buf   []byte
+}
+
+func (s *lineSink) Write(p []byte) (int, error) {
+	s.buf = append(s.buf, p...)
+	for {
+		index := bytes.IndexByte(s.buf, '\n')
+		if index < 0 {
+			break
+		}
+		line := string(s.buf[:index])
+		s.buf = s.buf[index+1:]
+		select {
+		case s.lines <- line:
+		default:
+		}
+	}
+	return len(p), nil
+}
+
+func startServicePortForward(ctx context.Context, kubeconfig, namespace, service, remotePort string) (int, func(), error) {
+	forwardCtx, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(forwardCtx, "kubectl", "--kubeconfig", kubeconfig, "-n", namespace,
+		"port-forward", "--address", "127.0.0.1", "svc/"+service, ":"+remotePort)
+	sink := &lineSink{lines: make(chan string, 64)}
+	cmd.Stdout = sink
+	cmd.Stderr = sink
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return 0, nil, fmt.Errorf("database port-forward unavailable")
+	}
+	stop := func() {
+		cancel()
+		_ = cmd.Wait()
+	}
+	deadline := time.After(120 * time.Second)
+	lastLine := ""
+	for {
+		select {
+		case line := <-sink.lines:
+			lastLine = line
+			if port, ok := parseForwardedPort(line); ok {
+				return port, stop, nil
+			}
+		case <-deadline:
+			stop()
+			return 0, nil, fmt.Errorf("database port-forward timed out: %s", lastLine)
+		case <-ctx.Done():
+			stop()
+			return 0, nil, fmt.Errorf("database port-forward canceled")
+		}
+	}
+}
+
+// pauseSelfMigratingWorkloads stops the apiserver before installer-owned
+// migrations. The apiserver otherwise self-migrates an empty schema first and
+// the installer refuses the unmanaged baseline.
+func pauseSelfMigratingWorkloads(ctx context.Context, cfg *toolkit.DeploymentConfig) (func() error, error) {
+	noop := func() error { return nil }
+	runner := toolkit.KubectlRunner{}
+	kubeconfig := cfg.Spec.Cluster.KubeconfigFile
+	namespace := cfg.Spec.Platform.Namespace
+	out, err := runner.Run(ctx, kubeconfig, nil, "-n", namespace, "get", "deployment", "apiserver", "-o", "jsonpath={.spec.replicas}")
+	if err != nil {
+		return noop, nil
+	}
+	replicas, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil || replicas <= 0 {
+		return noop, nil
+	}
+	if _, err := runner.Run(ctx, kubeconfig, nil, "-n", namespace, "scale", "deployment/apiserver", "--replicas=0"); err != nil {
+		return nil, fmt.Errorf("cannot pause apiserver for migrations")
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	_, _ = runner.Run(waitCtx, kubeconfig, nil, "-n", namespace, "rollout", "status", "deployment/apiserver", "--timeout=90s")
+	return func() error {
+		if _, err := runner.Run(ctx, kubeconfig, nil, "-n", namespace, "scale", "deployment/apiserver", fmt.Sprintf("--replicas=%d", replicas)); err != nil {
+			return fmt.Errorf("cannot restore apiserver after migrations")
+		}
+		restoreCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		defer cancel()
+		if _, err := runner.Run(restoreCtx, kubeconfig, nil, "-n", namespace, "rollout", "status", "deployment/apiserver", "--timeout=150s"); err != nil {
+			return fmt.Errorf("apiserver did not recover after migrations")
+		}
+		return nil
+	}, nil
+}
+
+// resetFreshUnmanagedSchema adopts the narrow case where the apiserver created
+// only an empty users table before installer migrations on a brand-new install.
+// Existing schemas with ledger rows or user data are never touched.
+func resetFreshUnmanagedSchema(ctx context.Context, planes []toolkit.MigrationPlane) error {
+	for _, plane := range planes {
+		if plane.Owner != toolkit.OwnerPlatform {
+			continue
+		}
+		db, err := sql.Open("postgres", plane.DSN)
+		if err != nil {
+			return fmt.Errorf("MIGRATION_CONNECT_FAILED: %s", plane.Owner)
+		}
+		defer db.Close()
+		var ledgerExists bool
+		if err := db.QueryRowContext(ctx, `SELECT to_regclass('public.platform_schema_migrations') IS NOT NULL`).Scan(&ledgerExists); err != nil {
+			return fmt.Errorf("MIGRATION_SCHEMA_CHECK_FAILED: %s", plane.Owner)
+		}
+		var ledgerCount int
+		if ledgerExists {
+			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM platform_schema_migrations`).Scan(&ledgerCount); err != nil {
+				return fmt.Errorf("MIGRATION_SCHEMA_CHECK_FAILED: %s", plane.Owner)
+			}
+		}
+		var usersExists bool
+		if err := db.QueryRowContext(ctx, `SELECT to_regclass('public.users') IS NOT NULL`).Scan(&usersExists); err != nil {
+			return fmt.Errorf("MIGRATION_SCHEMA_CHECK_FAILED: %s", plane.Owner)
+		}
+		var userCount int
+		if usersExists {
+			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM users`).Scan(&userCount); err != nil {
+				return fmt.Errorf("MIGRATION_SCHEMA_CHECK_FAILED: %s", plane.Owner)
+			}
+		}
+		if !shouldResetFreshSchema(ledgerCount, usersExists, userCount) {
+			return nil
+		}
+		if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS users CASCADE; DROP TABLE IF EXISTS platform_schema_migrations`); err != nil {
+			return fmt.Errorf("MIGRATION_BASELINE_RESET_FAILED: %s", plane.Owner)
+		}
+		return nil
+	}
+	return nil
+}
+
+func shouldResetFreshSchema(ledgerCount int, usersExists bool, userCount int) bool {
+	return ledgerCount == 0 && usersExists && userCount == 0
 }
 
 // buildMigrationPlanes resolves each configured plane's DSN from its cluster

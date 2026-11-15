@@ -150,3 +150,36 @@ func TestCheckProfileContractRejectsDisallowedBacking(t *testing.T) {
 		t.Fatalf("allowed backing refused: %v", problems)
 	}
 }
+
+func TestValidateUpgradeAllowsSameProfilePatch(t *testing.T) {
+	lock := &ReleaseLock{SchemaVersion: LockSchemaVersion, ReleaseID: "r", ReleaseVersion: "1.0",
+		SupportedUpgrades: []LockUpgradePath{{From: "Minimal", To: "LiteHA", BackingChange: true}}}
+	if problems := lock.ValidateUpgrade(ProfileMinimal, ProfileMinimal); len(problems) != 0 {
+		t.Fatalf("same-profile patch upgrade refused: %v", problems)
+	}
+}
+
+func TestSameProfileOverrideCannotChangeBacking(t *testing.T) {
+	plan, err := PlanUpgrade(UpgradeInput{
+		From: ProfileMinimal, To: ProfileMinimal, BackingOverride: "external",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Authorized || !strings.Contains(strings.Join(plan.Blocked, ";"), "BACKING_CHANGE_NOT_SUPPORTED") {
+		t.Fatalf("same-profile backing override was authorized: %+v", plan)
+	}
+}
+
+func TestPlanUpgradeAllowsSameProfilePatch(t *testing.T) {
+	plan, err := PlanUpgrade(UpgradeInput{From: ProfileMinimal, To: ProfileMinimal, Evidence: certifiedMatrix()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Authorized {
+		t.Fatalf("same-profile patch plan not authorized: %+v", plan.Blocked)
+	}
+	if len(plan.Steps) == 0 || plan.Steps[0].Kind != "release" {
+		t.Fatalf("same-profile patch steps wrong: %+v", plan.Steps)
+	}
+}

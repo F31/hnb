@@ -164,3 +164,62 @@ not imply a certified release, sufficient resources, successful OS installation,
 cluster readiness, platform login, authenticated Agent observation or managed
 Operation completion. Missing/corrupt content produces a nonzero result before
 any node action; there is no public-network fallback.
+
+
+## Production LiteHA bundle wrapper
+
+`scripts/production/build-airgap-bundle.sh` wraps the verified local lifecycle
+into one transportable directory/archive. It still records
+`offlineInstallCertified: false`; installation, 3 AZ and restore evidence remain
+separate gates.
+
+```bash
+export HNBCTL=./cmd/hnbctl/hnbctl
+export CONFIG=/srv/hnb/deployment.yaml
+export LOCK=/srv/hnb/release.lock.yaml
+export CACHE_DIR=/srv/hnb/material-cache
+export OUTPUT=/srv/hnb/airgap-output
+make production-airgap-bundle
+```
+
+The archive contains the cache, `bundle.json`, `release.lock.yaml`, prepare and
+verify results, and `SHA256SUMS`. Verify the extracted bundle again in the
+isolated environment before importing it:
+
+```bash
+hnbctl bundle verify --lock release.lock.yaml --cache-dir cache   --manifest bundle.json --format json
+```
+
+
+## Release package layout for prepare
+
+`prepare` resolves locked migration material as `<source-dir>/<owner>/<name>`
+(for example `platform/001_nats_jetstream_outbox.sql`). CLI and chart artifacts
+remain at the package root. Absolute paths, traversal, empty segments,
+backslashes and control characters are rejected before filesystem access.
+`bundle prepare` additionally requires pinned OS dependency indexes and a pause
+sandbox image; a lock without them fails closed with
+`BUNDLE_CLOSURE_INCOMPLETE`.
+
+
+## Ubuntu package index helper
+
+When the complete Ubuntu `.deb` set is staged, generate the publisher index with:
+
+```bash
+python3 scripts/production/index-ubuntu-debs.py   --dir /srv/hnb/ubuntu-debs   --output /srv/hnb/ubuntu-debs/ubuntu-24.04-amd64.index.json
+```
+
+The helper declares every staged `.deb` as a root and emits no dependency
+edges. It is a material indexer, not an apt solver; stage the full recipe
+closure first.
+
+
+## Ubuntu `.deb` closure check
+
+`make production-deb-closure DEB_DIR=<source-dir>` installs the staged `.deb`
+set in a fresh `ubuntu:24.04` container with `--network none`, using a
+`policy-rc.d` that prevents service startup. The 2026-11-14 run installed all
+117 packages (`dpkg_exit:0`, `dpkg --audit` clean) with kubeadm/kubelet/kubectl
+1.36.6, containerd 2.2.1 and crictl 1.36.0. It is a package-closure check, not a
+real Ubuntu host/kubeadm/kernel test.
