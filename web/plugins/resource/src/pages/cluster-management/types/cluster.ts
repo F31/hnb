@@ -127,7 +127,10 @@ export interface ClusterNodeInfo {
   arch: string
   cpuAllocatable: string
   memoryAllocatable: string
+  cpuMillis?: number
+  memoryBytes?: number
   kubeletVersion: string
+  createdAt?: string
   lastHeartbeatAt: string
 }
 

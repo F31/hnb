@@ -13,12 +13,16 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 )
 
-const relayBatchSize = 100
+const (
+	relayBatchSize = 100
+	outboxDedupe   = 10 * time.Minute
+)
 
 type OutboxRelay struct {
 	db           *sql.DB
 	js           jetstream.JetStream
 	pollInterval time.Duration
+	lastCleanup  time.Time
 }
 
 func NewOutboxRelay(db *sql.DB, nc *natslib.Conn, pollInterval time.Duration) (*OutboxRelay, error) {
@@ -40,6 +44,12 @@ func (r *OutboxRelay) Start(ctx context.Context) error {
 		if err := r.publishBatch(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("outbox relay: %v", err)
 		}
+		if time.Since(r.lastCleanup) >= time.Hour {
+			r.lastCleanup = time.Now()
+			if _, err := r.db.ExecContext(ctx, `DELETE FROM outbox_events WHERE (status='published' AND published_at < now() - interval '7 days') OR (status='failed' AND updated_at < now() - interval '30 days')`); err != nil {
+				log.Printf("outbox retention: %v", err)
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -58,7 +68,7 @@ func (r *OutboxRelay) ensureStream(ctx context.Context) error {
 		MaxBytes:   domainEventStreamBytes,
 		MaxMsgSize: 2 << 20,
 		Discard:    jetstream.DiscardOld,
-		Duplicates: 2 * time.Minute,
+		Duplicates: outboxDedupe,
 	})
 	if err != nil {
 		return fmt.Errorf("domain-event stream: %w", err)

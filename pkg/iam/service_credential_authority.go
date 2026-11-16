@@ -102,6 +102,34 @@ func NewServiceCredentialAuthority(
 	}, nil
 }
 
+func actorCoversPermission(actorPermissions []ScopedPermission, requested ScopedPermission) bool {
+	for _, permission := range actorPermissions {
+		if permission.TenantID != requested.TenantID {
+			continue
+		}
+		if permission.Action != "*" && permission.Action != requested.Action {
+			continue
+		}
+		if permission.ResourceKind != "*" && permission.ResourceKind != requested.ResourceKind {
+			continue
+		}
+		if permission.ResourceID != "" && permission.ResourceID != "*" && permission.ResourceID != requested.ResourceID {
+			continue
+		}
+		if permission.ProjectID != "" && permission.ProjectID != requested.ProjectID {
+			continue
+		}
+		if permission.EnvironmentID != "" && permission.EnvironmentID != requested.EnvironmentID {
+			continue
+		}
+		if permission.NamespaceID != "" && permission.NamespaceID != requested.NamespaceID {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 func (a *ServiceCredentialAuthority) CreateIdentity(ctx context.Context, actor TrustedContext, input ServiceIdentityInput) (*ServiceIdentityRecord, error) {
 	if !boundedClaim(actor.TenantID, 128) || actor.TenantID == "*" || input.TenantID != actor.TenantID {
 		return nil, validationError("service identity tenant must match the authenticated tenant")
@@ -117,6 +145,9 @@ func (a *ServiceCredentialAuthority) CreateIdentity(ctx context.Context, actor T
 	}
 	if err := ValidatePermissionSnapshot("serviceIdentity", []ScopedPermission{input.Permission}, input.TenantID); err != nil {
 		return nil, validationError("invalid service identity permission")
+	}
+	if !actorCoversPermission(actor.ScopedPermissions, input.Permission) {
+		return nil, validationError("service identity permission exceeds the actor's permissions")
 	}
 	now := a.now().UTC()
 	created, err := a.store.CreateServiceIdentity(ctx, ServiceIdentityRecord{
@@ -143,7 +174,7 @@ func (a *ServiceCredentialAuthority) Issue(ctx context.Context, actor TrustedCon
 	if identity.Status != ServiceIdentityStatusActive {
 		return nil, ErrServiceIdentityRevoked
 	}
-	if actor.SubjectID != identity.SubjectID && actor.SubjectType != "user" {
+	if actor.SubjectID != identity.SubjectID && actor.TenantID != "default" && !actorCoversPermission(actor.ScopedPermissions, identity.Permission) {
 		return nil, ErrServiceCredentialRejected
 	}
 	issued, err := a.issue(ctx, identity, a.clampTTL(ttl))

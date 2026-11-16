@@ -102,7 +102,7 @@ var platformRoutes = []platformRoute{
 	{Method: http.MethodGet, Pattern: "/v1/targets", ResourceKind: "runtimeTarget", Action: iam.ActionList},
 	{Method: http.MethodGet, Pattern: "/v1/targets/{id}", ResourceKind: "runtimeTarget", ResourceIDParam: "id", Action: iam.ActionRead},
 	{Method: http.MethodPatch, Pattern: "/v1/targets/{id}/description", ResourceKind: "runtimeTarget", ResourceIDParam: "id", Action: iam.ActionUpdate},
-	{Method: http.MethodPost, Pattern: "/v1/targets/{id}/kubeconfig:issue", ResourceKind: "runtimeTarget", ResourceIDParam: "id", Action: iam.ActionRead},
+	{Method: http.MethodPost, Pattern: "/v1/targets/{id}/kubeconfig:issue", ResourceKind: "runtimeTarget", ResourceIDParam: "id", Action: iam.ActionExecute},
 	{Method: http.MethodDelete, Pattern: "/v1/targets/{id}", ResourceKind: "runtimeTarget", ResourceIDParam: "id", Action: iam.ActionDelete},
 	{Method: http.MethodPost, Pattern: "/v1/providers/{id}/manifest", ResourceKind: "provider", Action: iam.ActionExecute},
 	{Method: http.MethodPost, Pattern: "/v1/providers/{id}/conformance", ResourceKind: "provider", Action: iam.ActionExecute},
@@ -639,7 +639,8 @@ func (s *Server) handleSubmitIntent(w http.ResponseWriter, r *http.Request) {
 	case stalepolicy.OutcomeRequireApproval:
 		cmd.InitialStatus = store.StatusPendingApproval
 	case stalepolicy.OutcomeQueuedOffline:
-		cmd.InitialStatus = store.StatusQueuedOffline
+		// Offline work needs a human decision; never create a non-dispatchable trap.
+		cmd.InitialStatus = store.StatusPendingApproval
 	case stalepolicy.OutcomeAllow:
 		cmd.InitialStatus = store.StatusQueued
 	}
@@ -1196,7 +1197,7 @@ func (s *Server) writeStoreError(w http.ResponseWriter, r *http.Request, err err
 
 func (s *Server) admitClusterIntent(w http.ResponseWriter, r *http.Request, trusted iam.TrustedContext, intent *engine.RuntimeIntent) (iam.TrustedContext, *store.RuntimeTarget, bool) {
 	var target *store.RuntimeTarget
-	if intent.Kind == engine.IntentUpgradeRuntimeTarget || intent.Kind == engine.IntentDeleteRuntimeTarget || intent.Kind == engine.IntentManageNode {
+	if intent.Kind == engine.IntentUpgradeRuntimeTarget || intent.Kind == engine.IntentDeleteRuntimeTarget || intent.Kind == engine.IntentManageNode || (intent.Kind == engine.IntentApplyNetworkPolicy || intent.Kind == engine.IntentDeleteNetworkPolicy || intent.Kind == engine.IntentRollbackNetworkPolicy || engine.IsGatewayIntentKind(intent.Kind)) {
 		var err error
 		target, err = s.store.GetRuntimeTarget(r.Context(), intent.Spec.TargetID, trusted.TenantID)
 		if err != nil {
@@ -1215,7 +1216,7 @@ func (s *Server) admitClusterIntent(w http.ResponseWriter, r *http.Request, trus
 			return trusted, nil, false
 		}
 	}
-	if intent.Kind == engine.IntentManageNode && intent.Spec.CredentialSecretRef == nil && target != nil && target.CredentialRef != nil {
+	if (intent.Kind == engine.IntentManageNode || intent.Kind == engine.IntentApplyNetworkPolicy || intent.Kind == engine.IntentDeleteNetworkPolicy || intent.Kind == engine.IntentRollbackNetworkPolicy || engine.IsGatewayIntentKind(intent.Kind)) && intent.Spec.CredentialSecretRef == nil && target != nil && target.CredentialRef != nil {
 		intent.Spec.CredentialSecretRef = &engine.SecretReferenceEntry{
 			Provider: target.CredentialRef.Provider,
 			Scope:    target.CredentialRef.Scope,
@@ -1509,12 +1510,12 @@ func (s *Server) handleIssueRuntimeTargetKubeconfig(w http.ResponseWriter, r *ht
 	if delegation.ActorSubject != trusted.SubjectID || delegation.MembershipID != trusted.MembershipID ||
 		delegation.TenantID != trusted.TenantID ||
 		delegation.Scope.ResourceKind != string(iam.ResourceClusterMetadata) || delegation.Scope.ResourceID != id ||
-		delegation.Action != iam.ActionRead ||
+		delegation.Action != iam.ActionExecute ||
 		delegation.CorrelationID != trusted.CorrelationID {
 		writeError(w, http.StatusUnauthorized, "delegation_evidence_mismatch", "delegation evidence does not match the request")
 		return
 	}
-	trusted, allowed := s.authorizeRuntimeTargetAction(w, r, trusted, id, iam.ActionRead)
+	trusted, allowed := s.authorizeRuntimeTargetAction(w, r, trusted, id, iam.ActionExecute)
 	if !allowed {
 		return
 	}

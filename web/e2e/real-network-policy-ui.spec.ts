@@ -1,0 +1,105 @@
+import { test, expect } from '@playwright/test'
+
+const enabled = process.env.REAL_BACKEND === '1'
+const clusterId = process.env.REAL_NETWORK_POLICY_CLUSTER_ID ?? '00000000-0000-4000-8000-00000000000a'
+
+test.describe.configure({ retries: 0 })
+
+test.describe('真实后端 NetworkPolicy Portal 生命周期', () => {
+  test.skip(!enabled, 'set REAL_BACKEND=1 and HNB_ADMIN_PASSWORD to run against a live control plane')
+
+  test('previews, submits, approves, lists and deletes a NetworkPolicy', async ({ page }) => {
+    test.setTimeout(240_000)
+    const password = process.env.HNB_ADMIN_PASSWORD
+    expect(password, 'HNB_ADMIN_PASSWORD is required').toBeTruthy()
+    const name = `hnb-ui-netpol-${Date.now().toString().slice(-8)}`
+
+    await page.goto('/login')
+    await page.fill('#username', process.env.HNB_ADMIN_USERNAME ?? 'admin')
+    await page.fill('#password', password!)
+    await page.click('button[type="submit"]')
+    await page.waitForURL((url) => !url.pathname.endsWith('/login'), { timeout: 60_000 })
+
+    await page.goto(`/container/instances/access/network-policy/create?cluster=${clusterId}&namespace=default`)
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible({ timeout: 60_000 })
+    const form = dialog.locator('.access-form')
+    await form.locator('input[type="text"]').first().fill(name)
+    await form.locator('textarea').fill('Portal NetworkPolicy E2E')
+    await form.locator('.label-row input').nth(0).fill('hnb-e2e')
+    await form.locator('.label-row input').nth(1).fill('ui')
+    const ingressRow = form.locator('.field-row').filter({ hasText: 'Ingress' }).first()
+    await ingressRow.locator('button.add-link').click()
+    await ingressRow.locator('.policy-rule input').nth(0).fill('default')
+    await ingressRow.locator('.policy-rule input').nth(1).fill('8080')
+    await dialog.getByRole('button', { name: '确定', exact: true }).click()
+
+    await expect(page).toHaveURL(/\/resource\/operations\/[0-9a-f-]+$/, { timeout: 60_000 })
+    await expect(page.locator('.summary-card .status-badge')).toHaveAttribute('data-status', 'pending_approval', { timeout: 60_000 })
+    await page.getByRole('button', { name: '批准', exact: true }).click()
+    await expect(page.locator('.summary-card .status-badge')).toHaveAttribute('data-status', 'succeeded', { timeout: 120_000 })
+
+    await page.goto('/container/instances/access?tab=networkPolicy')
+    const filters = page.locator('.filters select')
+    await filters.nth(0).selectOption(clusterId)
+    await filters.nth(1).selectOption('default')
+    await page.waitForTimeout(12_000)
+    await page.getByRole('button', { name: '刷新', exact: true }).click()
+    const row = page.locator('table tbody tr').filter({ hasText: name }).first()
+    await expect(row).toBeVisible({ timeout: 60_000 })
+    await expect(row).toContainText('Ingress')
+    await expect(row).toContainText('Portal NetworkPolicy E2E')
+
+    await row.getByRole('button', { name: '编辑', exact: true }).click()
+    const editDialog = page.getByRole('dialog')
+    await expect(editDialog).toBeVisible({ timeout: 60_000 })
+    await editDialog.locator('textarea').fill('Portal NetworkPolicy E2E v2')
+    await editDialog.locator('.policy-rule input').nth(1).fill('9090')
+    await editDialog.getByRole('button', { name: '确定', exact: true }).click()
+    await expect(page).toHaveURL(/\/resource\/operations\/[0-9a-f-]+$/, { timeout: 60_000 })
+    await page.getByRole('button', { name: '批准', exact: true }).click()
+    await expect(page.locator('.summary-card .status-badge')).toHaveAttribute('data-status', 'succeeded', { timeout: 120_000 })
+
+    await page.goto('/container/instances/access?tab=networkPolicy')
+    const filtersEdited = page.locator('.filters select')
+    await filtersEdited.nth(0).selectOption(clusterId)
+    await filtersEdited.nth(1).selectOption('default')
+    await page.waitForTimeout(12_000)
+    await page.getByRole('button', { name: '刷新', exact: true }).click()
+    const editedRow = page.locator('table tbody tr').filter({ hasText: name }).first()
+    await expect(editedRow).toContainText('Portal NetworkPolicy E2E v2', { timeout: 60_000 })
+    await editedRow.getByRole('button', { name: '回滚', exact: true }).click()
+    const rollbackDialog = page.getByRole('dialog')
+    await expect(rollbackDialog).toContainText('确认回滚')
+    await rollbackDialog.getByRole('button', { name: '回滚', exact: true }).click()
+    await expect(page).toHaveURL(/\/resource\/operations\/[0-9a-f-]+$/, { timeout: 60_000 })
+    await page.getByRole('button', { name: '批准', exact: true }).click()
+    await expect(page.locator('.summary-card .status-badge')).toHaveAttribute('data-status', 'succeeded', { timeout: 120_000 })
+
+    await page.goto('/container/instances/access?tab=networkPolicy')
+    const filtersRestored = page.locator('.filters select')
+    await filtersRestored.nth(0).selectOption(clusterId)
+    await filtersRestored.nth(1).selectOption('default')
+    await page.waitForTimeout(12_000)
+    await page.getByRole('button', { name: '刷新', exact: true }).click()
+    const restoredRow = page.locator('table tbody tr').filter({ hasText: name }).first()
+    await expect(restoredRow).toContainText('Portal NetworkPolicy E2E', { timeout: 60_000 })
+    await expect(restoredRow).not.toContainText('Portal NetworkPolicy E2E v2')
+
+    await restoredRow.getByRole('button', { name: '删除', exact: true }).click()
+    const confirm = page.getByRole('dialog')
+    await confirm.getByRole('button', { name: '确定', exact: true }).click()
+    await expect(page).toHaveURL(/\/resource\/operations\/[0-9a-f-]+$/, { timeout: 60_000 })
+    await expect(page.locator('.summary-card .status-badge')).toHaveAttribute('data-status', 'pending_approval', { timeout: 60_000 })
+    await page.getByRole('button', { name: '批准', exact: true }).click()
+    await expect(page.locator('.summary-card .status-badge')).toHaveAttribute('data-status', 'succeeded', { timeout: 120_000 })
+
+    await page.goto('/container/instances/access?tab=networkPolicy')
+    const filtersAfter = page.locator('.filters select')
+    await filtersAfter.nth(0).selectOption(clusterId)
+    await filtersAfter.nth(1).selectOption('default')
+    await page.waitForTimeout(12_000)
+    await page.getByRole('button', { name: '刷新', exact: true }).click()
+    await expect(page.locator('table tbody tr').filter({ hasText: name })).toHaveCount(0, { timeout: 60_000 })
+  })
+})

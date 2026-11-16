@@ -5,6 +5,7 @@
  */
 import { computed, h, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { HNBTable, HNBButton, HNBConfirmation, HNBTableActions } from '@hnb/ui-kit'
 import type { HNBTableColumn, HNBTableAction } from '@hnb/ui-kit'
 import {
@@ -18,6 +19,7 @@ import { getContainerContextStore } from '../../api/containerApi'
 import NetworkDrawer from './NetworkDrawer.vue'
 
 const { t } = useI18n()
+const router = useRouter()
 const contextStore = getContainerContextStore()
 const CLUSTER_ID = '79eb7403-2e06-4502-901a-420e3c40cd55'
 
@@ -91,7 +93,7 @@ async function onDialogConfirm(): Promise<void> {
   dialogBusy.value = true
   dialogError.value = ''
   try {
-    await createNetworkPolicy(CLUSTER_ID, {
+    const receipt = await createNetworkPolicy(CLUSTER_ID, {
       name: formName.value.trim(),
       namespace: String(contextStore.current.spaceId ?? 'default'),
       podSelector: formPodSelector.value.trim(),
@@ -100,7 +102,7 @@ async function onDialogConfirm(): Promise<void> {
       egressTo: formEgressTo.value.trim(),
     })
     dialogVisible.value = false
-    await load()
+    await router.push(`/resource/operations/${encodeURIComponent(receipt.operationId)}`)
   } catch (err) {
     dialogError.value = err instanceof Error ? err.message : String(err)
   } finally {
@@ -117,9 +119,9 @@ function requestDelete(p: ContainerNetworkPolicy): void {
 async function onConfirmDelete(): Promise<void> {
   actionError.value = ''
   try {
-    await deleteNetworkPolicy(CLUSTER_ID, deleteTarget.value, String(contextStore.current.spaceId ?? 'default'))
+    const receipt = await deleteNetworkPolicy(CLUSTER_ID, deleteTarget.value, String(contextStore.current.spaceId ?? 'default'))
     confirmDelete.value = false
-    await load()
+    await router.push(`/resource/operations/${encodeURIComponent(receipt.operationId)}`)
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : String(err)
   }

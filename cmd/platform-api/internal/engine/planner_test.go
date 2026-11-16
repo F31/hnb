@@ -306,3 +306,78 @@ func retainedVolumeTestIntent(kind IntentKind) *RuntimeIntent {
 		PodDependencies:       []RetainedVolumeDependency{}, StatefulSetDependencies: []RetainedVolumeDependency{},
 	}}
 }
+
+func TestNetworkPolicyIntentPlansProviderStep(t *testing.T) {
+	planner := NewPlanner(goldenLifecycleResolver{})
+	intent, err := ParseRuntimeIntent([]byte(`{"apiVersion":"hnb.io/v1","kind":"ApplyNetworkPolicy","metadata":{"idempotencyKey":"netpol-apply-1","correlationId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c1"},"spec":{"targetId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c2","targetKind":"KubernetesTarget","expectedVersion":3,"parameters":{"action":"apply","namespace":"default","name":"allow-web","policyTypes":["Ingress"],"podSelector":{"app":"web"},"ingress":[{"namespace":"frontend","port":80,"protocol":"TCP"}]}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewIntentValidator().Validate(intent); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planner.Plan(intent, "tenant-a", "project", "env", "namespace", "subject")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.CompatibilityDecision == nil || plan.CompatibilityDecision.Action != "network-policy" {
+		t.Fatalf("compatibility = %+v", plan.CompatibilityDecision)
+	}
+	step := plan.Steps[0]
+	if step.StepType != "runtime_target.kubernetes.network-policy" || step.ProviderID != "runtime-target.lifecycle.kubernetes" {
+		t.Fatalf("step = %+v", step)
+	}
+	parameters, ok := step.Inputs["parameters"].(map[string]any)
+	if !ok || parameters["namespace"] != "default" || parameters["name"] != "allow-web" {
+		t.Fatalf("parameters = %#v", step.Inputs["parameters"])
+	}
+}
+
+func TestRollbackNetworkPolicyIntentPlansProviderStep(t *testing.T) {
+	planner := NewPlanner(goldenLifecycleResolver{})
+	intent, err := ParseRuntimeIntent([]byte(`{"apiVersion":"hnb.io/v1","kind":"RollbackNetworkPolicy","metadata":{"idempotencyKey":"netpol-rollback-1","correlationId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c1"},"spec":{"targetId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c2","targetKind":"KubernetesTarget","expectedVersion":3,"parameters":{"action":"rollback","namespace":"default","name":"allow-web","expectedUID":"uid-1"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewIntentValidator().Validate(intent); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planner.Plan(intent, "tenant-a", "project", "env", "namespace", "subject")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.CompatibilityDecision == nil || plan.CompatibilityDecision.Action != "network-policy" || plan.Steps[0].StepType != "runtime_target.kubernetes.network-policy" {
+		t.Fatalf("plan = %+v", plan)
+	}
+}
+
+func TestGatewayIntentsPlanProviderSteps(t *testing.T) {
+	planner := NewPlanner(goldenLifecycleResolver{})
+	for _, test := range []struct {
+		body   string
+		kind   string
+		action string
+	}{
+		{`{"apiVersion":"hnb.io/v1","kind":"ApplyGateway","metadata":{"idempotencyKey":"gateway-apply-1","correlationId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c1"},"spec":{"targetId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c2","targetKind":"KubernetesTarget","expectedVersion":3,"parameters":{"action":"apply","namespace":"default","name":"edge","gatewayClassName":"traefik","listeners":[{"name":"http","port":80,"protocol":"HTTP"}]}}}`, "Gateway", "apply"},
+		{`{"apiVersion":"hnb.io/v1","kind":"DeleteHTTPRoute","metadata":{"idempotencyKey":"route-delete-1","correlationId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c1"},"spec":{"targetId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c2","targetKind":"KubernetesTarget","expectedVersion":3,"parameters":{"action":"delete","namespace":"default","name":"web","expectedUID":"uid-1"}}}`, "HTTPRoute", "delete"},
+	} {
+		intent, err := ParseRuntimeIntent([]byte(test.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := NewIntentValidator().Validate(intent); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := planner.Plan(intent, "tenant-a", "project", "env", "namespace", "subject")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.CompatibilityDecision == nil || plan.CompatibilityDecision.Action != "gateway" || plan.Steps[0].StepType != "runtime_target.kubernetes.gateway" {
+			t.Fatalf("plan = %+v", plan)
+		}
+		parameters, _ := plan.Steps[0].Inputs["parameters"].(map[string]any)
+		if parameters["resourceKind"] != test.kind || parameters["action"] != test.action {
+			t.Fatalf("parameters = %#v", parameters)
+		}
+	}
+}

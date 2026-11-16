@@ -35,6 +35,19 @@ type IAMHandler struct {
 	store        *iam.IAMDBStore
 }
 
+func requirePlatformUserAdmin(w http.ResponseWriter, r *http.Request) bool {
+	trusted, ok := iam.TrustedContextFrom(r.Context())
+	if !ok {
+		response.Unauthorized(w, "trusted context required")
+		return false
+	}
+	if trusted.TenantID != "default" {
+		response.Error(w, http.StatusForbidden, 40301, "platform tenant required")
+		return false
+	}
+	return true
+}
+
 func NewIAMHandler(auth *iam.Authenticator, tm *iam.TokenManager, rbac *iam.RBACEngine, store *iam.IAMDBStore) *IAMHandler {
 	return &IAMHandler{
 		auth:         auth,
@@ -42,6 +55,16 @@ func NewIAMHandler(auth *iam.Authenticator, tm *iam.TokenManager, rbac *iam.RBAC
 		rbac:         rbac,
 		store:        store,
 	}
+}
+
+const refreshCookieName = "hnb_refresh"
+
+func setRefreshCookie(w http.ResponseWriter, r *http.Request, token string) {
+	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+	http.SetCookie(w, &http.Cookie{
+		Name: refreshCookieName, Value: token, Path: "/api/v1/auth",
+		MaxAge: 86400, HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode,
+	})
 }
 
 func (h *IAMHandler) Login(w http.ResponseWriter, r *http.Request) {
@@ -68,12 +91,12 @@ func (h *IAMHandler) Login(w http.ResponseWriter, r *http.Request) {
 		response.InternalError(w, err.Error())
 		return
 	}
+	setRefreshCookie(w, r, refresh.Token)
 	response.Success(w, map[string]any{
-		"access_token":  access.Token,
-		"refresh_token": refresh.Token,
-		"expires_in":    int(time.Until(access.ExpiresAt).Seconds()),
-		"subject_id":    access.UserID,
-		"username":      user.Username,
+		"access_token": access.Token,
+		"expires_in":   int(time.Until(access.ExpiresAt).Seconds()),
+		"subject_id":   access.UserID,
+		"username":     user.Username,
 	})
 }
 
@@ -81,8 +104,14 @@ func (h *IAMHandler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		RefreshToken string `json:"refresh_token"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.BadRequest(w, "invalid body")
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if req.RefreshToken == "" {
+		if cookie, err := r.Cookie(refreshCookieName); err == nil {
+			req.RefreshToken = cookie.Value
+		}
+	}
+	if req.RefreshToken == "" {
+		response.Error(w, http.StatusUnauthorized, 40100, "refresh token is required")
 		return
 	}
 	access, refresh, err := h.tokenManager.Refresh(r.Context(), req.RefreshToken)
@@ -90,18 +119,22 @@ func (h *IAMHandler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusUnauthorized, 40100, err.Error())
 		return
 	}
+	setRefreshCookie(w, r, refresh.Token)
 	response.Success(w, map[string]any{
-		"access_token":  access.Token,
-		"refresh_token": refresh.Token,
-		"expires_in":    int(time.Until(access.ExpiresAt).Seconds()),
+		"access_token": access.Token,
+		"expires_in":   int(time.Until(access.ExpiresAt).Seconds()),
 	})
 }
 
 func (h *IAMHandler) Logout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: refreshCookieName, Value: "", Path: "/api/v1/auth", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	response.Success(w, map[string]string{"status": "logged_out"})
 }
 
 func (h *IAMHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
+	if !requirePlatformUserAdmin(w, r) {
+		return
+	}
 	page, pageSize := parsePagination(r)
 	users, err := h.store.ListUsers()
 	if err != nil {
@@ -140,6 +173,9 @@ func (h *IAMHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *IAMHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
+	if !requirePlatformUserAdmin(w, r) {
+		return
+	}
 	var req struct {
 		Username    string `json:"username"`
 		Password    string `json:"password"`
@@ -268,6 +304,9 @@ func (h *IAMHandler) CheckPermission(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *IAMHandler) GetUser(w http.ResponseWriter, r *http.Request) {
+	if !requirePlatformUserAdmin(w, r) {
+		return
+	}
 	id := r.PathValue("id")
 	user, err := h.store.GetByID(id)
 	if err != nil {
@@ -288,6 +327,9 @@ func (h *IAMHandler) GetUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *IAMHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
+	if !requirePlatformUserAdmin(w, r) {
+		return
+	}
 	id := r.PathValue("id")
 	var req struct {
 		Email       *string `json:"email,omitempty"`
@@ -327,6 +369,9 @@ func (h *IAMHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *IAMHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
+	if !requirePlatformUserAdmin(w, r) {
+		return
+	}
 	id := r.PathValue("id")
 	if err := h.store.DeleteUser(id); err != nil {
 		response.InternalError(w, err.Error())
@@ -336,6 +381,9 @@ func (h *IAMHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *IAMHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
+	if !requirePlatformUserAdmin(w, r) {
+		return
+	}
 	id := r.PathValue("id")
 	var req struct {
 		Password string `json:"password"`

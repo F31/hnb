@@ -59,6 +59,10 @@ func (s *OperationStore) RequeueOrphanedSteps(ctx context.Context, idleFor time.
 				WHERE unpublished.step_id = step.id AND unpublished.message_type = $1
 					AND unpublished.status <> $2
 			)
+			AND NOT EXISTS (
+				SELECT 1 FROM worker_leases AS lease
+				WHERE lease.step_id = step.id AND lease.expires_at > now()
+			)
 			AND step.updated_at < now() - ($6 * interval '1 millisecond')
 		ORDER BY step.updated_at
 		LIMIT $7

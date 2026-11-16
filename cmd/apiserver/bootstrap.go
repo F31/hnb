@@ -113,7 +113,7 @@ func bootstrapAdmin(ctx context.Context, db *sql.DB, password, issuer string) er
 		return fmt.Errorf("commit bootstrap: %w", err)
 	}
 
-	log.Printf("[bootstrap] admin user created: username=admin, tenant=default, password=<%s>", password)
+	log.Printf("[bootstrap] admin user created: username=admin, tenant=default")
 	return nil
 }
 

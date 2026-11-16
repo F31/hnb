@@ -34,3 +34,95 @@ export interface SubnetRequest {
   status: 'pending' | 'approved' | 'rejected'
   requestedAt: string
 }
+
+// ---------------------------------------------------------------------------
+// Gateway API / NetworkPolicy live inventory
+// ---------------------------------------------------------------------------
+
+export interface NetworkGatewayClass {
+  name: string
+  controllerName: string
+  accepted: boolean
+  acceptedReason?: string
+}
+
+export interface NetworkGatewayCertificate {
+  secret: string
+  status: 'valid' | 'missing' | 'invalid' | 'expired' | 'hostname-mismatch'
+  reason?: string
+  subject?: string
+  dnsNames: string[]
+  notBefore?: string
+  notAfter?: string
+}
+
+export interface NetworkGatewayListener {
+  name: string
+  port: number
+  protocol: string
+  hostname?: string
+  certificateSecret?: string
+  certificate?: NetworkGatewayCertificate
+}
+
+export interface NetworkGateway {
+  name: string
+  namespace: string
+  gatewayClassName: string
+  programmed: boolean
+  programmedReason?: string
+  addresses: string[]
+  uid?: string
+  managed?: boolean
+  rollbackAvailable?: boolean
+  listeners?: NetworkGatewayListener[]
+}
+
+export interface NetworkHTTPRoute {
+  name: string
+  namespace: string
+  hostnames: string[]
+  parentRefs: string[]
+  backendRefs: string[]
+  accepted: boolean
+  resolvedRefs: boolean
+  uid?: string
+  managed?: boolean
+  rollbackAvailable?: boolean
+}
+
+export interface NetworkPolicySummary {
+  name: string
+  namespace: string
+  podSelector: Record<string, string>
+  policyTypes: string[]
+  ingressRules: number
+  egressRules: number
+  managed: boolean
+  createdAt?: string
+}
+
+export interface NetworkDiagnostic {
+  code: string
+  severity: 'info' | 'warning' | 'blocked'
+  resource?: string
+  message: string
+}
+
+export interface NetworkInventory {
+  clusterId: string
+  observedAt: string
+  gatewayApi: {
+    available: boolean
+    error?: string
+    gatewayClasses: NetworkGatewayClass[]
+    gateways: NetworkGateway[]
+    httpRoutes: NetworkHTTPRoute[]
+  }
+  networkPolicies: {
+    available: boolean
+    error?: string
+    items: NetworkPolicySummary[]
+  }
+  diagnostics: NetworkDiagnostic[]
+}

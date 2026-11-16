@@ -204,10 +204,12 @@ async function save(): Promise<void> {
       if (policyIngress.value.length) policyTypes.push('Ingress')
       if (policyEgress.value.length) policyTypes.push('Egress')
       if (!policyTypes.length) policyTypes.push('Ingress')
-      await saveAccessNetworkPolicy(clusterId.value, {
+      const receipt = await saveAccessNetworkPolicy(clusterId.value, {
         name: name.value.trim(), namespace: namespace.value, description: description.value.trim(), matchLabels: labels,
         policyTypes, ingress: policyIngress.value.map((item) => ({ ...item })), egress: policyEgress.value.map((item) => ({ ...item })), labels: {}, createdAt: '',
       }, editingName.value || undefined)
+      await router.push(`/resource/operations/${encodeURIComponent(receipt.operationId)}`)
+      return
     }
     await router.push({ path: '/container/instances/access', query: { tab: kind.value, saved: '1' } })
   } catch (caught) {

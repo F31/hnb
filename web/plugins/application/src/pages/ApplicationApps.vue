@@ -198,11 +198,8 @@ function validateConfigForm(): boolean {
 function submitConfigForm() {
   if (!validateConfigForm()) return
   submittingConfig.value = true
-  setTimeout(() => {
-    submittingConfig.value = false
-    closeConfigDialog()
-    // TODO: call API
-  }, 800)
+  submittingConfig.value = false
+  window.alert('Save API is not available; no changes were saved.')
 }
 
 function addConfigLabel() {
@@ -321,10 +318,8 @@ function validateSecretForm(): boolean {
 function submitSecretForm() {
   if (!validateSecretForm()) return
   submittingSecret.value = true
-  setTimeout(() => {
-    submittingSecret.value = false
-    closeSecretDialog()
-  }, 800)
+  submittingSecret.value = false
+  window.alert('Save API is not available; no changes were saved.')
 }
 
 function addSecretLabel() {
@@ -500,7 +495,8 @@ function validateVmConfigForm(): boolean {
 function submitVmConfigForm() {
   if (!validateVmConfigForm()) return
   submittingVmConfig.value = true
-  setTimeout(() => { submittingVmConfig.value = false; closeVmConfigDialog() }, 800)
+  submittingVmConfig.value = false
+  window.alert('Save API is not available; no changes were saved.')
 }
 
 function browseVmConfigFiles() { vmConfigFileInput.value?.click() }

@@ -84,7 +84,8 @@ export const useAuthStore = defineStore('auth', () => {
       const body = await res.json()
       const data = body.data ?? body
       token.value = data.access_token
-      refreshTokenRef.value = data.refresh_token
+      refreshTokenRef.value = null
+      localStorage.removeItem(REFRESH_TOKEN_KEY)
       const u: User = {
         id: data.user_id ?? data.subject_id,
         username: data.username,
@@ -95,9 +96,6 @@ export const useAuthStore = defineStore('auth', () => {
       }
       user.value = u
       localStorage.setItem(TOKEN_KEY, data.access_token)
-      if (data.refresh_token) {
-        localStorage.setItem(REFRESH_TOKEN_KEY, data.refresh_token)
-      }
       localStorage.setItem(USER_KEY, JSON.stringify(u))
     } finally {
       loading.value = false
@@ -110,6 +108,7 @@ export const useAuthStore = defineStore('auth', () => {
       if (token.value) {
         await fetch('/api/v1/auth/logout', {
           method: 'POST',
+          credentials: 'include',
           headers: { Authorization: `Bearer ${token.value}` },
         })
       }
@@ -127,20 +126,28 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function refreshToken(): Promise<void> {
-    if (!refreshTokenRef.value) throw new Error('refresh token is missing')
     if (refreshInFlight) return refreshInFlight
-    refreshInFlight = doRefreshToken().finally(() => {
+    refreshInFlight = withRefreshLock(doRefreshToken).finally(() => {
       refreshInFlight = null
     })
     return refreshInFlight
+  }
+
+  async function withRefreshLock(work: () => Promise<void>): Promise<void> {
+    const locks = navigator.locks
+    if (locks?.request) {
+      return locks.request('hnb-token-refresh', work)
+    }
+    return work()
   }
 
   async function doRefreshToken(): Promise<void> {
     try {
       const res = await fetch('/api/v1/auth/refresh', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_token: refreshTokenRef.value }),
+        body: refreshTokenRef.value ? JSON.stringify({ refresh_token: refreshTokenRef.value }) : undefined,
       })
       if (!res.ok) throw new Error(`refresh failed: ${res.status}`)
       sessionExpired.value = false
@@ -151,10 +158,8 @@ export const useAuthStore = defineStore('auth', () => {
         user.value = { ...user.value, permissions: permissionsFromToken(data.access_token) }
         localStorage.setItem(USER_KEY, JSON.stringify(user.value))
       }
-      if (data.refresh_token) {
-        refreshTokenRef.value = data.refresh_token
-        localStorage.setItem(REFRESH_TOKEN_KEY, data.refresh_token)
-      }
+      refreshTokenRef.value = null
+      localStorage.removeItem(REFRESH_TOKEN_KEY)
       localStorage.setItem(TOKEN_KEY, data.access_token)
     } catch (e) {
       console.warn('[auth] token refresh failed:', e)
@@ -198,6 +203,7 @@ export const useAuthStore = defineStore('auth', () => {
   function restoreSession(): void {
     token.value = localStorage.getItem(TOKEN_KEY)
     refreshTokenRef.value = localStorage.getItem(REFRESH_TOKEN_KEY)
+    localStorage.removeItem(REFRESH_TOKEN_KEY)
     user.value = safeReadUser()
   }
 

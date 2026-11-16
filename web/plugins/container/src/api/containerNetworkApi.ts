@@ -5,6 +5,7 @@
  * VITE_CLUSTER_DETAIL_USE_FIXTURES=true 显式开启。
  */
 import type { ApiClient, ContextStore } from '@hnb/types'
+import { applyNetworkPolicyIntent, deleteNetworkPolicyIntent, type NetworkPolicyIntentReceipt } from './networkPolicyIntentApi'
 
 export type ServiceType = 'ClusterIP' | 'NodePort' | 'LoadBalancer'
 
@@ -266,25 +267,33 @@ function mapK8sNetworkPolicy(raw: Record<string, unknown>): ContainerNetworkPoli
   }
 }
 
-export async function createNetworkPolicy(clusterId: string, payload: CreateNetworkPolicyPayload): Promise<void> {
-  if (USE_FIXTURES) return
-  const policyTypes = payload.policyTypes === 'both' ? ['Ingress', 'Egress'] : [payload.policyTypes === 'ingress' ? 'Ingress' : 'Egress']
-  await client().post(proxyUrl(clusterId, `apis/networking.k8s.io/v1/namespaces/${encodeURIComponent(payload.namespace)}/networkpolicies`), {
-    apiVersion: 'networking.k8s.io/v1',
-    kind: 'NetworkPolicy',
-    metadata: { name: payload.name, namespace: payload.namespace },
-    spec: {
-      podSelector: { matchLabels: { app: payload.podSelector } },
-      policyTypes,
-      ingress: payload.ingressFrom ? [{ from: [{ namespaceSelector: { matchLabels: { name: payload.ingressFrom } } }] }] : [],
-      egress: payload.egressTo ? [{ to: [{ namespaceSelector: { matchLabels: { name: payload.egressTo } } }] }] : [],
-    },
+function parseSelector(selector: string): Record<string, string> {
+  const result: Record<string, string> = {}
+  for (const part of selector.split(',')) {
+    const [rawKey, ...rest] = part.split('=')
+    const key = rawKey.trim()
+    if (!key) continue
+    result[key] = rest.length ? rest.join('=').trim() : ''
+  }
+  return result
+}
+
+export async function createNetworkPolicy(clusterId: string, payload: CreateNetworkPolicyPayload): Promise<NetworkPolicyIntentReceipt> {
+  if (USE_FIXTURES) return { operationId: 'fixture-network-policy', status: 'succeeded' }
+  const policyTypes: Array<'Ingress' | 'Egress'> = payload.policyTypes === 'both' ? ['Ingress', 'Egress'] : [payload.policyTypes === 'ingress' ? 'Ingress' : 'Egress']
+  return applyNetworkPolicyIntent(clusterId, {
+    name: payload.name,
+    namespace: payload.namespace,
+    podSelector: parseSelector(payload.podSelector),
+    policyTypes,
+    ingress: payload.ingressFrom ? [{ namespace: payload.ingressFrom, protocol: 'TCP' }] : [],
+    egress: payload.egressTo ? [{ namespace: payload.egressTo, protocol: 'TCP' }] : [],
   })
 }
 
-export async function deleteNetworkPolicy(clusterId: string, name: string, namespace: string): Promise<void> {
-  if (USE_FIXTURES) return
-  await client().delete(proxyUrl(clusterId, `apis/networking.k8s.io/v1/namespaces/${encodeURIComponent(namespace)}/networkpolicies/${encodeURIComponent(name)}`))
+export async function deleteNetworkPolicy(clusterId: string, name: string, namespace: string): Promise<NetworkPolicyIntentReceipt> {
+  if (USE_FIXTURES) return { operationId: 'fixture-network-policy-delete', status: 'succeeded' }
+  return deleteNetworkPolicyIntent(clusterId, namespace, name)
 }
 
 // ---------------------------------------------------------------------------

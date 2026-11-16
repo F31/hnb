@@ -8,4 +8,6 @@ require (
 	github.com/lib/pq v1.12.3
 )
 
+require golang.org/x/crypto v0.36.0 // indirect
+
 replace github.com/F31/hnb/pkg/core => ../core

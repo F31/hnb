@@ -17,6 +17,7 @@ import {
   listMetalLBPools,
   metalLBResource,
   networkPolicyResource,
+  rollbackAccessNetworkPolicy,
   saveMetalLBPool,
   serviceResource,
   validIpRange,
@@ -264,11 +265,36 @@ const confirmVisible = ref(false)
 const confirmBusy = ref(false)
 const confirmError = ref('')
 const deleteTarget = ref<{ tab: AccessTab; name: string; namespace: string } | null>(null)
+const rollbackVisible = ref(false)
+const rollbackBusy = ref(false)
+const rollbackError = ref('')
+const rollbackTarget = ref<AccessNetworkPolicy | null>(null)
 function requestDelete(tab: AccessTab, name: string, namespace = ''): void {
   deleteTarget.value = { tab, name, namespace }
   confirmError.value = ''
   confirmVisible.value = true
   moreMenuKey.value = ''
+}
+
+function requestRollback(item: AccessNetworkPolicy): void {
+  rollbackTarget.value = item
+  rollbackError.value = ''
+  rollbackVisible.value = true
+}
+
+async function confirmRollback(): Promise<void> {
+  if (!rollbackTarget.value) return
+  rollbackBusy.value = true
+  rollbackError.value = ''
+  try {
+    const receipt = await rollbackAccessNetworkPolicy(clusterId.value, rollbackTarget.value.namespace, rollbackTarget.value.name)
+    rollbackVisible.value = false
+    await router.push(`/resource/operations/${encodeURIComponent(receipt.operationId)}`)
+  } catch (error) {
+    rollbackError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    rollbackBusy.value = false
+  }
 }
 
 async function confirmDelete(): Promise<void> {
@@ -279,7 +305,12 @@ async function confirmDelete(): Promise<void> {
     if (target.tab === 'service') await deleteAccessService(clusterId.value, target.namespace, target.name)
     else if (target.tab === 'ingress') await deleteAccessIngress(clusterId.value, target.namespace, target.name)
     else if (target.tab === 'metallb') await deleteMetalLBPool(clusterId.value, target.name)
-    else await deleteAccessNetworkPolicy(clusterId.value, target.namespace, target.name)
+    else {
+      const receipt = await deleteAccessNetworkPolicy(clusterId.value, target.namespace, target.name)
+      confirmVisible.value = false
+      await router.push(`/resource/operations/${encodeURIComponent(receipt.operationId)}`)
+      return
+    }
     confirmVisible.value = false
     showNotice(t('container.access.message.deleted'))
     await loadActive()
@@ -334,7 +365,7 @@ onMounted(initialize)
 
       <table v-else-if="activeTab === 'metallb'" class="access-table"><thead><tr><th>{{ t('container.access.columns.name') }}</th><th v-if="metalColumns.includes('description')">{{ t('container.access.columns.description') }}</th><th v-if="metalColumns.includes('startIp')">{{ t('container.access.columns.startIp') }}</th><th v-if="metalColumns.includes('endIp')">{{ t('container.access.columns.endIp') }}</th><th v-if="metalColumns.includes('availableIps')">{{ t('container.access.columns.availableIps') }}</th><th v-if="metalColumns.includes('usedIps')">{{ t('container.access.columns.usedIps') }}</th><th v-if="metalColumns.includes('createdAt')">{{ t('container.access.columns.createdAt') }}</th><th>{{ t('container.access.columns.actions') }}</th></tr></thead><tbody><tr v-for="item in filteredMetalPools" :key="item.name"><td><button class="name-link ellipsis" type="button" :title="item.name" @click="showDetail(item)">{{ item.name }}</button></td><td v-if="metalColumns.includes('description')"><span class="ellipsis" :title="item.description">{{ item.description || '--' }}</span></td><td v-if="metalColumns.includes('startIp')">{{ item.startIp }}</td><td v-if="metalColumns.includes('endIp')">{{ item.endIp }}</td><td v-if="metalColumns.includes('availableIps')">{{ item.availableIps }}</td><td v-if="metalColumns.includes('usedIps')">{{ item.usedIps }}</td><td v-if="metalColumns.includes('createdAt')">{{ formatDate(item.createdAt) }}</td><td><div class="row-actions"><button type="button" @click="showDetail(item)">{{ t('container.access.action.detail') }}</button><button type="button" @click="openMetalEdit(item)">{{ t('container.access.action.edit') }}</button><button type="button" @click="requestDelete('metallb', item.name)">{{ t('container.access.action.delete') }}</button></div></td></tr><tr v-if="!filteredMetalPools.length"><td colspan="8" class="empty">{{ t(metalLBInstalled ? 'container.access.empty' : 'container.access.metallbNotInstalled') }}</td></tr></tbody></table>
 
-      <table v-else class="access-table"><thead><tr><th>{{ t('container.access.columns.name') }}</th><th>{{ t('container.access.columns.namespace') }}</th><th>{{ t('container.access.columns.policyTypes') }}</th><th>{{ t('container.access.columns.description') }}</th><th>{{ t('container.access.columns.createdAt') }}</th><th>{{ t('container.access.columns.actions') }}</th></tr></thead><tbody><tr v-for="item in filteredPolicies" :key="item.name"><td><button class="name-link ellipsis" type="button" :title="item.name" @click="showDetail(item)">{{ item.name }}</button></td><td>{{ item.namespace }}</td><td>{{ item.policyTypes.join(', ') }}</td><td><span class="ellipsis" :title="item.description">{{ item.description || '--' }}</span></td><td>{{ formatDate(item.createdAt) }}</td><td><div class="row-actions"><button type="button" @click="showYaml(item)">{{ t('container.access.action.yaml') }}</button><button type="button" @click="editResource('networkPolicy', item.name, item.namespace)">{{ t('container.access.action.edit') }}</button><button type="button" @click="requestDelete('networkPolicy', item.name, item.namespace)">{{ t('container.access.action.delete') }}</button></div></td></tr><tr v-if="!filteredPolicies.length"><td colspan="6" class="empty">{{ t('container.access.empty') }}</td></tr></tbody></table>
+      <table v-else class="access-table"><thead><tr><th>{{ t('container.access.columns.name') }}</th><th>{{ t('container.access.columns.namespace') }}</th><th>{{ t('container.access.columns.policyTypes') }}</th><th>{{ t('container.access.columns.description') }}</th><th>{{ t('container.access.columns.createdAt') }}</th><th>{{ t('container.access.columns.actions') }}</th></tr></thead><tbody><tr v-for="item in filteredPolicies" :key="item.name"><td><button class="name-link ellipsis" type="button" :title="item.name" @click="showDetail(item)">{{ item.name }}</button></td><td>{{ item.namespace }}</td><td>{{ item.policyTypes.join(', ') }}</td><td><span class="ellipsis" :title="item.description">{{ item.description || '--' }}</span></td><td>{{ formatDate(item.createdAt) }}</td><td><div class="row-actions"><button type="button" @click="showYaml(item)">{{ t('container.access.action.yaml') }}</button><button type="button" @click="editResource('networkPolicy', item.name, item.namespace)">{{ t('container.access.action.edit') }}</button><button v-if="item.rollbackAvailable" type="button" @click="requestRollback(item)">{{ t('container.access.action.rollback') }}</button><button type="button" @click="requestDelete('networkPolicy', item.name, item.namespace)">{{ t('container.access.action.delete') }}</button></div></td></tr><tr v-if="!filteredPolicies.length"><td colspan="6" class="empty">{{ t('container.access.empty') }}</td></tr></tbody></table>
     </div>
 
     <footer v-if="activeTab === 'service' && !loading" class="pagination"><span>{{ t('container.access.pagination.range', { start: pageStart, end: pageEnd, total: filteredServices.length }) }}</span><div class="page-buttons"><button type="button" :disabled="page <= 1" @click="page--">‹</button><button v-for="number in pageNumbers" :key="number" type="button" :class="{ active: number === page }" @click="page = number">{{ number }}</button><button type="button" :disabled="page >= pageCount" @click="page++">›</button></div><div class="page-jump"><select :value="pageSize" @change="changePageSize"><option v-for="size in [10, 20, 50]" :key="size" :value="size">{{ t('container.access.pagination.pageSize', { size }) }}</option></select><span>{{ t('container.access.pagination.jump') }}</span><input v-model="jumpPage" type="number" min="1" :max="pageCount" @keyup.enter="jumpToPage"><span>{{ t('container.access.pagination.pageUnit', { pages: pageCount }) }}</span></div></footer>
@@ -343,6 +374,7 @@ onMounted(initialize)
     <NetworkDrawer v-model="yamlVisible" :title="t('container.access.drawer.yaml')" hide-confirm><textarea class="yaml-view" :value="yamlContent" readonly rows="30" /></NetworkDrawer>
     <NetworkDrawer v-model="metalVisible" :title="t(`container.access.drawer.${editingMetal ? 'metalEdit' : 'metalCreate'}`)" :busy="metalBusy" :error="metalError" @confirm="saveMetal"><form class="metal-form" @submit.prevent="saveMetal"><label><span>{{ t('container.access.form.cluster') }} *</span><select v-model="clusterId"><option value="">{{ t('container.access.form.select') }}</option><option v-for="item in clusterOptions" :key="item.value" :value="item.value">{{ item.label }}</option></select></label><label><span>{{ t('container.access.form.networkName') }} * ?</span><input v-model="metalForm.name" :disabled="!!editingMetal" :placeholder="t('container.access.form.input')"></label><label><span>{{ t('container.access.columns.startIp') }} * ?</span><input v-model="metalForm.startIp" :placeholder="t('container.access.form.input')"></label><label><span>{{ t('container.access.columns.endIp') }} * ?</span><input v-model="metalForm.endIp" :placeholder="t('container.access.form.input')"></label><label><span>{{ t('container.access.form.description') }}</span><div class="counter"><textarea v-model="metalForm.description" maxlength="200" rows="4" :placeholder="t('container.access.form.input')" /><small>{{ metalForm.description.length }}/200</small></div></label><HNBButton class="validate-button" type="button" @click="validateMetal">{{ t('container.access.action.validate') }}</HNBButton><p v-if="metalValidation" :class="{ valid: validIpRange(metalForm.startIp, metalForm.endIp) }">{{ metalValidation }}</p></form></NetworkDrawer>
     <HNBConfirmation v-model="confirmVisible" :title="t('container.access.confirm.title')" :description="t('container.access.confirm.message', { name: deleteTarget?.name ?? '' })" :loading="confirmBusy" :error="confirmError" :confirm-text="t('container.access.action.confirm')" :cancel-text="t('container.access.action.cancel')" danger @confirm="confirmDelete" />
+    <HNBConfirmation v-model="rollbackVisible" :title="t('container.access.rollback.title')" :description="t('container.access.rollback.message', { name: rollbackTarget?.name ?? '' })" :loading="rollbackBusy" :error="rollbackError" :confirm-text="t('container.access.action.rollback')" :cancel-text="t('container.access.action.cancel')" @confirm="confirmRollback" />
   </HNBPageShell>
 </template>
 

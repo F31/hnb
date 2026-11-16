@@ -61,25 +61,23 @@ func (s *Server) handleCreateRuntimeIntentBatch(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusInternalServerError, "batch_create_failed", "could not create batch")
 		return
 	}
-	if created {
-		for ordinal, target := range targets {
-			targetKind := "KubernetesTarget"
-			if target.TargetType == "edge_runtime" {
-				targetKind = "EdgeRuntimeTarget"
-			}
-			intent := &engine.RuntimeIntent{APIVersion: "hnb.io/v1", Kind: engine.IntentDeleteRuntimeTarget,
-				Metadata: engine.IntentMetadata{IdempotencyKey: req.IdempotencyKey + ":" + target.ID, CorrelationID: req.CorrelationID},
-				Spec:     engine.IntentSpec{TargetID: target.ID, TargetKind: targetKind, ExpectedVersion: target.ProjectionVersion, ScopeRef: "tenant:" + trusted.TenantID}}
-			plan, planErr := s.engine.ProcessWithContext(r.Context(), intent, trusted.TenantID)
-			if planErr != nil {
-				continue
-			}
-			op, _, submitErr := s.store.SubmitIntent(r.Context(), store.IntentSubmitCommand{Intent: intent, ExecutionPlan: plan, TenantID: trusted.TenantID, SubjectID: trusted.SubjectID, InitiatedBy: trusted.SubjectID, CorrelationID: req.CorrelationID, RuntimeTargetID: target.ID, ExpectedTargetVersion: target.ProjectionVersion, CommitmentAction: string(iam.ActionDelete)})
-			if submitErr == nil {
-				_ = batchStore.AttachOperationBatchChild(r.Context(), batch.ID, op.ID, target.ID, ordinal)
-			}
+	for ordinal, target := range targets {
+		targetKind := "KubernetesTarget"
+		if target.TargetType == "edge_runtime" {
+			targetKind = "EdgeRuntimeTarget"
 		}
-		batch, _ = batchStore.RefreshOperationBatchStatus(r.Context(), batch.ID, trusted.TenantID)
+		intent := &engine.RuntimeIntent{APIVersion: "hnb.io/v1", Kind: engine.IntentDeleteRuntimeTarget,
+			Metadata: engine.IntentMetadata{IdempotencyKey: req.IdempotencyKey + ":" + target.ID, CorrelationID: req.CorrelationID},
+			Spec:     engine.IntentSpec{TargetID: target.ID, TargetKind: targetKind, ExpectedVersion: target.ProjectionVersion, ScopeRef: "tenant:" + trusted.TenantID}}
+		plan, planErr := s.engine.ProcessWithContext(r.Context(), intent, trusted.TenantID)
+		if planErr != nil {
+			continue
+		}
+		op, _, submitErr := s.store.SubmitIntent(r.Context(), store.IntentSubmitCommand{Intent: intent, ExecutionPlan: plan, TenantID: trusted.TenantID, SubjectID: trusted.SubjectID, InitiatedBy: trusted.SubjectID, CorrelationID: req.CorrelationID, RuntimeTargetID: target.ID, ExpectedTargetVersion: target.ProjectionVersion, CommitmentAction: string(iam.ActionDelete)})
+		if submitErr == nil {
+			_ = batchStore.AttachOperationBatchChild(r.Context(), batch.ID, op.ID, target.ID, ordinal)
+		}
 	}
+	batch, _ = batchStore.RefreshOperationBatchStatus(r.Context(), batch.ID, trusted.TenantID)
 	writeJSON(w, http.StatusAccepted, map[string]any{"batch": batch, "replayed": !created})
 }

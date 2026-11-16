@@ -80,9 +80,33 @@ func main() {
 
 	server := tunnel.NewTunnelServer(verifyToken)
 
+	proxyToken := os.Getenv("TUNNEL_PROXY_TOKEN")
 	mux := http.NewServeMux()
 	mux.Handle("/tunnel", server)
 	mux.Handle("/metrics", promhttp.Handler())
+	mux.HandleFunc("POST /proxy/{clusterID}", func(w http.ResponseWriter, r *http.Request) {
+		if proxyToken != "" && r.Header.Get("X-HNB-Tunnel-Proxy-Token") != proxyToken {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		clusterID := r.PathValue("clusterID")
+		var req tunnel.RequestPayload
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&req); err != nil {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		resp, err := server.ProxyRequest(clusterID, &req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(struct {
+			StatusCode int               `json:"statusCode"`
+			Headers    map[string]string `json:"headers"`
+			Body       []byte            `json:"body"`
+		}{resp.StatusCode, resp.Headers, resp.Body})
+	})
 	mux.HandleFunc("/agents", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		agents := server.Registry().List()

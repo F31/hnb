@@ -1109,8 +1109,11 @@ func intentKindToOperationType(kind engine.IntentKind) string {
 		return "delete"
 	case engine.IntentAddNodesRuntimeTarget:
 		return "deploy"
-	case engine.IntentManageNode:
+	case engine.IntentManageNode, engine.IntentApplyNetworkPolicy, engine.IntentRollbackNetworkPolicy,
+		engine.IntentApplyGateway, engine.IntentRollbackGateway, engine.IntentApplyHTTPRoute, engine.IntentRollbackHTTPRoute:
 		return "config_change"
+	case engine.IntentDeleteNetworkPolicy, engine.IntentDeleteGateway, engine.IntentDeleteHTTPRoute:
+		return "delete"
 	case engine.IntentImportStorageClassBinding, engine.IntentReconcileStorageClassBinding:
 		return "config_change"
 	case engine.IntentInstallStorageDriver:

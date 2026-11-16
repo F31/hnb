@@ -61,8 +61,11 @@ func (s *PGStore) AttachOperationBatchChild(ctx context.Context, batchID, operat
 // Operations. It intentionally never cancels a running child.
 func (s *PGStore) RefreshOperationBatchStatus(ctx context.Context, batchID, tenantID string) (*OperationBatch, error) {
 	_, err := s.db.ExecContext(ctx, `UPDATE operation_batches b SET
-		succeeded_children=x.succeeded, failed_children=x.failed, cancelled_children=x.cancelled,
+		succeeded_children=x.succeeded,
+		failed_children=x.failed + (b.total_children - x.total),
+		cancelled_children=x.cancelled,
 		status=CASE WHEN x.running>0 THEN 'running'
+			WHEN x.total < b.total_children THEN 'failed'
 			WHEN x.failed>0 AND x.succeeded>0 THEN 'partial_succeeded'
 			WHEN x.failed>0 THEN 'failed'
 			WHEN x.cancelled=x.total AND x.total>0 THEN 'cancelled'

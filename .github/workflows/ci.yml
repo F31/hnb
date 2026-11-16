@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 env:
-  GO_VERSION: "1.24"
+  GO_VERSION: "1.26.0"
 
 jobs:
   cluster-contract-drift:
@@ -36,7 +36,7 @@ jobs:
         run: |
           for mod in cmd/*/ pkg/*/ staging/*/; do
             echo "=== vet $mod ==="
-            (cd "$mod" && go vet ./...) || true
+            (cd "$mod" && go vet ./...)
           done
 
   build:
@@ -66,7 +66,7 @@ jobs:
         run: |
           for mod in cmd/*/ pkg/*/ staging/*/; do
             echo "=== test $mod ==="
-            (cd "$mod" && go test -race -count=1 ./... 2>/dev/null) || true
+            (cd "$mod" && go test -race -count=1 ./...)
           done
 
   integration-test:
@@ -126,7 +126,7 @@ jobs:
           for mod in cmd/*/; do
             name=$(basename "$mod")
             echo "=== docker $name ==="
-            docker build -t "hnb/$name:ci" -f "$mod/Dockerfile" . 2>/dev/null || echo "WARN: $name Docker build failed"
+            docker build -t "hnb/$name:ci" -f "$mod/Dockerfile" .
           done
 
   helm-lint:

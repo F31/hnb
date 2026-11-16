@@ -412,7 +412,7 @@ func TestResourceClusterHandlerForwardsKubeconfigDownload(t *testing.T) {
 		if !ok || scope["resourceKind"] != "cluster-metadata" || scope["resourceId"] != targetID {
 			t.Fatalf("unexpected delegation scope: %#v", claims["scope"])
 		}
-		if claims["action"] != "read" || claims["intentKind"] != "" || claims["semanticDigest"] != "" {
+		if claims["action"] != "execute" || claims["intentKind"] != "" || claims["semanticDigest"] != "" {
 			t.Fatalf("unexpected delegation claims: %#v", claims)
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -489,5 +489,52 @@ func TestValidateBFFManageNodeIntent(t *testing.T) {
 				t.Fatal("invalid ManageNode accepted")
 			}
 		})
+	}
+}
+
+func TestValidateBFFNetworkPolicyIntent(t *testing.T) {
+	apply := bffIntentEnvelope{Kind: "ApplyNetworkPolicy", Spec: bffIntentSpec{TargetID: "018f6c2a-4a64-7b58-9cc3-9f70462f36c2", TargetKind: "KubernetesTarget", ExpectedVersion: 1, Parameters: map[string]any{"action": "apply", "namespace": "default", "name": "allow-web", "policyTypes": []any{"Ingress"}}}}
+	if err := validateBFFClusterIntent(apply); err != nil {
+		t.Fatalf("valid apply rejected: %v", err)
+	}
+	del := apply
+	del.Kind = "DeleteNetworkPolicy"
+	del.Spec.Parameters = map[string]any{"action": "delete", "namespace": "default", "name": "allow-web", "expectedUID": "uid-1"}
+	if err := validateBFFClusterIntent(del); err != nil {
+		t.Fatalf("valid delete rejected: %v", err)
+	}
+	del.Spec.Parameters["expectedUID"] = ""
+	if err := validateBFFClusterIntent(del); err == nil {
+		t.Fatal("delete without expected UID accepted")
+	}
+	apply.Spec.Parameters["policyTypes"] = []any{"Ingress", "Bogus"}
+	if err := validateBFFClusterIntent(apply); err == nil {
+		t.Fatal("unsupported policy type accepted")
+	}
+}
+
+func TestValidateBFFRollbackNetworkPolicyIntent(t *testing.T) {
+	rollback := bffIntentEnvelope{Kind: "RollbackNetworkPolicy", Spec: bffIntentSpec{TargetID: "018f6c2a-4a64-7b58-9cc3-9f70462f36c2", TargetKind: "KubernetesTarget", ExpectedVersion: 1, Parameters: map[string]any{"action": "rollback", "namespace": "default", "name": "allow-web", "expectedUID": "uid-1"}}}
+	if err := validateBFFClusterIntent(rollback); err != nil {
+		t.Fatalf("valid rollback rejected: %v", err)
+	}
+	rollback.Spec.Parameters["action"] = "delete"
+	if err := validateBFFClusterIntent(rollback); err == nil {
+		t.Fatal("rollback with delete action accepted")
+	}
+}
+
+func TestValidateBFFGatewayIntent(t *testing.T) {
+	gateway := bffIntentEnvelope{Kind: "ApplyGateway", Spec: bffIntentSpec{TargetID: "018f6c2a-4a64-7b58-9cc3-9f70462f36c2", TargetKind: "KubernetesTarget", ExpectedVersion: 1, Parameters: map[string]any{"action": "apply", "namespace": "default", "name": "edge", "gatewayClassName": "traefik", "listeners": []any{map[string]any{"name": "http", "port": float64(80), "protocol": "HTTP"}}}}}
+	if err := validateBFFClusterIntent(gateway); err != nil {
+		t.Fatal(err)
+	}
+	route := bffIntentEnvelope{Kind: "DeleteHTTPRoute", Spec: bffIntentSpec{TargetID: "018f6c2a-4a64-7b58-9cc3-9f70462f36c2", TargetKind: "KubernetesTarget", ExpectedVersion: 1, Parameters: map[string]any{"action": "delete", "namespace": "default", "name": "web", "expectedUID": "uid-1"}}}
+	if err := validateBFFClusterIntent(route); err != nil {
+		t.Fatal(err)
+	}
+	gateway.Spec.Parameters["listeners"] = []any{}
+	if err := validateBFFClusterIntent(gateway); err == nil {
+		t.Fatal("empty listener set was accepted")
 	}
 }

@@ -101,7 +101,7 @@ else
   fail "StorageClass API unavailable"
 fi
 if kubectl get gatewayclass >/dev/null 2>&1; then
-  accepted_gwc="$(kubectl get gatewayclass -o jsonpath='{range .items[?(@.status.conditions[?(@.type=="Accepted")].status=="True")]}{.metadata.name}{"\n"}{end}' 2>/dev/null | head -1)"
+  accepted_gwc="$(kubectl get gatewayclass -o go-template='{{range .items}}{{$name := .metadata.name}}{{range .status.conditions}}{{if and (eq .type "Accepted") (eq .status "True")}}{{$name}}{{"\n"}}{{end}}{{end}}{{end}}' 2>/dev/null | head -1)"
   if [ -n "$accepted_gwc" ]; then
     pass "GatewayClass accepted: $accepted_gwc"
   else

@@ -23,12 +23,17 @@ requirements:
       - level: lab
         report: docs/acceptance/reports/20261115-g0-environment-inventory.md
         observedAt: "2026-11-15"
-        limitations: 1 zone, 0 workers, single Harbor endpoint, no default SC/GatewayClass
+        limitations: 1 zone, 0 workers, single Harbor endpoint
+      - level: functional
+        report: docs/acceptance/reports/20261115-g0-preflight-recalibration.md
+        observedAt: "2026-11-15"
+        limitations: default StorageClass and accepted GatewayClass only; not production HA
     blockers:
       - no three independent AZ
       - no worker nodes
       - no Harbor HA backing
-      - no default StorageClass / accepted GatewayClass
+      - no air-gap bundle/lock/cache input
+      - provider-bootstrap-refresher deployed
   - id: PLC-003
     capability: production-lifecycle-closure
     status: partial
@@ -110,8 +115,13 @@ requirements:
         report: docs/acceptance/reports/20261115-g3-node-manage-intent.md
         observedAt: "2026-11-15"
         limitations: code slice; no live Operation/Portal or drain/upgrade
+      - level: functional
+        report: docs/acceptance/reports/20261115-g3-node-detail-and-real-approval.md
+        observedAt: "2026-11-15"
+        limitations: node detail and live Pod list working; no disks/NICs; no add/remove/replace/rolling upgrade
     blockers:
-      - node add intent only; drain/cordon/remove/replace/rolling upgrade missing
+      - real node add/remove/replace/rolling upgrade missing
+      - disk/NIC host inventory missing; node Pods now use the working agent proxy
       - node-add conformance remains unsupported
   - id: PLC-006
     capability: production-lifecycle-closure
@@ -127,10 +137,17 @@ requirements:
     status: partial
     owner: platform
     gate: G4
-    evidence: []
+    evidence:
+      - level: functional
+        report: docs/acceptance/reports/20261116-g4-network-inventory.md
+        observedAt: "2026-11-16"
+        limitations: read-only inventory/diagnostics, NetworkPolicy preview, provider-backed apply/delete and one-step rollback with Portal approval E2E; Gateway/HTTPRoute provider/BFF/Portal code slice implemented but not deployed or live E2E; HTTPS certificate key/expiry/hostname diagnostics added; no CA trust, ReferenceGrant, arbitrary version history, CNI, DNS resolution or backend probe
     blockers:
-      - CNI/Gateway/HTTPRoute/NetworkPolicy lifecycle not exposed through real BFF/UI
-      - network page fixture/disabled paths remain
+      - Gateway/HTTPRoute provider/BFF/Portal code slice lacks deployment and live E2E; certificate validation covers key pair and expiry, not CA trust or ReferenceGrant
+      - NetworkPolicy apply/delete and one-step rollback are provider-backed and used by the Portal; arbitrary version history and manifest diff are missing
+      - ClusterwidePolicy, policy rollback/diff and production conformance are missing
+      - CNI conformance, DNS/TLS probes and external route/backend probes remain unimplemented
+      - network page is read-only and still behind a feature flag
   - id: PLC-008
     capability: production-lifecycle-closure
     status: partial

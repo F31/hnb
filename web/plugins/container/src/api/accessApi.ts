@@ -1,4 +1,5 @@
 import type { ApiClient } from '@hnb/types'
+import { applyNetworkPolicyIntent, deleteNetworkPolicyIntent, previewNetworkPolicy, rollbackNetworkPolicyIntent, type NetworkPolicyInput, type NetworkPolicyIntentReceipt } from './networkPolicyIntentApi'
 
 export type ServiceAccessType = 'ClusterIP' | 'NodePort' | 'LoadBalancer'
 export type NetworkProtocol = 'TCP' | 'UDP' | 'SCTP'
@@ -61,6 +62,7 @@ export interface AccessPolicyRule {
 
 export interface AccessNetworkPolicy {
   name: string
+  uid?: string
   namespace: string
   policyTypes: Array<'Ingress' | 'Egress'>
   description: string
@@ -68,6 +70,7 @@ export interface AccessNetworkPolicy {
   ingress: AccessPolicyRule[]
   egress: AccessPolicyRule[]
   labels: Record<string, string>
+  rollbackAvailable?: boolean
   createdAt: string
 }
 
@@ -193,9 +196,11 @@ export function mapAccessNetworkPolicy(raw: unknown): AccessNetworkPolicy {
   const metadata = record(item.metadata)
   const spec = record(item.spec)
   return {
-    name: String(metadata.name ?? ''), namespace: String(metadata.namespace ?? ''), policyTypes: Array.isArray(spec.policyTypes) ? spec.policyTypes : [],
+    name: String(metadata.name ?? ''), uid: String(metadata.uid ?? ''), namespace: String(metadata.namespace ?? ''), policyTypes: Array.isArray(spec.policyTypes) ? spec.policyTypes : [],
     description: String(record(metadata.annotations)['hnb.io/description'] ?? ''), matchLabels: stringMap(record(spec.podSelector).matchLabels),
-    ingress: mapPolicyRules(spec.ingress), egress: mapPolicyRules(spec.egress), labels: stringMap(metadata.labels), createdAt: String(metadata.creationTimestamp ?? ''),
+    ingress: mapPolicyRules(spec.ingress), egress: mapPolicyRules(spec.egress), labels: stringMap(metadata.labels),
+    rollbackAvailable: Boolean(record(metadata.annotations)['hnb.io/previous-spec']),
+    createdAt: String(metadata.creationTimestamp ?? ''),
   }
 }
 
@@ -295,9 +300,35 @@ export async function saveMetalLBPool(clusterId: string, item: MetalLBPool, orig
   await saveResource(clusterId, 'apis/metallb.io/v1beta1/namespaces/metallb-system/ipaddresspools', metalLBResource(normalized), originalName)
 }
 
-export async function saveAccessNetworkPolicy(clusterId: string, item: AccessNetworkPolicy, originalName?: string): Promise<void> {
-  if (USE_FIXTURES) { const fixtures = await import('./fixtures/access'); replaceFixture(fixtures.accessNetworkPoliciesFixture, { ...item, createdAt: item.createdAt || new Date().toISOString() }, originalName); return }
-  await saveResource(clusterId, `apis/networking.k8s.io/v1/namespaces/${encodeURIComponent(item.namespace)}/networkpolicies`, networkPolicyResource(item), originalName)
+function networkPolicyInput(item: AccessNetworkPolicy): NetworkPolicyInput {
+  return {
+    name: item.name,
+    namespace: item.namespace,
+    description: item.description,
+    podSelector: item.matchLabels,
+    policyTypes: item.policyTypes,
+    ingress: item.ingress.map((rule) => ({ namespace: rule.namespace, port: rule.port, protocol: rule.protocol })),
+    egress: item.egress.map((rule) => ({ namespace: rule.namespace, port: rule.port, protocol: rule.protocol })),
+  }
+}
+
+/** Preview is mandatory before an apply intent is submitted. */
+export async function previewAccessNetworkPolicy(clusterId: string, item: AccessNetworkPolicy) {
+  if (USE_FIXTURES) return { policyTypes: item.policyTypes, warnings: [], existing: false, ownership: 'none' as const, digest: '' }
+  return previewNetworkPolicy(clusterId, networkPolicyInput(item))
+}
+
+export async function saveAccessNetworkPolicy(
+  clusterId: string,
+  item: AccessNetworkPolicy,
+  originalName?: string,
+): Promise<NetworkPolicyIntentReceipt> {
+  if (USE_FIXTURES) {
+    const fixtures = await import('./fixtures/access')
+    replaceFixture(fixtures.accessNetworkPoliciesFixture, { ...item, createdAt: item.createdAt || new Date().toISOString() }, originalName)
+    return { operationId: 'fixture-network-policy', status: 'succeeded' }
+  }
+  return applyNetworkPolicyIntent(clusterId, networkPolicyInput(item))
 }
 
 async function deleteResource(clusterId: string, path: string): Promise<void> { await client().delete(proxyUrl(clusterId, path)) }
@@ -314,7 +345,15 @@ export async function deleteMetalLBPool(clusterId: string, name: string): Promis
   if (USE_FIXTURES) { removeFixture((await import('./fixtures/access')).metalLbPoolsFixture, name); return }
   await deleteResource(clusterId, `apis/metallb.io/v1beta1/namespaces/metallb-system/ipaddresspools/${encodeURIComponent(name)}`)
 }
-export async function deleteAccessNetworkPolicy(clusterId: string, namespace: string, name: string): Promise<void> {
-  if (USE_FIXTURES) { removeFixture((await import('./fixtures/access')).accessNetworkPoliciesFixture, name); return }
-  await deleteResource(clusterId, `apis/networking.k8s.io/v1/namespaces/${encodeURIComponent(namespace)}/networkpolicies/${encodeURIComponent(name)}`)
+export async function rollbackAccessNetworkPolicy(clusterId: string, namespace: string, name: string): Promise<NetworkPolicyIntentReceipt> {
+  if (USE_FIXTURES) return { operationId: 'fixture-network-policy-rollback', status: 'succeeded' }
+  return rollbackNetworkPolicyIntent(clusterId, namespace, name)
+}
+
+export async function deleteAccessNetworkPolicy(clusterId: string, namespace: string, name: string): Promise<NetworkPolicyIntentReceipt> {
+  if (USE_FIXTURES) {
+    removeFixture((await import('./fixtures/access')).accessNetworkPoliciesFixture, name)
+    return { operationId: 'fixture-network-policy-delete', status: 'succeeded' }
+  }
+  return deleteNetworkPolicyIntent(clusterId, namespace, name)
 }

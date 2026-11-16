@@ -89,7 +89,7 @@ func TestClusterRoutePermissionMatrix(t *testing.T) {
 		{name: "list", method: http.MethodGet, path: "/api/v1/resources/clusters", action: iam.ActionList},
 		{name: "detail", method: http.MethodGet, path: "/api/v1/resources/clusters/cluster-a", action: iam.ActionRead},
 		{name: "nodes", method: http.MethodGet, path: "/api/v1/resources/clusters/cluster-a/nodes", action: iam.ActionRead},
-		{name: "kubeconfig-download", method: http.MethodPost, path: "/api/v1/resources/clusters/cluster-a/kubeconfig:download", action: iam.ActionRead},
+		{name: "kubeconfig-download", method: http.MethodPost, path: "/api/v1/resources/clusters/cluster-a/kubeconfig:download", action: iam.ActionExecute},
 		{name: "agent-onboarding", method: http.MethodPost, path: "/api/v1/resources/clusters/cluster-a/agent-onboarding", action: iam.ActionRead},
 		{name: "create", method: http.MethodPost, path: "/api/v1/runtime-intents", body: `{"kind":"CreateKubernetesTarget"}`, action: iam.ActionCreate},
 		{name: "import", method: http.MethodPost, path: "/api/v1/runtime-intents", body: `{"kind":"ImportRuntimeTarget"}`, action: iam.ActionCreate},
@@ -99,6 +99,10 @@ func TestClusterRoutePermissionMatrix(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			denyAction := iam.ActionExecute
+			if test.action == iam.ActionExecute {
+				denyAction = iam.ActionRead
+			}
 			for _, scenario := range []struct {
 				name    string
 				action  iam.AuthorizationAction
@@ -106,7 +110,7 @@ func TestClusterRoutePermissionMatrix(t *testing.T) {
 			}{
 				{name: "allow", action: test.action, allowed: true},
 				{name: "deny-other-cluster-action", action: differentClusterAction(test.action)},
-				{name: "deny-execute", action: iam.ActionExecute},
+				{name: "deny-other-action", action: denyAction},
 			} {
 				t.Run(scenario.name, func(t *testing.T) {
 					request := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))

@@ -486,8 +486,10 @@ func projectNodes(ctx context.Context, tx *sql.Tx, o *Observation, identity Iden
 			return fmt.Errorf("marshal node labels: %w", err)
 		}
 		role := "worker"
-		if o.TargetKind == "KubernetesTarget" && node.Labels != nil && node.Labels["node-role.kubernetes.io/control-plane"] != "" {
-			role = "control_plane"
+		if o.TargetKind == "KubernetesTarget" && node.Labels != nil {
+			if _, ok := node.Labels["node-role.kubernetes.io/control-plane"]; ok {
+				role = "control_plane"
+			}
 		}
 		if o.TargetKind == "EdgeRuntimeTarget" {
 			role = "edge"

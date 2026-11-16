@@ -33,7 +33,16 @@
         "UninstallStorageDriver",
         "ReleaseRetainedVolume",
         "SanitizeRetainedVolume",
-        "ManageNode"
+        "ManageNode",
+        "ApplyNetworkPolicy",
+        "DeleteNetworkPolicy",
+        "RollbackNetworkPolicy",
+        "ApplyGateway",
+        "DeleteGateway",
+        "RollbackGateway",
+        "ApplyHTTPRoute",
+        "DeleteHTTPRoute",
+        "RollbackHTTPRoute"
       ]
     },
     "metadata": {

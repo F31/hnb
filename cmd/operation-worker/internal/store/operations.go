@@ -363,9 +363,11 @@ func (s *OperationStore) RenewLease(
 			AND lease.fencing_generation = $5 AND lease.expires_at > now()
 			AND EXISTS (
 				SELECT 1 FROM operation_steps AS step
+				JOIN operations AS operation ON operation.id = step.operation_id
 				WHERE step.id = lease.step_id
 					AND step.last_lease_id = lease.lease_id
 					AND step.fencing_generation = lease.fencing_generation
+					AND operation.status IN ('queued', 'in_progress')
 			)`,
 		stepID, ownerID, lease.ID, duration.Microseconds(), lease.Generation,
 	)
@@ -664,25 +666,22 @@ func updateRuntimeTargetLifecycleForOperation(ctx context.Context, tx *sql.Tx, o
 	// Self-hosted provisioning marks the target ACTIVE (real cluster ready),
 	// and backfills the provisioned admin kubeconfig as the credential ref.
 	provisioned := outputString(stepOutputs, "provisioned") == "true"
-	var lifecycle, status, health, connectivity, freshness string
+	var lifecycle string
 	isActive := true
 	switch {
 	case op.Status == engine.StatusFailed || op.Status == engine.StatusCancelled:
-		lifecycle, status, health, connectivity, freshness = "FAILED", "degraded", "DEGRADED", "UNKNOWN", "UNKNOWN"
+		lifecycle = "FAILED"
 	case op.Status == engine.StatusSucceeded && intentKind == "DeleteRuntimeTarget":
-		lifecycle, status, health, connectivity, freshness = "TERMINATED", "decommissioned", "UNKNOWN", "DISCONNECTED", "STALE"
+		lifecycle = "TERMINATED"
 		isActive = false
 	case op.Status == engine.StatusSucceeded && (intentKind == "CreateKubernetesTarget" || intentKind == "ImportRuntimeTarget"):
 		if provisioned {
-			// True self-hosted: control plane bootstrapped and kubeconfig stored.
-			lifecycle, status, health, connectivity, freshness = "ACTIVE", "online", "HEALTHY", "CONNECTED", "FRESH"
+			lifecycle = "ACTIVE"
 		} else {
-			// Registered/imported against an existing cluster; probe-based health
-			// follows from the agent.
-			lifecycle, status, health, connectivity, freshness = "REGISTERING", "unknown", "UNKNOWN", "UNKNOWN", "UNKNOWN"
+			lifecycle = "REGISTERING"
 		}
 	case op.Status == engine.StatusSucceeded && intentKind == "UpgradeRuntimeTarget":
-		lifecycle, status, health, connectivity, freshness = "ACTIVE", "online", "HEALTHY", "CONNECTED", "FRESH"
+		lifecycle = "ACTIVE"
 	default:
 		return nil
 	}
@@ -702,17 +701,12 @@ func updateRuntimeTargetLifecycleForOperation(ctx context.Context, tx *sql.Tx, o
 	_, err := tx.ExecContext(ctx, `
 		UPDATE runtime_targets
 		SET lifecycle_state = $3,
-			status = $4,
-			health_state = $5,
-			connectivity_state = $6,
-			freshness_state = $7,
-			last_known_state_at = now(),
 			projection_version = projection_version + 1,
-			is_active = $8,
-			credential_ref = COALESCE($9::jsonb, credential_ref),
+			is_active = $4,
+			credential_ref = COALESCE($5::jsonb, credential_ref),
 			updated_at = now()
 		WHERE id = $1::uuid AND tenant_id = $2`,
-		targetID, op.TenantID, lifecycle, status, health, connectivity, freshness, isActive, credentialRef,
+		targetID, op.TenantID, lifecycle, isActive, credentialRef,
 	)
 	if err != nil {
 		return fmt.Errorf("update runtime target lifecycle: %w", err)

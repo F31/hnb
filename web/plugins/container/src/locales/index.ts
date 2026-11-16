@@ -151,7 +151,7 @@ export default definePluginMessages({
         namespace: '命名空间', policyTypes: '策略类型',
       },
       serviceType: { NodePort: '节点访问(NodePort)', ClusterIP: '集群内访问(ClusterIP)', LoadBalancer: '负载均衡(LoadBalancer)' },
-      action: { yaml: '查看YAML', edit: '编辑', delete: '删除', detail: '详情', more: '更多', cancel: '取消', confirm: '确定', close: '关闭', validate: '校验', add: '+ 添加', createRule: '+ 新建', addLabel: '添加标签' },
+      action: { yaml: '查看YAML', edit: '编辑', rollback: '回滚', delete: '删除', detail: '详情', more: '更多', cancel: '取消', confirm: '确定', close: '关闭', validate: '校验', add: '+ 添加', createRule: '+ 新建', addLabel: '添加标签' },
       pagination: { range: '第{start}-{end}条，共{total}条', pageSize: '{size}条/页', jump: '跳至', pageUnit: '/{pages} 页', previous: '上一页', next: '下一页' },
       drawer: { detail: '资源详情', yaml: '资源 YAML', metalCreate: '创建MetalLB网络', metalEdit: '编辑MetalLB网络' },
       detail: { basic: '基本信息', labels: '标签', ports: '端口', rules: '规则', selector: '选择器' },
@@ -169,6 +169,7 @@ export default definePluginMessages({
       },
       validation: { required: '请填写所有必填字段', name: '名称格式不正确', ports: '端口范围必须为 1-65535', ipRange: 'IP 地址段无效', ipValid: 'IP 地址段校验通过', labels: '标签键不能为空且不能重复' },
       confirm: { title: '确认删除', message: '确认删除「{name}」？' },
+      rollback: { title: '确认回滚', message: '将「{name}」恢复到上一版本？' },
       message: { saved: '保存成功', deleted: '删除成功' },
     },
     config: {
@@ -553,7 +554,7 @@ export default definePluginMessages({
         namespace: 'Namespace', policyTypes: 'Policy Types',
       },
       serviceType: { NodePort: 'NodePort', ClusterIP: 'ClusterIP', LoadBalancer: 'LoadBalancer' },
-      action: { yaml: 'View YAML', edit: 'Edit', delete: 'Delete', detail: 'Details', more: 'More', cancel: 'Cancel', confirm: 'Confirm', close: 'Close', validate: 'Validate', add: '+ Add', createRule: '+ New', addLabel: 'Add Label' },
+      action: { yaml: 'View YAML', edit: 'Edit', rollback: 'Rollback', delete: 'Delete', detail: 'Details', more: 'More', cancel: 'Cancel', confirm: 'Confirm', close: 'Close', validate: 'Validate', add: '+ Add', createRule: '+ New', addLabel: 'Add Label' },
       pagination: { range: '{start}-{end} of {total}', pageSize: '{size}/page', jump: 'Go to', pageUnit: '/ {pages}', previous: 'Previous', next: 'Next' },
       drawer: { detail: 'Resource Details', yaml: 'Resource YAML', metalCreate: 'Create MetalLB Network', metalEdit: 'Edit MetalLB Network' },
       detail: { basic: 'Basic Information', labels: 'Labels', ports: 'Ports', rules: 'Rules', selector: 'Selector' },
@@ -571,6 +572,7 @@ export default definePluginMessages({
       },
       validation: { required: 'Complete all required fields', name: 'Invalid name format', ports: 'Ports must be between 1 and 65535', ipRange: 'Invalid IP range', ipValid: 'IP range is valid', labels: 'Label keys are required and unique' },
       confirm: { title: 'Confirm Delete', message: 'Delete "{name}"?' },
+      rollback: { title: 'Confirm Rollback', message: 'Restore "{name}" to the previous revision?' },
       message: { saved: 'Saved', deleted: 'Deleted' },
     },
     config: {

@@ -42,24 +42,22 @@ watch(
 )
 
 const tabs = computed(() => {
-  // monitoring/disks/nics/pods 页签依赖节点级后端接口（getNodeDisks/getNodeNics/
-  // getNodePods/getNodeMonitoringSummary），后端接口待补，生产模式返回 null/[]。
-  // 非 fixture 模式下隐藏这些页签，避免展示无数据源的页面。
+  // monitoring/disks/nics 仍需节点级指标或 host inventory；pods 已走 tunnel proxy 实时数据。
   const USE_FIXTURES = import.meta.env.VITE_CLUSTER_DETAIL_USE_FIXTURES === 'true'
   const base = [
     { key: 'basic', label: t('resource.clusterMgmt.nodeDetail.tab.basic'), suffix: 'basic' },
   ]
-  const fixtureOnly = USE_FIXTURES
+  const fixturesOnly = USE_FIXTURES
     ? [
       { key: 'monitoring', label: t('resource.clusterMgmt.nodeDetail.tab.monitoring'), suffix: 'monitoring' },
       { key: 'disks', label: t('resource.clusterMgmt.nodeDetail.tab.disks'), suffix: 'disks' },
       { key: 'nics', label: t('resource.clusterMgmt.nodeDetail.tab.nics'), suffix: 'nics' },
-      { key: 'pods', label: t('resource.clusterMgmt.nodeDetail.tab.pods'), suffix: 'pods' },
     ]
     : []
   return [
     ...base,
-    ...fixtureOnly,
+    { key: 'pods', label: t('resource.clusterMgmt.nodeDetail.tab.pods'), suffix: 'pods' },
+    ...fixturesOnly,
     { key: 'virtual-machines', label: t('resource.clusterMgmt.nodeDetail.tab.virtualMachines'), suffix: 'virtual-machines' },
   ]
 })

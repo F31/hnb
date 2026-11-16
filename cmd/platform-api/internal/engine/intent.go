@@ -34,6 +34,15 @@ const (
 	IntentDeleteRuntimeTarget          IntentKind = "DeleteRuntimeTarget"
 	IntentAddNodesRuntimeTarget        IntentKind = "AddNodesRuntimeTarget"
 	IntentManageNode                   IntentKind = "ManageNode"
+	IntentApplyNetworkPolicy           IntentKind = "ApplyNetworkPolicy"
+	IntentDeleteNetworkPolicy          IntentKind = "DeleteNetworkPolicy"
+	IntentRollbackNetworkPolicy        IntentKind = "RollbackNetworkPolicy"
+	IntentApplyGateway                 IntentKind = "ApplyGateway"
+	IntentDeleteGateway                IntentKind = "DeleteGateway"
+	IntentRollbackGateway              IntentKind = "RollbackGateway"
+	IntentApplyHTTPRoute               IntentKind = "ApplyHTTPRoute"
+	IntentDeleteHTTPRoute              IntentKind = "DeleteHTTPRoute"
+	IntentRollbackHTTPRoute            IntentKind = "RollbackHTTPRoute"
 	IntentImportStorageClassBinding    IntentKind = "ImportStorageClassBinding"
 	IntentReconcileStorageClassBinding IntentKind = "ReconcileStorageClassBinding"
 	IntentInstallStorageDriver         IntentKind = "InstallStorageDriver"
@@ -55,6 +64,15 @@ var intentKindValid = map[IntentKind]bool{
 	IntentDeleteRuntimeTarget:          true,
 	IntentAddNodesRuntimeTarget:        true,
 	IntentManageNode:                   true,
+	IntentApplyNetworkPolicy:           true,
+	IntentDeleteNetworkPolicy:          true,
+	IntentRollbackNetworkPolicy:        true,
+	IntentApplyGateway:                 true,
+	IntentDeleteGateway:                true,
+	IntentRollbackGateway:              true,
+	IntentApplyHTTPRoute:               true,
+	IntentDeleteHTTPRoute:              true,
+	IntentRollbackHTTPRoute:            true,
 	IntentImportStorageClassBinding:    true,
 	IntentReconcileStorageClassBinding: true,
 	IntentInstallStorageDriver:         true,
@@ -72,6 +90,9 @@ func requiresReleaseID(kind IntentKind) bool {
 	case IntentCreateKubernetesTarget, IntentImportRuntimeTarget,
 		IntentUpgradeRuntimeTarget, IntentDeleteRuntimeTarget,
 		IntentAddNodesRuntimeTarget, IntentManageNode,
+		IntentApplyNetworkPolicy, IntentDeleteNetworkPolicy, IntentRollbackNetworkPolicy,
+		IntentApplyGateway, IntentDeleteGateway, IntentRollbackGateway,
+		IntentApplyHTTPRoute, IntentDeleteHTTPRoute, IntentRollbackHTTPRoute,
 		IntentImportStorageClassBinding, IntentReconcileStorageClassBinding:
 		return false
 	case IntentInstallStorageDriver, IntentUpgradeStorageDriver, IntentUninstallStorageDriver:
@@ -132,6 +153,12 @@ func validateScalarParameters(kind IntentKind, parameters map[string]any) error 
 			continue
 		}
 		if kind == IntentManageNode && key == "replacement" {
+			continue
+		}
+		if (kind == IntentApplyNetworkPolicy) && (key == "policyTypes" || key == "podSelector" || key == "ingress" || key == "egress") {
+			continue
+		}
+		if (kind == IntentApplyGateway || kind == IntentApplyHTTPRoute) && (key == "listeners" || key == "parentRefs" || key == "hostnames" || key == "rules") {
 			continue
 		}
 		return &ValidationError{Field: "spec.parameters." + key, Reason: "only scalar parameter values are allowed"}
@@ -247,7 +274,14 @@ type SecretReferenceEntry struct {
 func IsClusterIntentKind(kind IntentKind) bool {
 	return kind == IntentCreateKubernetesTarget || kind == IntentImportRuntimeTarget ||
 		kind == IntentUpgradeRuntimeTarget || kind == IntentDeleteRuntimeTarget ||
-		kind == IntentAddNodesRuntimeTarget || kind == IntentManageNode
+		kind == IntentAddNodesRuntimeTarget || kind == IntentManageNode ||
+		kind == IntentApplyNetworkPolicy || kind == IntentDeleteNetworkPolicy || kind == IntentRollbackNetworkPolicy ||
+		IsGatewayIntentKind(kind)
+}
+
+func IsGatewayIntentKind(kind IntentKind) bool {
+	return kind == IntentApplyGateway || kind == IntentDeleteGateway || kind == IntentRollbackGateway ||
+		kind == IntentApplyHTTPRoute || kind == IntentDeleteHTTPRoute || kind == IntentRollbackHTTPRoute
 }
 
 func IsStorageIntentKind(kind IntentKind) bool {
@@ -708,7 +742,8 @@ func validateClusterIntentSpec(intent *RuntimeIntent) error {
 			}
 			intent.Spec.CloudCoreEndpoint = normalized
 		}
-	case IntentUpgradeRuntimeTarget, IntentDeleteRuntimeTarget, IntentAddNodesRuntimeTarget, IntentManageNode:
+	case IntentUpgradeRuntimeTarget, IntentDeleteRuntimeTarget, IntentAddNodesRuntimeTarget, IntentManageNode, IntentApplyNetworkPolicy, IntentDeleteNetworkPolicy, IntentRollbackNetworkPolicy,
+		IntentApplyGateway, IntentDeleteGateway, IntentRollbackGateway, IntentApplyHTTPRoute, IntentDeleteHTTPRoute, IntentRollbackHTTPRoute:
 		if _, err := uuid.Parse(intent.Spec.TargetID); err != nil {
 			return &ValidationError{Field: "spec.targetId", Reason: "must be a valid UUID"}
 		}
@@ -738,11 +773,223 @@ func validateClusterIntentSpec(intent *RuntimeIntent) error {
 				return &ValidationError{Field: "spec.sshSecretRef", Reason: "required for node remove or replace"}
 			}
 		}
+		if intent.Kind == IntentApplyNetworkPolicy || intent.Kind == IntentDeleteNetworkPolicy || intent.Kind == IntentRollbackNetworkPolicy {
+			if intent.Spec.TargetKind != "KubernetesTarget" {
+				return &ValidationError{Field: "spec.targetKind", Reason: "network policy requires KubernetesTarget"}
+			}
+			if err := validateNetworkPolicyManagement(intent.Kind, intent.Spec.Parameters); err != nil {
+				return err
+			}
+		}
+		if IsGatewayIntentKind(intent.Kind) {
+			if intent.Spec.TargetKind != "KubernetesTarget" {
+				return &ValidationError{Field: "spec.targetKind", Reason: "gateway resources require KubernetesTarget"}
+			}
+			if err := validateGatewayManagement(intent.Kind, intent.Spec.Parameters); err != nil {
+				return err
+			}
+		}
 	}
 	if intent.Spec.CredentialSecretRef != nil && strings.TrimSpace(intent.Spec.CredentialSecretRef.Name) == "" {
 		return &ValidationError{Field: "spec.credentialSecretRef.name", Reason: "required"}
 	}
 	return nil
+}
+
+func gatewayAction(kind IntentKind) string {
+	if kind == IntentDeleteGateway || kind == IntentDeleteHTTPRoute {
+		return "delete"
+	}
+	if kind == IntentRollbackGateway || kind == IntentRollbackHTTPRoute {
+		return "rollback"
+	}
+	return "apply"
+}
+
+func gatewayResourceKind(kind IntentKind) string {
+	if kind == IntentApplyHTTPRoute || kind == IntentDeleteHTTPRoute || kind == IntentRollbackHTTPRoute {
+		return "HTTPRoute"
+	}
+	return "Gateway"
+}
+
+func validateGatewayManagement(kind IntentKind, parameters map[string]any) error {
+	action := gatewayAction(kind)
+	allowed := map[string]bool{"action": true, "namespace": true, "name": true}
+	if action != "apply" {
+		allowed["expectedUID"] = true
+	} else if gatewayResourceKind(kind) == "Gateway" {
+		allowed["description"], allowed["gatewayClassName"], allowed["listeners"] = true, true, true
+	} else {
+		allowed["description"], allowed["parentRefs"], allowed["hostnames"], allowed["rules"] = true, true, true, true
+	}
+	if value, _ := parameters["action"].(string); value != action {
+		return &ValidationError{Field: "spec.parameters.action", Reason: "must be " + action}
+	}
+	for key := range parameters {
+		if !allowed[key] {
+			return &ValidationError{Field: "spec.parameters." + key, Reason: "unsupported field"}
+		}
+	}
+	namespace, _ := parameters["namespace"].(string)
+	name, _ := parameters["name"].(string)
+	if namespace == "" || len(namespace) > 63 {
+		return &ValidationError{Field: "spec.parameters.namespace", Reason: "required"}
+	}
+	if name == "" || len(name) > 253 {
+		return &ValidationError{Field: "spec.parameters.name", Reason: "required"}
+	}
+	if action != "apply" {
+		if uid, _ := parameters["expectedUID"].(string); strings.TrimSpace(uid) == "" || len(uid) > 128 {
+			return &ValidationError{Field: "spec.parameters.expectedUID", Reason: "required"}
+		}
+		return nil
+	}
+	if gatewayResourceKind(kind) == "Gateway" {
+		listeners, ok := parameters["listeners"].([]any)
+		if !ok || len(listeners) == 0 || len(listeners) > 8 {
+			return &ValidationError{Field: "spec.parameters.listeners", Reason: "must contain 1 to 8 entries"}
+		}
+		if value, _ := parameters["gatewayClassName"].(string); strings.TrimSpace(value) == "" || len(value) > 253 {
+			return &ValidationError{Field: "spec.parameters.gatewayClassName", Reason: "required"}
+		}
+		return nil
+	}
+	parents, ok := parameters["parentRefs"].([]any)
+	if !ok || len(parents) == 0 || len(parents) > 4 {
+		return &ValidationError{Field: "spec.parameters.parentRefs", Reason: "must contain 1 to 4 entries"}
+	}
+	rules, ok := parameters["rules"].([]any)
+	if !ok || len(rules) == 0 || len(rules) > 16 {
+		return &ValidationError{Field: "spec.parameters.rules", Reason: "must contain 1 to 16 entries"}
+	}
+	return nil
+}
+
+func validateNetworkPolicyManagement(kind IntentKind, parameters map[string]any) error {
+	action, _ := parameters["action"].(string)
+	wantAction := "apply"
+	allowed := map[string]bool{"action": true, "namespace": true, "name": true, "description": true, "podSelector": true, "policyTypes": true, "ingress": true, "egress": true}
+	if kind == IntentDeleteNetworkPolicy || kind == IntentRollbackNetworkPolicy {
+		wantAction = "delete"
+		if kind == IntentRollbackNetworkPolicy {
+			wantAction = "rollback"
+		}
+		allowed = map[string]bool{"action": true, "namespace": true, "name": true, "expectedUID": true}
+	}
+	if strings.TrimSpace(action) != wantAction {
+		return &ValidationError{Field: "spec.parameters.action", Reason: "must be " + wantAction}
+	}
+	for key := range parameters {
+		if !allowed[key] {
+			return &ValidationError{Field: "spec.parameters." + key, Reason: "unsupported field"}
+		}
+	}
+	namespace, _ := parameters["namespace"].(string)
+	name, _ := parameters["name"].(string)
+	if namespace == "" || len(namespace) > 63 {
+		return &ValidationError{Field: "spec.parameters.namespace", Reason: "required"}
+	}
+	if name == "" || len(name) > 253 {
+		return &ValidationError{Field: "spec.parameters.name", Reason: "required"}
+	}
+	if kind == IntentDeleteNetworkPolicy || kind == IntentRollbackNetworkPolicy {
+		if uid, _ := parameters["expectedUID"].(string); strings.TrimSpace(uid) == "" || len(uid) > 128 {
+			return &ValidationError{Field: "spec.parameters.expectedUID", Reason: "required"}
+		}
+		return nil
+	}
+	types, ok := parameters["policyTypes"].([]any)
+	if !ok || len(types) == 0 || len(types) > 2 {
+		return &ValidationError{Field: "spec.parameters.policyTypes", Reason: "must contain Ingress and/or Egress"}
+	}
+	seen := map[string]bool{}
+	for _, raw := range types {
+		value, _ := raw.(string)
+		if value != "Ingress" && value != "Egress" {
+			return &ValidationError{Field: "spec.parameters.policyTypes", Reason: "unsupported policy type"}
+		}
+		if seen[value] {
+			return &ValidationError{Field: "spec.parameters.policyTypes", Reason: "duplicate policy type"}
+		}
+		seen[value] = true
+	}
+	if selector, ok := parameters["podSelector"]; ok {
+		labels, ok := selector.(map[string]any)
+		if !ok {
+			return &ValidationError{Field: "spec.parameters.podSelector", Reason: "must be an object"}
+		}
+		for key, raw := range labels {
+			value, ok := raw.(string)
+			if !ok || !networkPolicyLabelKey(key) || len(value) > 63 {
+				return &ValidationError{Field: "spec.parameters.podSelector." + key, Reason: "invalid label"}
+			}
+		}
+	}
+	for _, direction := range []string{"ingress", "egress"} {
+		if raw, present := parameters[direction]; present {
+			rules, ok := raw.([]any)
+			if !ok {
+				return &ValidationError{Field: "spec.parameters." + direction, Reason: "must be an array"}
+			}
+			for i, rawRule := range rules {
+				rule, ok := rawRule.(map[string]any)
+				if !ok {
+					return &ValidationError{Field: fmt.Sprintf("spec.parameters.%s[%d]", direction, i), Reason: "must be an object"}
+				}
+				for key := range rule {
+					if key != "namespace" && key != "port" && key != "protocol" {
+						return &ValidationError{Field: fmt.Sprintf("spec.parameters.%s[%d].%s", direction, i, key), Reason: "unsupported field"}
+					}
+				}
+				namespace, _ := rule["namespace"].(string)
+				if !networkPolicyDNSLabel(namespace) {
+					return &ValidationError{Field: fmt.Sprintf("spec.parameters.%s[%d].namespace", direction, i), Reason: "peer namespace is required"}
+				}
+				if rawPort, present := rule["port"]; present {
+					if port, ok := networkPolicyPortNumber(rawPort); !ok || port < 1 || port > 65535 {
+						return &ValidationError{Field: fmt.Sprintf("spec.parameters.%s[%d].port", direction, i), Reason: "must be an integer between 1 and 65535"}
+					}
+				}
+				if rawProtocol, present := rule["protocol"]; present {
+					protocol, _ := rawProtocol.(string)
+					if protocol != "TCP" && protocol != "UDP" && protocol != "SCTP" {
+						return &ValidationError{Field: fmt.Sprintf("spec.parameters.%s[%d].protocol", direction, i), Reason: "unsupported protocol"}
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func networkPolicyDNSLabel(value string) bool {
+	if len(value) == 0 || len(value) > 63 {
+		return false
+	}
+	matched, _ := regexp.MatchString(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`, value)
+	return matched
+}
+
+func networkPolicyLabelKey(value string) bool {
+	if value == "" || len(value) > 253 {
+		return false
+	}
+	matched, _ := regexp.MatchString(`^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$`, value)
+	return matched
+}
+
+func networkPolicyPortNumber(value any) (int, bool) {
+	switch typed := value.(type) {
+	case float64:
+		return int(typed), typed == math.Trunc(typed)
+	case int:
+		return typed, true
+	case int64:
+		return int(typed), true
+	default:
+		return 0, false
+	}
 }
 
 func validateNodeManagement(parameters map[string]any) error {

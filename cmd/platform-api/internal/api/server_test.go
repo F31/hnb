@@ -1242,7 +1242,7 @@ func TestEveryProtectedRouteDeniesBeforeStoreWithoutPermission(t *testing.T) {
 		} else if strings.Contains(route.Pattern, "/description") {
 			setTestTargetDelegation(t, srv, req, resourceID, iam.ActionUpdate)
 		} else if strings.Contains(route.Pattern, "/kubeconfig:issue") {
-			setTestTargetDelegation(t, srv, req, resourceID, iam.ActionRead)
+			setTestTargetDelegation(t, srv, req, resourceID, iam.ActionExecute)
 		} else {
 			req.Header.Set("Authorization", "Bearer valid-token")
 		}
@@ -1562,7 +1562,7 @@ func TestStalePolicyHTTPOutcomes(t *testing.T) {
 	}{
 		{"allow", http.StatusAccepted, store.StatusQueued, 1},
 		{"require_approval", http.StatusAccepted, store.StatusPendingApproval, 1},
-		{"queued_offline", http.StatusAccepted, store.StatusQueuedOffline, 1},
+		{"queued_offline", http.StatusAccepted, store.StatusPendingApproval, 1},
 		{"deny", http.StatusConflict, "", 0},
 	}
 	for _, tc := range cases {

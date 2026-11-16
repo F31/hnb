@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -142,7 +143,10 @@ type clusterNode struct {
 	Arch              string `json:"arch"`
 	CPUAllocatable    string `json:"cpuAllocatable"`
 	MemoryAllocatable string `json:"memoryAllocatable"`
+	CPUMillis         int64  `json:"cpuMillis,omitempty"`
+	MemoryBytes       int64  `json:"memoryBytes,omitempty"`
 	KubeletVersion    string `json:"kubeletVersion"`
+	CreatedAt         string `json:"createdAt,omitempty"`
 	LastHeartbeatAt   string `json:"lastHeartbeatAt"`
 	LastKnownStateAt  string `json:"lastKnownStateAt,omitempty"`
 	Freshness         string `json:"freshness,omitempty"`
@@ -670,7 +674,7 @@ func (h *ResourceClusterHandler) ListClusterNodes(w http.ResponseWriter, r *http
 		SELECT n.id, n.name, n.role, n.node_status, COALESCE(n.ip_address, ''),
 		       n.os, n.arch, n.cpu_allocatable, n.memory_allocatable,
 		       n.kubelet_version, n.last_heartbeat_at,
-		       n.last_known_state_at
+		       n.last_known_state_at, n.created_at, n.capacity, n.labels
 		FROM runtime_target_nodes n
 		WHERE n.target_id = $1 AND n.deleted_at IS NULL
 		ORDER BY n.name
@@ -686,11 +690,41 @@ func (h *ResourceClusterHandler) ListClusterNodes(w http.ResponseWriter, r *http
 		var (
 			nodeID, name, role, nodeStatus, ip, osName, arch string
 			cpu, memory, kubelet                             string
-			heartbeat, lastKnown                             sql.NullTime
+			heartbeat, lastKnown, created                    sql.NullTime
+			capacityRaw, labelsRaw                           []byte
 		)
 		if err := rows.Scan(&nodeID, &name, &role, &nodeStatus, &ip, &osName, &arch,
-			&cpu, &memory, &kubelet, &heartbeat, &lastKnown); err != nil {
+			&cpu, &memory, &kubelet, &heartbeat, &lastKnown, &created, &capacityRaw, &labelsRaw); err != nil {
 			continue
+		}
+		var capacity struct {
+			CPUMillis   int64 `json:"cpuMillis"`
+			MemoryBytes int64 `json:"memoryBytes"`
+		}
+		if len(capacityRaw) > 0 {
+			_ = json.Unmarshal(capacityRaw, &capacity)
+		}
+		labels := map[string]string{}
+		if len(labelsRaw) > 0 {
+			_ = json.Unmarshal(labelsRaw, &labels)
+		}
+		if ip == "" && net.ParseIP(name) != nil {
+			ip = name
+		}
+		if osName == "" {
+			osName = labels["kubernetes.io/os"]
+		}
+		if arch == "" {
+			arch = labels["kubernetes.io/arch"]
+		}
+		if _, ok := labels["node-role.kubernetes.io/control-plane"]; ok {
+			role = "control_plane"
+		}
+		if cpu == "" && capacity.CPUMillis > 0 {
+			cpu = fmt.Sprintf("%dm", capacity.CPUMillis)
+		}
+		if memory == "" && capacity.MemoryBytes > 0 {
+			memory = fmt.Sprintf("%dMi", capacity.MemoryBytes/(1<<20))
 		}
 		// Normalize role: control_plane -> control-plane
 		nodeRole := role
@@ -714,7 +748,10 @@ func (h *ResourceClusterHandler) ListClusterNodes(w http.ResponseWriter, r *http
 			Arch:              arch,
 			CPUAllocatable:    cpu,
 			MemoryAllocatable: memory,
+			CPUMillis:         capacity.CPUMillis,
+			MemoryBytes:       capacity.MemoryBytes,
 			KubeletVersion:    kubelet,
+			CreatedAt:         formatTimePtr(timePtr(created)),
 			LastHeartbeatAt:   formatTimePtr(timePtr(heartbeat)),
 			LastKnownStateAt:  formatTimePtr(timePtr(lastKnown)),
 			Freshness:         nodeFreshness,
@@ -1090,6 +1127,15 @@ var clusterIntentKinds = map[string]bool{
 	"DeleteRuntimeTarget":    true,
 	"AddNodesRuntimeTarget":  true,
 	"ManageNode":             true,
+	"ApplyNetworkPolicy":     true,
+	"DeleteNetworkPolicy":    true,
+	"RollbackNetworkPolicy":  true,
+	"ApplyGateway":           true,
+	"DeleteGateway":          true,
+	"RollbackGateway":        true,
+	"ApplyHTTPRoute":         true,
+	"DeleteHTTPRoute":        true,
+	"RollbackHTTPRoute":      true,
 }
 
 type bffIntentEnvelope struct {
@@ -1334,7 +1380,8 @@ func validateBFFClusterIntent(envelope bffIntentEnvelope) error {
 	switch envelope.Kind {
 	case "ImportRuntimeTarget":
 		return nil
-	case "UpgradeRuntimeTarget", "DeleteRuntimeTarget", "AddNodesRuntimeTarget", "ManageNode":
+	case "UpgradeRuntimeTarget", "DeleteRuntimeTarget", "AddNodesRuntimeTarget", "ManageNode", "ApplyNetworkPolicy", "DeleteNetworkPolicy", "RollbackNetworkPolicy",
+		"ApplyGateway", "DeleteGateway", "RollbackGateway", "ApplyHTTPRoute", "DeleteHTTPRoute", "RollbackHTTPRoute":
 		if !uuidStr(envelope.Spec.TargetID) {
 			return errors.New("spec.targetId must be a valid UUID")
 		}
@@ -1396,6 +1443,156 @@ func validateBFFClusterIntent(envelope bffIntentEnvelope) error {
 			if action == "replace" {
 				if err := validateBFFReplacement(envelope.Spec.Parameters["replacement"]); err != nil {
 					return err
+				}
+			}
+		}
+		if envelope.Kind == "ApplyNetworkPolicy" || envelope.Kind == "DeleteNetworkPolicy" || envelope.Kind == "RollbackNetworkPolicy" {
+			if envelope.Spec.TargetKind != "KubernetesTarget" {
+				return errors.New(envelope.Kind + " requires KubernetesTarget")
+			}
+			if err := validateBFFNetworkPolicy(envelope.Kind, envelope.Spec.Parameters); err != nil {
+				return err
+			}
+		}
+		if isBFFGatewayKind(envelope.Kind) {
+			if envelope.Spec.TargetKind != "KubernetesTarget" {
+				return errors.New(envelope.Kind + " requires KubernetesTarget")
+			}
+			if err := validateBFFGateway(envelope.Kind, envelope.Spec.Parameters); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func isBFFGatewayKind(kind string) bool {
+	switch kind {
+	case "ApplyGateway", "DeleteGateway", "RollbackGateway", "ApplyHTTPRoute", "DeleteHTTPRoute", "RollbackHTTPRoute":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateBFFGateway(kind string, parameters map[string]any) error {
+	action := "apply"
+	if kind == "DeleteGateway" || kind == "DeleteHTTPRoute" {
+		action = "delete"
+	}
+	if kind == "RollbackGateway" || kind == "RollbackHTTPRoute" {
+		action = "rollback"
+	}
+	if value, _ := parameters["action"].(string); value != action {
+		return errors.New("spec.parameters.action must be " + action)
+	}
+	namespace, _ := parameters["namespace"].(string)
+	name, _ := parameters["name"].(string)
+	if namespace == "" || len(namespace) > 63 || name == "" || len(name) > 253 {
+		return errors.New("spec.parameters.namespace and name are required")
+	}
+	if action != "apply" {
+		if uid, _ := parameters["expectedUID"].(string); strings.TrimSpace(uid) == "" || len(uid) > 128 {
+			return errors.New("spec.parameters.expectedUID is required")
+		}
+		return nil
+	}
+	if kind == "ApplyGateway" {
+		if value, _ := parameters["gatewayClassName"].(string); strings.TrimSpace(value) == "" || len(value) > 253 {
+			return errors.New("spec.parameters.gatewayClassName is required")
+		}
+		listeners, ok := parameters["listeners"].([]any)
+		if !ok || len(listeners) == 0 || len(listeners) > 8 {
+			return errors.New("spec.parameters.listeners must contain 1 to 8 entries")
+		}
+		return nil
+	}
+	parents, ok := parameters["parentRefs"].([]any)
+	if !ok || len(parents) == 0 || len(parents) > 4 {
+		return errors.New("spec.parameters.parentRefs must contain 1 to 4 entries")
+	}
+	rules, ok := parameters["rules"].([]any)
+	if !ok || len(rules) == 0 || len(rules) > 16 {
+		return errors.New("spec.parameters.rules must contain 1 to 16 entries")
+	}
+	return nil
+}
+
+func validateBFFNetworkPolicy(kind string, parameters map[string]any) error {
+	action, _ := parameters["action"].(string)
+	namespace, _ := parameters["namespace"].(string)
+	name, _ := parameters["name"].(string)
+	if len(namespace) == 0 || len(namespace) > 63 || len(name) == 0 || len(name) > 253 {
+		return errors.New("spec.parameters.namespace and name are required")
+	}
+	if kind == "DeleteNetworkPolicy" || kind == "RollbackNetworkPolicy" {
+		want := "delete"
+		if kind == "RollbackNetworkPolicy" {
+			want = "rollback"
+		}
+		if action != want {
+			return errors.New("spec.parameters.action must be " + want)
+		}
+		if uid, _ := parameters["expectedUID"].(string); strings.TrimSpace(uid) == "" || len(uid) > 128 {
+			return errors.New("spec.parameters.expectedUID is required")
+		}
+		return nil
+	}
+	if action != "apply" {
+		return errors.New("spec.parameters.action must be apply")
+	}
+	types, ok := parameters["policyTypes"].([]any)
+	if !ok || len(types) == 0 || len(types) > 2 {
+		return errors.New("spec.parameters.policyTypes must contain Ingress and/or Egress")
+	}
+	for _, raw := range types {
+		if raw != "Ingress" && raw != "Egress" {
+			return errors.New("spec.parameters.policyTypes contains an unsupported value")
+		}
+	}
+	if selector, present := parameters["podSelector"]; present {
+		labels, ok := selector.(map[string]any)
+		if !ok {
+			return errors.New("spec.parameters.podSelector must be an object")
+		}
+		for key, value := range labels {
+			if _, ok := value.(string); !ok || key == "" {
+				return errors.New("spec.parameters.podSelector must contain string labels")
+			}
+		}
+	}
+	for _, direction := range []string{"ingress", "egress"} {
+		raw, present := parameters[direction]
+		if !present {
+			continue
+		}
+		rules, ok := raw.([]any)
+		if !ok {
+			return errors.New("spec.parameters." + direction + " must be an array")
+		}
+		for _, rawRule := range rules {
+			rule, ok := rawRule.(map[string]any)
+			if !ok {
+				return errors.New("spec.parameters." + direction + " rule must be an object")
+			}
+			if namespace, _ := rule["namespace"].(string); strings.TrimSpace(namespace) == "" || len(namespace) > 63 {
+				return errors.New("spec.parameters." + direction + " peer namespace is required")
+			}
+			for key := range rule {
+				if key != "namespace" && key != "port" && key != "protocol" {
+					return errors.New("spec.parameters." + direction + " contains an unsupported field")
+				}
+			}
+			if rawPort, present := rule["port"]; present {
+				port, ok := rawPort.(float64)
+				if !ok || port < 1 || port > 65535 || port != float64(int(port)) {
+					return errors.New("spec.parameters." + direction + " port must be between 1 and 65535")
+				}
+			}
+			if rawProtocol, present := rule["protocol"]; present {
+				protocol, _ := rawProtocol.(string)
+				if protocol != "TCP" && protocol != "UDP" && protocol != "SCTP" {
+					return errors.New("spec.parameters." + direction + " protocol is unsupported")
 				}
 			}
 		}
@@ -1667,7 +1864,7 @@ func (h *ResourceClusterHandler) DownloadKubeConfig(w http.ResponseWriter, r *ht
 	id := r.PathValue("id")
 	token, err := h.delegationSigner.Sign(r.Context(), trusted, iam.DelegationEvidence{
 		Scope:         iam.DelegationScope{ResourceKind: string(iam.ResourceClusterMetadata), ResourceID: id},
-		Action:        iam.ActionRead,
+		Action:        iam.ActionExecute,
 		CorrelationID: trusted.CorrelationID,
 	})
 	if err != nil {

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -304,6 +305,23 @@ func (h *TenantAdminHandler) ListTenantClusterAllocations(w http.ResponseWriter,
 	response.Success(w, map[string]any{"items": allocations, "total_quota": total})
 }
 
+func (h *TenantAdminHandler) tenantOwnsCluster(ctx context.Context, tenantID, clusterID string) bool {
+	owner, err := h.service.GetClusterTenant(ctx, clusterID)
+	return err == nil && owner == tenantID
+}
+
+func (h *TenantAdminHandler) workspaceOwnedBy(r *http.Request, workspaceID string) bool {
+	trusted, ok := iam.TrustedContextFrom(r.Context())
+	if !ok {
+		return false
+	}
+	if trusted.TenantID == platformTenantID {
+		return true
+	}
+	workspace, err := h.service.GetWorkspace(r.Context(), workspaceID)
+	return err == nil && workspace.TenantID == trusted.TenantID
+}
+
 func (h *TenantAdminHandler) UpsertTenantClusterAllocation(w http.ResponseWriter, r *http.Request) {
 	tenantID := r.PathValue("id")
 	if !h.allowTenant(r, tenantID) {
@@ -311,6 +329,15 @@ func (h *TenantAdminHandler) UpsertTenantClusterAllocation(w http.ResponseWriter
 		return
 	}
 	clusterID := r.PathValue("cluster_id")
+	trusted, ok := iam.TrustedContextFrom(r.Context())
+	if !ok {
+		response.Unauthorized(w, "trusted context required")
+		return
+	}
+	if clusterID == "" || (trusted.TenantID != platformTenantID && !h.tenantOwnsCluster(r.Context(), tenantID, clusterID)) {
+		response.NotFound(w, "cluster not found")
+		return
+	}
 	var req struct {
 		Quota            core.Quota `json:"quota"`
 		Status           string     `json:"status,omitempty"`
@@ -354,6 +381,10 @@ func (h *TenantAdminHandler) DeleteTenantClusterAllocation(w http.ResponseWriter
 
 func (h *TenantAdminHandler) GetWorkspaceQuota(w http.ResponseWriter, r *http.Request) {
 	workspaceID := r.PathValue("workspace_id")
+	if !h.workspaceOwnedBy(r, workspaceID) {
+		response.NotFound(w, "workspace not found")
+		return
+	}
 	quota, err := h.service.GetWorkspaceQuota(r.Context(), workspaceID)
 	if err != nil {
 		response.NotFound(w, "workspace not found")
@@ -364,6 +395,10 @@ func (h *TenantAdminHandler) GetWorkspaceQuota(w http.ResponseWriter, r *http.Re
 
 func (h *TenantAdminHandler) UpdateWorkspaceQuota(w http.ResponseWriter, r *http.Request) {
 	workspaceID := r.PathValue("workspace_id")
+	if !h.workspaceOwnedBy(r, workspaceID) {
+		response.NotFound(w, "workspace not found")
+		return
+	}
 	var req core.Quota
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.BadRequest(w, "invalid body")
@@ -378,6 +413,10 @@ func (h *TenantAdminHandler) UpdateWorkspaceQuota(w http.ResponseWriter, r *http
 
 func (h *TenantAdminHandler) BindWorkspaceCluster(w http.ResponseWriter, r *http.Request) {
 	workspaceID := r.PathValue("workspace_id")
+	if !h.workspaceOwnedBy(r, workspaceID) {
+		response.NotFound(w, "workspace not found")
+		return
+	}
 	var req struct {
 		ClusterID string `json:"cluster_id"`
 	}
@@ -391,7 +430,11 @@ func (h *TenantAdminHandler) BindWorkspaceCluster(w http.ResponseWriter, r *http
 	}
 	trusted, ok := iam.TrustedContextFrom(r.Context())
 	if !ok {
-		response.Error(w, http.StatusUnauthorized, 40100, "trusted context required")
+		response.Unauthorized(w, "trusted context required")
+		return
+	}
+	if trusted.TenantID != platformTenantID && !h.tenantOwnsCluster(r.Context(), trusted.TenantID, req.ClusterID) {
+		response.NotFound(w, "cluster not found")
 		return
 	}
 	share := core.ClusterShare{
@@ -433,6 +476,10 @@ func (h *TenantAdminHandler) UnbindWorkspaceCluster(w http.ResponseWriter, r *ht
 
 func (h *TenantAdminHandler) ListWorkspaceClusters(w http.ResponseWriter, r *http.Request) {
 	workspaceID := r.PathValue("workspace_id")
+	if !h.workspaceOwnedBy(r, workspaceID) {
+		response.NotFound(w, "workspace not found")
+		return
+	}
 	clusters, err := h.service.ListWorkspaceClusters(r.Context(), workspaceID)
 	if err != nil {
 		response.InternalError(w, err.Error())

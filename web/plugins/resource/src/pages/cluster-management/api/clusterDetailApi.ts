@@ -52,19 +52,33 @@ export function mapSummaryToDetail(s: Record<string, unknown>): ClusterDetail {
   }
 }
 
-function parseCpu(value: string | undefined): number {
-  const n = Number(String(value ?? '').replace(/[^0-9.]/g, ''))
-  return Number.isFinite(n) ? n : 0
+export function parseCpuCores(value: string | number | undefined): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0
+  const raw = String(value ?? '').trim()
+  if (!raw) return 0
+  const match = /([0-9.]+)([mun]?)/.exec(raw)
+  if (!match) return 0
+  const n = Number(match[1])
+  if (!Number.isFinite(n)) return 0
+  if (match[2] === 'm') return n / 1000
+  if (match[2] === 'n') return n / 1_000_000
+  return n
 }
 
-function parseMemGiB(value: string | undefined): number {
-  const m = /([0-9.]+)\s*([KMGTPE]i?B)/i.exec(String(value ?? ''))
-  if (!m) return parseCpu(value)
-  const num = Number(m[1])
-  const unit = m[2].toUpperCase()
-  const exp = { KIB: 1, MB: 1, MIB: 1, GB: 2, GIB: 2, TB: 3, TIB: 3, PB: 4, PIB: 4 } as Record<string, number>
-  const e = exp[unit] ?? 0
-  return Math.round((num / Math.pow(1024, e - 1)) * 100) / 100
+export function parseMemoryGiB(value: string | number | undefined): number {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? Math.round((value / (1024 ** 3)) * 100) / 100 : 0
+  }
+  const raw = String(value ?? '').trim()
+  if (!raw) return 0
+  const match = /([0-9.]+)\s*(K|M|G|T|P|E)?i?B?/i.exec(raw)
+  if (!match) return 0
+  const n = Number(match[1])
+  if (!Number.isFinite(n)) return 0
+  const unit = (match[2] ?? '').toUpperCase()
+  const exp = { '': 1, K: 1, M: 2, G: 3, T: 4, P: 5, E: 6 } as Record<string, number>
+  const bytes = n * (1024 ** (exp[unit] ?? 0))
+  return Math.round((bytes / (1024 ** 3)) * 100) / 100
 }
 
 /** 把后端节点 Read Model 映射为概览页 NodeSummary */
@@ -76,11 +90,11 @@ export function mapNodeToSummary(n: ClusterNodeInfo): NodeSummary {
     type: n.role,
     status: n.status,
     managementIp: n.ipAddress,
-    cpuCores: parseCpu(n.cpuAllocatable),
-    memoryGiB: parseMemGiB(n.memoryAllocatable),
+    cpuCores: n.cpuMillis != null && n.cpuMillis > 0 ? n.cpuMillis / 1000 : parseCpuCores(n.cpuAllocatable),
+    memoryGiB: n.memoryBytes != null && n.memoryBytes > 0 ? Math.round((n.memoryBytes / (1024 ** 3)) * 100) / 100 : parseMemoryGiB(n.memoryAllocatable),
     gpuResource: undefined,
     vramGiB: undefined,
-    createdAt: n.lastHeartbeatAt,
+    createdAt: n.createdAt || n.lastHeartbeatAt,
   }
 }
 

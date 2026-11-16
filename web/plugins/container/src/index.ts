@@ -19,6 +19,7 @@ import { setContainerApiClient, setContainerContextStore } from './api/container
 import { setContainerNetworkClient, setContainerNetworkContext } from './api/containerNetworkApi'
 import { setContainerStorageClient } from './api/storageApi'
 import { setContainerAccessClient } from './api/accessApi'
+import { setNetworkPolicyIntentClient } from './api/networkPolicyIntentApi'
 import { setContainerLogsClient } from './api/logsApi'
 import { setContainerConfigClient } from './api/configApi'
 import { setContainerEventsClient } from './api/eventsApi'
@@ -57,6 +58,7 @@ const plugin: HNBPlugin = definePlugin({
     setContainerNetworkContext(ctx.context)
     setContainerStorageClient(ctx.apiClient)
     setContainerAccessClient(ctx.apiClient)
+    setNetworkPolicyIntentClient(ctx.apiClient)
     setContainerLogsClient(ctx.apiClient)
     setContainerConfigClient(ctx.apiClient)
     setContainerEventsClient(ctx.apiClient)
@@ -64,25 +66,25 @@ const plugin: HNBPlugin = definePlugin({
     const t = ctx.i18n.t
     return {
       routes: [
-        { path: '/container', componentKey: 'ContainerLayout' },
-        { path: '/container/instances/workloads', componentKey: 'Workloads' },
-        { path: '/container/instances/namespaces', componentKey: 'Namespaces' },
-        { path: '/container/storage', componentKey: 'Storage' },
-        { path: '/container/instances/access', componentKey: 'Access' },
-        { path: '/container/instances/access/service/create', componentKey: 'AccessForm' },
-        { path: '/container/instances/access/service/:name/edit', componentKey: 'AccessForm' },
-        { path: '/container/instances/access/ingress/create', componentKey: 'AccessForm' },
-        { path: '/container/instances/access/ingress/:name/edit', componentKey: 'AccessForm' },
-        { path: '/container/instances/access/network-policy/create', componentKey: 'AccessForm' },
-        { path: '/container/instances/access/network-policy/:name/edit', componentKey: 'AccessForm' },
-        { path: '/container/instances/config', componentKey: 'Config' },
-        { path: '/container/instances/logs', componentKey: 'Logs' },
-        { path: '/container/instances/events', componentKey: 'Events' },
-        { path: '/container/network', componentKey: 'NetworkPage' },
-        { path: '/container/security/overview', componentKey: 'SecurityOverview' },
-        { path: '/container/security/protection', componentKey: 'SecurityProtection' },
-        { path: '/container/security/report', componentKey: 'SecurityReport' },
-        { path: '/container/security/config', componentKey: 'SecurityConfig' },
+        { path: '/container', componentKey: 'ContainerLayout', pluginId: 'container' },
+        { path: '/container/instances/workloads', componentKey: 'Workloads', pluginId: 'container' },
+        { path: '/container/instances/namespaces', componentKey: 'Namespaces', pluginId: 'container' },
+        { path: '/container/storage', componentKey: 'Storage', pluginId: 'container' },
+        { path: '/container/instances/access', componentKey: 'Access', pluginId: 'container' },
+        { path: '/container/instances/access/service/create', componentKey: 'AccessForm', pluginId: 'container' },
+        { path: '/container/instances/access/service/:name/edit', componentKey: 'AccessForm', pluginId: 'container' },
+        { path: '/container/instances/access/ingress/create', componentKey: 'AccessForm', pluginId: 'container' },
+        { path: '/container/instances/access/ingress/:name/edit', componentKey: 'AccessForm', pluginId: 'container' },
+        { path: '/container/instances/access/network-policy/create', componentKey: 'AccessForm', pluginId: 'container' },
+        { path: '/container/instances/access/network-policy/:name/edit', componentKey: 'AccessForm', pluginId: 'container' },
+        { path: '/container/instances/config', componentKey: 'Config', pluginId: 'container' },
+        { path: '/container/instances/logs', componentKey: 'Logs', pluginId: 'container' },
+        { path: '/container/instances/events', componentKey: 'Events', pluginId: 'container' },
+        { path: '/container/network', componentKey: 'NetworkPage', pluginId: 'container' },
+        { path: '/container/security/overview', componentKey: 'SecurityOverview', pluginId: 'container' },
+        { path: '/container/security/protection', componentKey: 'SecurityProtection', pluginId: 'container' },
+        { path: '/container/security/report', componentKey: 'SecurityReport', pluginId: 'container' },
+        { path: '/container/security/config', componentKey: 'SecurityConfig', pluginId: 'container' },
       ],
       menuItems: [
         {

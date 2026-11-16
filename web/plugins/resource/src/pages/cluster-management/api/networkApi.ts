@@ -2,7 +2,8 @@
  * 资源-网络管控 service adapter。
  * 页面只依赖 typed 函数；开发 fixture（含子网/申请的内存变更），生产空态。
  */
-import type { ContainerSubnet, IpUsageStat, SubnetRequest } from '../types/network'
+import type { ContainerSubnet, IpUsageStat, NetworkInventory, SubnetRequest } from '../types/network'
+import { getClusterApiClient } from './clusterApi'
 import { ipUsageStatsFixture, subnetRequestsFixture, subnetsFixture } from './fixtures/network'
 import { pluginT } from './pluginI18n'
 
@@ -90,4 +91,33 @@ export async function rejectSubnetRequest(request: SubnetRequest): Promise<void>
     return
   }
   throw new Error(pluginT('resource.clusterMgmt.error.networkUnavailable'))
+}
+
+
+// ---------------------------------------------------------------------------
+// Gateway API / NetworkPolicy inventory (read-only live target data)
+// ---------------------------------------------------------------------------
+
+export async function getNetworkInventory(clusterId: string): Promise<NetworkInventory> {
+  const payload = await getClusterApiClient().get<NetworkInventory & { data?: NetworkInventory }>(
+    `/api/v1/resources/clusters/${encodeURIComponent(clusterId)}/network`,
+  )
+  const res = payload.data ?? payload
+  return {
+    clusterId: res.clusterId,
+    observedAt: res.observedAt,
+    gatewayApi: {
+      available: res.gatewayApi?.available ?? false,
+      error: res.gatewayApi?.error,
+      gatewayClasses: res.gatewayApi?.gatewayClasses ?? [],
+      gateways: res.gatewayApi?.gateways ?? [],
+      httpRoutes: res.gatewayApi?.httpRoutes ?? [],
+    },
+    networkPolicies: {
+      available: res.networkPolicies?.available ?? false,
+      error: res.networkPolicies?.error,
+      items: res.networkPolicies?.items ?? [],
+    },
+    diagnostics: res.diagnostics ?? [],
+  }
 }

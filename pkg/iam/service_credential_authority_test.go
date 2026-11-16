@@ -209,7 +209,7 @@ func newAuthorityForTest(t *testing.T) (*ServiceCredentialAuthority, *fakeServic
 func newServiceIdentityForTest(t *testing.T, authority *ServiceCredentialAuthority, tenantID, audience string) *ServiceIdentityRecord {
 	t.Helper()
 	subjectID := uuid.NewString()
-	actor := TrustedContext{SubjectID: uuid.NewString(), SubjectType: "user", TenantID: tenantID, PolicyVersion: "default:1"}
+	actor := TrustedContext{SubjectID: uuid.NewString(), SubjectType: "user", TenantID: tenantID, PolicyVersion: "default:1", ScopedPermissions: []ScopedPermission{{ResourceKind: "runtimeProvider", ResourceID: "provider-a", Action: ActionExecute, TenantID: tenantID}}}
 	identity, err := authority.CreateIdentity(context.Background(), actor, ServiceIdentityInput{
 		TenantID: tenantID, SubjectID: subjectID, Audience: audience,
 		Permission: ScopedPermission{ResourceKind: "runtimeProvider", ResourceID: "provider-a", Action: ActionExecute, TenantID: tenantID},
@@ -223,7 +223,7 @@ func newServiceIdentityForTest(t *testing.T, authority *ServiceCredentialAuthori
 func TestServiceCredentialAuthorityIssueRenewRevoke(t *testing.T) {
 	authority, _, audit, _, now := newAuthorityForTest(t)
 	identity := newServiceIdentityForTest(t, authority, "tenant-a", "provider-audience")
-	actor := TrustedContext{SubjectID: uuid.NewString(), SubjectType: "user", TenantID: "tenant-a"}
+	actor := TrustedContext{SubjectID: uuid.NewString(), SubjectType: "user", TenantID: "tenant-a", ScopedPermissions: []ScopedPermission{{ResourceKind: "runtimeProvider", ResourceID: "provider-a", Action: ActionExecute, TenantID: "tenant-a"}}}
 
 	first, err := authority.Issue(context.Background(), actor, identity.ID, 0)
 	if err != nil {
@@ -311,7 +311,7 @@ func TestServiceCredentialAuthorityRejectsCrossTenantAndNonUserRevocation(t *tes
 func TestServiceCredentialAuthorityRejectsVersionConflictTamperAndExpiry(t *testing.T) {
 	authority, store, _, _, now := newAuthorityForTest(t)
 	identity := newServiceIdentityForTest(t, authority, "tenant-a", "provider-audience")
-	actor := TrustedContext{SubjectID: uuid.NewString(), SubjectType: "user", TenantID: "tenant-a"}
+	actor := TrustedContext{SubjectID: uuid.NewString(), SubjectType: "user", TenantID: "tenant-a", ScopedPermissions: []ScopedPermission{{ResourceKind: "runtimeProvider", ResourceID: "provider-a", Action: ActionExecute, TenantID: "tenant-a"}}}
 
 	issued, err := authority.Issue(context.Background(), actor, identity.ID, 0)
 	if err != nil {
@@ -345,5 +345,18 @@ func TestServiceCredentialAuthorityRejectsVersionConflictTamperAndExpiry(t *test
 	store.mu.Unlock()
 	if _, err := authority.Verify(context.Background(), issued.Credential); !errors.Is(err, ErrServiceCredentialRejected) {
 		t.Fatal("credential with changed stored subject was accepted")
+	}
+}
+
+func TestServiceCredentialAuthorityRejectsPermissionEscalation(t *testing.T) {
+	authority, _, _, _, _ := newAuthorityForTest(t)
+	actor := TrustedContext{SubjectID: uuid.NewString(), SubjectType: "user", TenantID: "tenant-a", PolicyVersion: "default:1",
+		ScopedPermissions: []ScopedPermission{{ResourceKind: "runtimeProvider", ResourceID: "provider-a", Action: ActionRead, TenantID: "tenant-a"}}}
+	_, err := authority.CreateIdentity(context.Background(), actor, ServiceIdentityInput{
+		TenantID: "tenant-a", SubjectID: actor.SubjectID, Audience: "provider-a",
+		Permission: ScopedPermission{ResourceKind: "*", Action: ActionExecute, TenantID: "tenant-a"},
+	})
+	if !errors.Is(err, ServiceIdentityValidationError{Message: "service identity permission exceeds the actor's permissions"}) {
+		t.Fatalf("escalation was accepted: %v", err)
 	}
 }

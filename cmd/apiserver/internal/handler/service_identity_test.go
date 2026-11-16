@@ -176,7 +176,7 @@ func newServiceIdentityHandlerForTest(t *testing.T) (*ServiceIdentityHandler, *i
 	if err != nil {
 		t.Fatal(err)
 	}
-	actor := iam.TrustedContext{SubjectID: uuid.NewString(), SubjectType: "user", TenantID: "tenant-a", PolicyVersion: "default:1"}
+	actor := iam.TrustedContext{SubjectID: uuid.NewString(), SubjectType: "user", TenantID: "tenant-a", PolicyVersion: "default:1", ScopedPermissions: []iam.ScopedPermission{{ResourceKind: "runtimeProvider", ResourceID: "provider-a", Action: iam.ActionExecute, TenantID: "tenant-a"}}}
 	return NewServiceIdentityHandler(authority, store), authority, store, audit, actor
 }
 

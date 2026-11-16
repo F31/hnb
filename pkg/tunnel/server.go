@@ -44,6 +44,11 @@ var upgrader = websocket.Upgrader{
 	},
 }
 
+const (
+	maxTunnelFrame     = 2 << 20
+	maxPendingRequests = 256
+)
+
 type AgentRegistry struct {
 	mu     sync.RWMutex
 	agents map[string]*AgentConnection
@@ -117,6 +122,7 @@ type AgentConnection struct {
 }
 
 func NewAgentConnection(clusterID string, conn *websocket.Conn, info AgentInfo) *AgentConnection {
+	conn.SetReadLimit(maxTunnelFrame)
 	info.ConnectedAt = time.Now().UTC()
 	info.LastHeartbeat = time.Now().UTC()
 	return &AgentConnection{
@@ -175,6 +181,10 @@ func (ac *AgentConnection) SendRequest(req *RequestPayload) (*ResponsePayload, e
 	if _, exists := ac.pending[req.RequestID]; exists {
 		ac.pendingMu.Unlock()
 		return nil, fmt.Errorf("request %q is already pending", req.RequestID)
+	}
+	if len(ac.pending) >= maxPendingRequests {
+		ac.pendingMu.Unlock()
+		return nil, fmt.Errorf("too many pending requests for agent %s", ac.ClusterID)
 	}
 	ac.pending[req.RequestID] = response
 	ac.pendingMu.Unlock()

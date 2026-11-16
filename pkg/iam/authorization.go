@@ -124,9 +124,9 @@ func ClusterActionForIntentKind(kind string) (AuthorizationAction, bool) {
 	switch kind {
 	case "CreateKubernetesTarget", "ImportRuntimeTarget":
 		return ActionCreate, true
-	case "UpgradeRuntimeTarget", "AddNodesRuntimeTarget", "ManageNode":
+	case "UpgradeRuntimeTarget", "AddNodesRuntimeTarget", "ManageNode", "ApplyNetworkPolicy", "RollbackNetworkPolicy":
 		return ActionUpdate, true
-	case "DeleteRuntimeTarget":
+	case "DeleteRuntimeTarget", "DeleteNetworkPolicy":
 		return ActionDelete, true
 	default:
 		return "", false

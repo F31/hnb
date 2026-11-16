@@ -131,7 +131,7 @@ func (w *Worker) ensureStreams(ctx context.Context) error {
 		MaxBytes:   smallInstallStreamBytes,
 		MaxMsgSize: 2 << 20,
 		Discard:    jetstream.DiscardOld,
-		Duplicates: 2 * time.Minute,
+		Duplicates: 10 * time.Minute,
 	})
 	if err != nil {
 		return fmt.Errorf("command stream: %w", err)
@@ -145,7 +145,7 @@ func (w *Worker) ensureStreams(ctx context.Context) error {
 		MaxBytes:   smallInstallStreamBytes,
 		MaxMsgSize: 2 << 20,
 		Discard:    jetstream.DiscardOld,
-		Duplicates: 2 * time.Minute,
+		Duplicates: 10 * time.Minute,
 	})
 	if err != nil {
 		return fmt.Errorf("failed-message stream: %w", err)

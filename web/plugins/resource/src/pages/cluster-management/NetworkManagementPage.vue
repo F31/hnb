@@ -9,6 +9,7 @@ import { useI18n } from 'vue-i18n'
 import SubnetsTab from './components/SubnetsTab.vue'
 import IpStatsTab from './components/IpStatsTab.vue'
 import SubnetRequestsTab from './components/SubnetRequestsTab.vue'
+import GatewayPoliciesTab from './components/GatewayPoliciesTab.vue'
 
 const { t } = useI18n()
 const activeTab = ref('subnets')
@@ -17,6 +18,7 @@ const tabs = [
   { key: 'subnets', label: 'subnets' },
   { key: 'ipStats', label: 'ipStats' },
   { key: 'requests', label: 'requests' },
+  { key: 'gateways', label: 'gateways' },
 ]
 </script>
 
@@ -41,7 +43,8 @@ const tabs = [
 
     <SubnetsTab v-if="activeTab === 'subnets'" />
     <IpStatsTab v-else-if="activeTab === 'ipStats'" />
-    <SubnetRequestsTab v-else />
+    <SubnetRequestsTab v-else-if="activeTab === 'requests'" />
+    <GatewayPoliciesTab v-else />
   </div>
 </template>
 

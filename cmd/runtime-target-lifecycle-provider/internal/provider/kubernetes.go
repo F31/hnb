@@ -232,6 +232,18 @@ func (m *KubernetesManager) Apply(ctx context.Context, execution ExecutionContex
 		default:
 			return Result{}, fail(400, ErrorUnsupportedAction, false, "unsupported node manage action %q", action)
 		}
+	case "network-policy":
+		outputs, err := m.applyNetworkPolicy(ctx, execution, input)
+		if err != nil {
+			return Result{}, err
+		}
+		provisionOutputs = outputs
+	case "gateway":
+		outputs, err := m.applyGateway(ctx, execution, input)
+		if err != nil {
+			return Result{}, err
+		}
+		provisionOutputs = outputs
 	case "node-cordon", "node-uncordon":
 		outputs, err := m.setNodeSchedulable(ctx, execution, input, input.Action == "node-cordon")
 		if err != nil {

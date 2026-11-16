@@ -20,6 +20,7 @@ const loading = ref(true)
 const error = ref('')
 const keyword = ref('')
 const statusFilter = ref('')
+const selectedCluster = ref('')
 const page = ref(1)
 const pageSize = ref(10)
 
@@ -144,15 +145,14 @@ async function load(): Promise<void> {
   try {
     const clusterRes = await listClusters({ page: 1, pageSize: 100 })
     clusters.value = clusterRes.items ?? []
-    const entries = await Promise.all(clusters.value.map(async (cluster) => {
-      try {
-        const res = await listClusterNodes(cluster.clusterId, { page: 1, pageSize: 200 })
-        return (res.items ?? []).map((node) => mapNode(cluster, node))
-      } catch {
-        return [] as ResourceNode[]
-      }
-    }))
-    nodes.value = entries.flat()
+    if (!selectedCluster.value) selectedCluster.value = clusters.value[0]?.clusterId ?? ''
+    const cluster = clusters.value.find((item) => item.clusterId === selectedCluster.value)
+    if (!cluster) {
+      nodes.value = []
+    } else {
+      const res = await listClusterNodes(cluster.clusterId, { page: 1, pageSize: 500 })
+      nodes.value = (res.items ?? []).map((node) => mapNode(cluster, node))
+    }
     page.value = 1
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
@@ -184,7 +184,7 @@ onMounted(load)
 </script>
 
 <template>
-  <HNBPageShell title="节点资源" description="跨集群查看控制节点、工作节点与边缘节点状态。">
+  <HNBPageShell title="节点资源" description="选择集群查看控制节点、工作节点与边缘节点状态。">
     <div class="metric-grid">
       <MetricCard title="接入集群" :value="clusters.length" />
       <MetricCard title="节点总数" :value="nodes.length" />
@@ -200,6 +200,9 @@ onMounted(load)
         placeholder="搜索节点、集群或 IP"
         @keyup.enter="search"
       />
+      <select v-model="selectedCluster" class="status-select" @change="load">
+        <option v-for="cluster in clusters" :key="cluster.clusterId" :value="cluster.clusterId">{{ cluster.displayName }}</option>
+      </select>
       <select v-model="statusFilter" class="status-select" @change="search">
         <option value="">全部状态</option>
         <option value="Ready">运行中</option>

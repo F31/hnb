@@ -13,8 +13,8 @@ import type {
 } from '../types/node'
 import type { NodeSummary } from '../types/cluster'
 import type { MetricSeries, MonitoringRange } from '../types/clusterMonitoring'
-import { listClusterNodes } from './clusterApi'
-import { mapNodeToSummary } from './clusterDetailApi'
+import { getClusterApiClient, listClusterNodes } from './clusterApi'
+import { mapNodeToSummary, parseCpuCores, parseMemoryGiB } from './clusterDetailApi'
 import { clusterNodeSummaryFixture } from './fixtures/clusterDetail'
 import { pluginT } from './pluginI18n'
 import {
@@ -65,10 +65,44 @@ export function PLACEHOLDER_NODE(nodeId: string, name: string): NodeDetail {
   }
 }
 
-/** 节点详情（开发 fixture；生产空态由页面处理） */
-export async function getNodeDetail(_clusterId: string, _nodeId: string): Promise<NodeDetail | null> {
+/** 节点详情（生产映射节点 Read Model；开发 fixture 仅在显式开关下使用） */
+export async function getNodeDetail(clusterId: string, nodeId: string): Promise<NodeDetail | null> {
   if (USE_FIXTURES) return nodeDetailFixture
-  return null
+  const res = await listClusterNodes(clusterId, { page: 1, pageSize: 200 })
+  const node = (res.items ?? []).find((item) => item.nodeId === nodeId || item.name === nodeId)
+  if (!node) return null
+  const livePromise = getClusterApiClient()
+    .get<{
+      status?: {
+        addresses?: Array<{ type?: string; address?: string }>
+        nodeInfo?: { kernelVersion?: string; osImage?: string }
+      }
+    }>(`/api/v1/proxy/${encodeURIComponent(clusterId)}/api/v1/nodes/${encodeURIComponent(node.name)}`)
+    .catch(() => null)
+  const live = await Promise.race([
+    livePromise,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_000)),
+  ])
+  const internalIP = live?.status?.addresses?.find((item) => item.type === 'InternalIP')?.address
+  const status: NodeDetail['status'] =
+    node.status === 'Ready' ? 'running' : node.status === 'NotReady' ? 'abnormal' : 'unknown'
+  return {
+    id: node.nodeId,
+    name: node.name,
+    status,
+    createdAt: node.createdAt || node.lastHeartbeatAt || '',
+    managementIp: internalIP || node.ipAddress || '',
+    clusterIp: internalIP || node.ipAddress || '',
+    os: live?.status?.nodeInfo?.osImage || node.os || '',
+    kernel: live?.status?.nodeInfo?.kernelVersion || '',
+    architecture: node.arch || '',
+    cpuCores: node.cpuMillis != null && node.cpuMillis > 0 ? node.cpuMillis / 1000 : parseCpuCores(node.cpuAllocatable),
+    memoryGiB: node.memoryBytes != null && node.memoryBytes > 0
+      ? Math.round((node.memoryBytes / (1024 ** 3)) * 100) / 100
+      : parseMemoryGiB(node.memoryAllocatable),
+    gpuResource: undefined,
+    vramGiB: undefined,
+  }
 }
 
 /** 节点磁盘列表 */
@@ -83,13 +117,39 @@ export async function getNodeNics(_clusterId: string, _nodeId: string): Promise<
   return []
 }
 
-/** 节点容器组列表（分页 + 关键词） */
+/** 节点容器组列表（分页 + 关键词；生产走 tunnel proxy 的实时 Pod 列表） */
 export async function getNodePods(
-  _clusterId: string,
-  _nodeId: string,
+  clusterId: string,
+  nodeId: string,
   params: { page?: number; pageSize?: number; keyword?: string } = {},
 ): Promise<NodePodListResponse> {
-  if (!USE_FIXTURES) return { items: [], total: 0 }
+  if (!USE_FIXTURES) {
+    const detail = await getNodeDetail(clusterId, nodeId)
+    if (!detail) return { items: [], total: 0 }
+    const res = await getClusterApiClient().get<{
+      items?: Array<{
+        metadata?: { name?: string; namespace?: string; creationTimestamp?: string }
+        spec?: { nodeName?: string }
+        status?: { phase?: string; podIP?: string }
+      }>
+    }>(`/api/v1/proxy/${encodeURIComponent(clusterId)}/api/v1/pods`, {
+      params: { fieldSelector: `spec.nodeName=${detail.name}`, limit: 500 },
+    })
+    const keyword = params.keyword?.trim().toLowerCase() ?? ''
+    const items = (res.items ?? []).map((pod) => ({
+      name: pod.metadata?.name ?? '',
+      status: (pod.status?.phase ?? 'Unknown').toLowerCase(),
+      namespace: pod.metadata?.namespace ?? '',
+      podIp: pod.status?.podIP ?? '',
+      nodeIp: detail.managementIp,
+      createdAt: pod.metadata?.creationTimestamp ?? '',
+      yaml: JSON.stringify(pod, null, 2),
+    })).filter((pod) => !keyword || pod.name.toLowerCase().includes(keyword))
+    const page = params.page ?? 1
+    const pageSize = params.pageSize ?? 10
+    const start = (page - 1) * pageSize
+    return { items: items.slice(start, start + pageSize), total: items.length }
+  }
   const keyword = params.keyword?.trim().toLowerCase() ?? ''
   const filtered = keyword ? nodePodsFixture.filter((p) => p.name.toLowerCase().includes(keyword)) : nodePodsFixture
   const page = params.page ?? 1

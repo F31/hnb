@@ -7,7 +7,7 @@ test.describe.configure({ retries: 0 })
 test.describe('真实后端节点审批', () => {
   test.skip(!enabled, 'set REAL_BACKEND=1, HNB_ADMIN_PASSWORD and REAL_OPERATION_ID to run against a live control plane')
 
-  test('approves a pending node-drain Operation from OperationDetail', async ({ page }) => {
+  test('approves a pending node Operation from OperationDetail', async ({ page }) => {
     test.setTimeout(180_000)
     const operationId = process.env.REAL_OPERATION_ID
     const password = process.env.HNB_ADMIN_PASSWORD

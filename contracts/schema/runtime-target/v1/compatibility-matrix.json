@@ -15,7 +15,9 @@
         "upgrade": "REQUIRED",
         "unmanage": "REQUIRED",
         "node-add": "UNSUPPORTED",
-        "node-manage": "REQUIRED"
+        "node-manage": "REQUIRED",
+        "network-policy": "REQUIRED",
+        "gateway": "REQUIRED"
       }
     },
     {
@@ -28,7 +30,9 @@
         "upgrade": "REQUIRED",
         "unmanage": "REQUIRED",
         "node-add": "UNSUPPORTED",
-        "node-manage": "UNSUPPORTED"
+        "node-manage": "UNSUPPORTED",
+        "network-policy": "UNSUPPORTED",
+        "gateway": "UNSUPPORTED"
       }
     }
   ]

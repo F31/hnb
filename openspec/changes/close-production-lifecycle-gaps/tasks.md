@@ -2,7 +2,7 @@
 
 执行顺序 G0 → G1 → G2 → G3/G4 → G5 → G6。每项完成时必须附正式证据或明确 blocker；`functional/lab/kind/fixture/synthetic` 结果不得标记为生产完成。任务编号后的 `[PLC-xxx]` 对应 `specs/production-lifecycle-closure/spec.md`。
 
-**G0 执行状态（2026-11-15）：** 1.1–1.4、1.6 已完成；1.5 等待 SLO/审批；2.1–2.8 因当前环境不满足 3 AZ/3 worker/Harbor HA/默认 StorageClass/accepted GatewayClass 而保持 blocked。预检 6 failures，见 `docs/acceptance/reports/20261115-g0-environment-inventory.md`。
+**G0 执行状态（2026-11-15）：** 1.1–1.4、1.6 已完成；1.5 等待 SLO/审批；2.1–2.8 因当前环境不满足 3 AZ/3 worker/Harbor HA/默认 StorageClass/accepted GatewayClass 而保持 blocked。预检 5 failures，见 `docs/acceptance/reports/20261115-g0-preflight-recalibration.md`。
 
 **G1 非环境任务（2026-11-15）：** 3.4、3.9 完成；3.2、3.3、3.5、3.6、3.7 已做 candidate/lab 级准备但仍需正式 lock/CVE/签名/GC/外部 KMS；3.1/3.8 仍 blocked。证据 `docs/acceptance/reports/20261115-g1-release-chart-hygiene.md`、`docs/acceptance/reports/20261115-g1-image-sboms.md`。
 
@@ -32,11 +32,11 @@
 - [ ] 2.4 [PLC-002] 建立受信 CA/DNS，Harbor/edge/Portal 全部使用受信证书，移除 `skip_verify`。
   - 2026-11-15 partial：lab Harbor 已重签证书 SAN 含 `172.20.0.3`、CA 验证通过；受信 DNS/生产 CA 和所有 edge 未完成。
 - [ ] 2.5 [PLC-002] 建立单一默认 StorageClass 和 accepted GatewayClass；记录 UID/provisioner/controller。
-  - 2026-11-15 blocked：`hlvm-b` 存在但无默认 StorageClass；无 accepted GatewayClass。
+  - 2026-11-15 partial：`hlvm-b` 已设为默认 StorageClass（UID `36eef37a-cdea-4cea-9899-e7c6649296f7`，provisioner `topolvm.io`，WaitForFirstConsumer、allowVolumeExpansion=true）；`traefik` GatewayClass 已 accepted（UID `ef2f143b-dfd4-40ce-9773-f800306eb2e6`，controller `traefik.io/gateway-controller`）。preflight GatewayClass 检查已修正为 Go template 嵌套 condition。
 - [ ] 2.6 [PLC-002] 提供 ≥3 台 4GB 边缘节点，统一 Ubuntu 24.04/amd64；记录 enrollment 前置。
   - 2026-11-15 blocked：未提供独立 edge 节点/资源。
 - [ ] 2.7 [PLC-002] 生成容量/网络/存储/HA 预检清单，`preflight-liteha.sh` 零失败；保存报告。
-  - 2026-11-15 blocked：预检 6 failures（0 worker、1 zone、无默认 SC、无 accepted GatewayClass、Harbor 1 endpoint、bootstrap refresher）；证据 `docs/acceptance/reports/20261115-g0-environment-inventory.md`。
+  - 2026-11-15 blocked：预检 5 failures（0 worker、1 zone、Harbor 无可信 TLS/HA 输入、air-gap bundle 输入缺失、bootstrap refresher 仍部署）；默认 StorageClass 和 GatewayClass 已 PASS。证据 `docs/acceptance/reports/20261115-g0-preflight-recalibration.md`。
 - [ ] 2.8 [PLC-002] 验证 3 AZ 故障域不是同区三主机：记录独立电源/网络/主机故障域证据。
   - 2026-11-15 blocked：当前只有 1 zone，无法产生独立故障域证据。
 
@@ -77,13 +77,14 @@
 - [ ] 5.1 [PLC-005] 为 node-add 登记有效 conformance，绑定实际镜像 digest 和目标拓扑。
 - [ ] 5.2 [PLC-005] 完成节点 add/join 真实 Operation：SSH SecretReference、目标 UID、已有节点不重复 init。
 - [ ] 5.3 [PLC-005] 实现 cordon/drain，展示 Pod 迁移、失败 Pod 和回滚条件。
-  - 2026-11-15 partial：`ManageNode` 已贯通 platform-api planner → apiserver BFF/IAM → provider `node-manage`；cordon/uncordon 在云集群完成 live Operation（`eec9d668…` succeeded、`703a3073…` succeeded，节点调度性已恢复）；drain 已实现 policy/v1 eviction、DaemonSet/static 跳过、unmanaged/emptyDir/hostPath fail-closed、PDB 失败回滚；双节点 kind 上完成 provider live drain（evictedPods=1、skippedPods=2）；云集群完成完整 BFF/Operation drain（`d366bbcf…`/`8e8c8329…` succeeded，synthetic 空节点），并使用最小权限 ServiceAccount `hnb-node-manager` 轮换 target credential。Portal NodeList 已接入 cordon/uncordon/drain typed Intent、STALE 确认与 Operation 轮询；前端 typecheck/build 通过；Playwright cluster-management 已覆盖 cordon/uncordon/确认 drain 的 UI 与 Intent 形状，并提供 Operation 详情深链（API 仍为 mock）。双节点 kind 已补 PDB 拒绝、emptyDir、hostPath 三类真实 drain 失败：均返回 409 并恢复节点 schedulable。真实云节点 drain 尚未执行（受 stateful/emptyDir/PDB 与无 disposable worker 限制）。已修复 Shell 插件路由未注入 router 导致 `/resource/operations/:id` 直达 404，以及 OperationDetail 在 `allowedActions=null` 时崩溃、状态/类型标签键错误。真实后端 Playwright 已通过 BFF/platform-api 提交 synthetic 节点 drain（`383897e0…` pending_approval → UI 批准 → succeeded），并使用最小权限 SA 完成 live Operation；真实 add/remove/replace/upgrade 仍未实现。
+  - 2026-11-15 partial：`ManageNode` 已贯通 platform-api planner → apiserver BFF/IAM → provider `node-manage`；cordon/uncordon 在云集群完成 live Operation（`eec9d668…` succeeded、`703a3073…` succeeded，节点调度性已恢复）；drain 已实现 policy/v1 eviction、DaemonSet/static 跳过、unmanaged/emptyDir/hostPath fail-closed、PDB 失败回滚；双节点 kind 上完成 provider live drain（evictedPods=1、skippedPods=2）；云集群完成完整 BFF/Operation drain（`d366bbcf…`/`8e8c8329…` succeeded，synthetic 空节点），并使用最小权限 ServiceAccount `hnb-node-manager` 轮换 target credential。Portal NodeList 已接入 cordon/uncordon/drain typed Intent、STALE 确认与 Operation 轮询；前端 typecheck/build 通过；Playwright cluster-management 已覆盖 cordon/uncordon/确认 drain 的 UI 与 Intent 形状，并提供 Operation 详情深链（API 仍为 mock）。双节点 kind 已补 PDB 拒绝、emptyDir、hostPath 三类真实 drain 失败：均返回 409 并恢复节点 schedulable。真实云节点 drain 尚未执行（受 stateful/emptyDir/PDB 与无 disposable worker 限制）。已修复 Shell 插件路由未注入 router 导致 `/resource/operations/:id` 直达 404，以及 OperationDetail 在 `allowedActions=null` 时崩溃、状态/类型标签键错误。真实后端 Playwright 已通过 BFF/platform-api 提交 synthetic 节点 drain（`383897e0…` pending_approval → UI 批准 → succeeded），并使用最小权限 SA 完成 live Operation；真实 add/remove/replace/upgrade 仍未实现；云上真实 control-plane 的 cordon/uncordon 审批闭环已完成（`6157d8b6…`、`1d2081ba…`）。
 - [ ] 5.4 [PLC-005] 实现 remove/replace，覆盖 workload 迁移、PV/PVC 依赖、审计和半删除保护。
   - 2026-11-15 partial：已实现 remove/replace code slice。remove：`ManageNode` 接受 `remove` + `nodeUID` + `sshSecretRef`；provider 强制节点已 cordoned/drained、UID 匹配、无普通 Pod，先 SSH `kubeadm reset`/停止 kubelet，再按 UID 删除 Node，并检测重新注册的半删除。replace：先通过 AddNodes 加入 replacement 并完成 Ready 验收，再 remove 旧节点；AddNodes 失败不删除旧节点，remove 失败保留新节点和旧节点并返回失败。`pkg/provision.RemoveNode`、provider replace/remove 及 API 校验单测通过；replace 已覆盖 AddNodes 失败保留旧节点、remove 失败保留新旧节点、UID 不匹配拒绝。Portal 已增加 remove/replace 受控抽屉（nodeUID、SSH key、replacement、drain 风险提示），Playwright mock 覆盖 remove 和 replace 的 intent、nodeUID、replacement 与 SSH SecretReference，cluster-management E2E 19 项通过；真实 SSH 节点演练尚未实现。
 - [ ] 5.5 [PLC-005] 实现 OS/Kubernetes 滚动升级；校验版本 patch、节点批次、失败暂停和回滚。
 - [ ] 5.6 [PLC-005] 节点详情接入真实磁盘/网卡/Pod/容量数据，移除 fixture 默认路径。
+  - 2026-11-15 partial：节点详情基础数据已改为真实节点 Read Model。BFF 节点列表补齐 `createdAt`，从 `runtime_target_nodes.capacity` 暴露 `cpuMillis`/`memoryBytes`，并从 labels 回退 control-plane 角色、OS 与架构；NodeDetail 页面映射真实状态、创建时间、CPU/内存、OS、架构与 kubelet，不再使用 fixture 或占位值。云上 `host-cluster` / `10-60-131-187` 验证为 control-plane、2 核、3.72 GiB、linux、amd64、v1.36.6。节点 IP 和内核已通过 cluster-agent live proxy 补齐（`/api/v1/proxy` + tunnel-server headless fanout），云上验证为 `10.60.131.187`、Ubuntu 24.04 LTS、kernel `6.8.0-138-generic`。磁盘/网卡仍需 host inventory；实时 Pod 已接入 tunnel proxy，生产模式显示容器组页签，磁盘/网卡/监控仍隐藏，不展示假数据。真实后端 Playwright `web/e2e/real-node-pods.spec.ts` 已在云集群验证 43 个 Pod、10 行首页、名称搜索、翻页和 YAML 弹窗。证据见 `docs/acceptance/reports/20261115-g3-node-detail-and-real-approval.md`。
 - [ ] 5.7 [PLC-005] Playwright 在真实后端执行 add/drain/remove/upgrade，不使用 mock。
-  - 2026-11-15 partial：`web/e2e/real-node-approval.spec.ts` 已通过 `REAL_BACKEND=1` 对真实 cloud BFF 运行：登录真实 Console、打开 `/resource/operations/:id`、点击「批准」、轮询真实 API、刷新后断言成功；Operation `383897e0-2f02-4718-a89e-f5cc2983d605` 为 synthetic 节点 drain，状态 `pending_approval → succeeded`。add/remove/upgrade 真实后端 Playwright 仍缺失；测试默认 skip，需必须的 `HNB_ADMIN_PASSWORD`、`REAL_OPERATION_ID` 和真实 API。
+  - 2026-11-15 partial：`web/e2e/real-node-approval.spec.ts` 已通过 `REAL_BACKEND=1` 对真实 cloud BFF 运行：登录真实 Console、打开 `/resource/operations/:id`、点击「批准」、轮询真实 API、刷新后断言成功。已完成 synthetic 节点 drain（`383897e0…`）、真实 control-plane cordon（`6157d8b6…`，节点 unschedulable=true）和 uncordon（`1d2081ba…`，恢复 schedulable）的 `pending_approval → succeeded` 审批闭环。add/remove/replace/upgrade 真实后端 Playwright 仍缺失；测试默认 skip，需要 `HNB_ADMIN_PASSWORD`、`REAL_OPERATION_ID` 和真实 API。
 - [ ] 5.8 [PLC-006] 实现 EdgeGroup 创建、批量 enrollment/re-enrollment 和旧 generation fencing。
 - [ ] 5.9 [PLC-006] 实现断连重连、离线缓存策略和退役；验证不删除审计事实。
 - [ ] 5.10 [PLC-006] 生产 edge 使用受信 TLS、非 root agent、最小 RBAC；移除 hostNetwork/host-local forward。
@@ -91,12 +92,22 @@
 
 ## 6. G4 网络与存储生命周期
 
+**G4 执行状态（2026-11-16）：** GatewayClass/Gateway/HTTPRoute/NetworkPolicy 已完成真实只读 BFF、live 诊断和 Portal 页签；创建/更新/回滚、NetworkPolicy apply/preview、CNI/DNS/TLS 生命周期仍未实现。证据见 `docs/acceptance/reports/20261116-g4-network-inventory.md`。
+
 - [ ] 6.1 [PLC-007] 实现 CNI 安装/升级真实 BFF/Provider 路径和 conformance。
 - [ ] 6.2 [PLC-007] 实现 Gateway/HTTPRoute 创建/更新/回滚，校验 accepted GatewayClass 和受信证书。
+  - 2026-11-16 partial：已通过 apiserver live inventory BFF 读取真实 GatewayClass/Gateway/HTTPRoute，校验 Accepted/Programmed/ResolvedRefs；创建/更新/回滚与证书校验尚未接入 Provider。证据 `docs/acceptance/reports/20261116-g4-network-inventory.md`。
+  - 2026-11-16 code slice：Provider 新增 `gateway` 生命周期 action（`Gateway`/`HTTPRoute` apply/update/delete/rollback），校验 accepted GatewayClass、HTTPS 证书 Secret 的 key pair/有效期、父 Gateway/listener、后端 Service/port，并保存单步回滚 revision。platform-api 新增 `ApplyGateway`/`DeleteGateway`/`RollbackGateway`/`ApplyHTTPRoute`/`DeleteHTTPRoute`/`RollbackHTTPRoute` Intent 与 compatibility `gateway` action；apiserver BFF 与 Portal「网关与策略」已接入 RuntimeIntent 审批。Provider/BFF/platform/前端单测与 typecheck 通过；尚未部署、未跑真实 Provider Operation/E2E，证书 CA 信任链与跨命名空间 ReferenceGrant 未实现，因此仍为 partial。
 - [ ] 6.3 [PLC-007] 实现 NetworkPolicy/ClusterwidePolicy 应用/删除/预览和拒绝越权策略。
+  - 2026-11-16 partial：已读取真实 NetworkPolicy，并在目标无策略时返回 `NO_NETWORK_POLICY`；新增 preview 对无命名空间 peer 返回 `OVERBROAD_POLICY` 422。`ApplyNetworkPolicy` / `DeleteNetworkPolicy` 已贯通 BFF → platform-api planner → Operation → runtime-target lifecycle provider，云上 apply `12c13068…`/`5f732ad7…`、delete `436b5029…`/`712a752b…` 均 succeeded，删除后 GET 404；apply/delete 强制 managed-by 与 expectedUID。Portal 创建/更新/删除/单步回滚已切换到 preview → Intent → Operation 审批；真实后端 Playwright 全链路 1 passed（create `b9133350…`、update `d09f74ea…`、rollback `6e9cc8d7…`、delete `410c350a…`）。单步回滚通过前序 spec annotation 实现；ClusterwidePolicy/任意版本历史/manifest diff/证书仍未实现。证据见 `docs/acceptance/reports/20261116-g4-network-policy-lifecycle.md`。
 - [ ] 6.4 [PLC-007] 实现 DNS/TLS 配置和入口诊断，返回真实解析、证书、路由和后端状态。
+  - 2026-11-16 partial：BFF 已返回真实 Gateway/HTTPRoute condition 和诊断，但 DNS/TLS 解析、证书和后端探测仍未实现。
+  - 2026-11-16 code slice：BFF 网络 inventory 新增 HTTPS listener 证书诊断：读取 `certificateRef` Secret，校验 `tls.crt`/`tls.key`、key pair、有效期和 listener hostname，并返回每个 listener 的证书 subject/DNS names/有效期/状态；缺失、非法、过期、hostname 不匹配分别产生稳定诊断码。DNS 解析、CA 信任链和后端探测仍未实现。
 - [ ] 6.5 [PLC-007] 启用真实网络页面；未实现动作返回 `UNSUPPORTED`，移除 fixture 数据。
+  - 2026-11-16 partial：网络页新增 `网关与策略` 真实页签，无 fixture；仍受 `VITE_FEATURE_RESOURCE_NETWORK=true` 控制，未实现动作未暴露为成功。
 - [ ] 6.6 [PLC-007] Playwright 执行网络全链路，不使用 mock；记录失败回滚。
+  - 2026-11-16 partial：`web/e2e/real-network-inventory.spec.ts` 在真实云目标验证 1 个 accepted GatewayClass、1 个 Programmed Gateway、3 个 ready HTTPRoute 和无 NetworkPolicy 诊断；`web/e2e/real-network-policy-ui.spec.ts` 完成 Portal preview → create/update/rollback/delete Intent → 审批 → 列表全链路（1 passed）。尚无失败补偿 E2E。
+  - 2026-11-16 code slice：新增 `web/e2e/real-gateway-lifecycle.spec.ts`，覆盖 Gateway create/update/rollback/delete、HTTPRoute create/delete、Portal 提交 → Operation 审批 → 列表校验；默认 skip，待部署后以 `REAL_BACKEND=1` 执行。尚无失败补偿 E2E。
 - [ ] 6.7 [PLC-008] 实现 StorageClass 供给/绑定/同步/解绑，校验 StorageClass UID/版本和 target ownership。
 - [ ] 6.8 [PLC-008] 实现 PVC 创建/扩容，校验 allowVolumeExpansion、版本和失败保留原容量。
 - [ ] 6.9 [PLC-008] 实现快照/克隆/快照恢复，校验快照 UID、PVC/卷依赖和恢复后读写。

@@ -171,6 +171,9 @@ func TestClusterActionMappings(t *testing.T) {
 		{kind: "AddNodesRuntimeTarget", want: ActionUpdate},
 		{kind: "ManageNode", want: ActionUpdate},
 		{kind: "DeleteRuntimeTarget", want: ActionDelete},
+		{kind: "ApplyNetworkPolicy", want: ActionUpdate},
+		{kind: "RollbackNetworkPolicy", want: ActionUpdate},
+		{kind: "DeleteNetworkPolicy", want: ActionDelete},
 	}
 	for _, test := range tests {
 		t.Run(test.kind, func(t *testing.T) {
