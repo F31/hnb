@@ -48,3 +48,13 @@ HNB_PROMETHEUS_URL=https://metrics-query.example.internal
 核心页依赖 `machine_cpu_cores`、`node_cpu_seconds_total`、`node_memory_MemTotal_bytes`、`node_memory_MemAvailable_bytes`、`kube_node_status_allocatable`、`kube_node_spec_unschedulable`、`kube_namespace_labels` 和 `ALERTS`。GPU 卡片在存在 DCGM Exporter 时读取 `DCGM_FI_DEV_GPU_UTIL` 与 `DCGM_FI_DEV_FB_*`；没有 GPU 指标时可为空序列。
 
 Agent 心跳、连接状态、能力快照和操作事件仍由 HNB cluster-agent 上报到 RuntimeTarget Read Model，不与 Prometheus 时序数据混用。Kubernetes Metrics API 仅适合短时 CPU/内存兜底，不承担趋势、告警与跨集群容量分析。
+
+## Certificate expiry exporter
+
+Cluster-agent exposes `hnb_tls_certificate_expiry_timestamp_seconds` on its
+metrics port (default `9108`). The exporter follows Gateway HTTPS listener
+`certificateRefs` to `kubernetes.io/tls` Secrets and emits `NotAfter` timestamps
+for valid certificates. Prometheus must scrape the pod metrics port and
+remote-write to the central backend. Missing Gateway API, Secret, or invalid
+PEM yields no sample; the SLO dashboard shows `Unknown` instead of inventing a
+certificate state.

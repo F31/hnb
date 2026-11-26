@@ -45,8 +45,11 @@ onMounted(async () => {
         <dl>
           <dt>{{ t('dashboard.slo.active') }}</dt><dd>{{ report.operations.active }}</dd>
           <dt>{{ t('dashboard.slo.stalled') }}</dt><dd>{{ report.operations.stalled }}</dd>
+          <dt>{{ t('dashboard.slo.currentCompliance') }}</dt>
+          <dd>{{ report.operations.compliancePercent === undefined ? t('dashboard.slo.unknown') : `${report.operations.compliancePercent}%` }}</dd>
           <dt>{{ t('dashboard.slo.errorBudget') }}</dt>
-          <dd>{{ report.operations.errorBudgetPercent === undefined ? t('dashboard.slo.unknown') : `${report.operations.errorBudgetPercent}%` }}</dd>
+          <dd>{{ report.operations.rollingErrorBudgetPercent === undefined ? t('dashboard.slo.unknown') : `${report.operations.rollingErrorBudgetPercent}%` }}</dd>
+          <dt>{{ t('dashboard.slo.samples') }}</dt><dd>{{ report.operations.rollingSamples }}</dd>
           <dt>{{ t('dashboard.slo.threshold') }}</dt><dd>{{ report.operations.threshold }}</dd>
         </dl>
       </article>

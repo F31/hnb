@@ -98,6 +98,7 @@ func main() {
 
 	go reconciler.Start(ctx)
 	go newNotificationDispatcher(db, cfg.NotificationInterval).Run(ctx)
+	go newSLOSnapshotter(db, cfg.SLOSnapshotInterval).Run(ctx)
 
 	log.Printf("alert-manager listening on %s", cfg.ListenAddr)
 	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {

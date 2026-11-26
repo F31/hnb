@@ -31,6 +31,8 @@ func TestSLOHandlerAggregatesOperationCapacityAndCertificateState(t *testing.T) 
 	defer prom.Close()
 	mock.ExpectQuery("FROM operations o").WithArgs("tenant-a").WillReturnRows(
 		sqlmock.NewRows([]string{"count", "stalled", "threshold"}).AddRow(4, 1, "30m"))
+	mock.ExpectQuery("FROM slo_snapshots").WithArgs("tenant-a").WillReturnRows(
+		sqlmock.NewRows([]string{"samples", "average", "last"}).AddRow(3, 75.5, time.Now()))
 	mock.ExpectQuery("FROM runtime_target_storage_inventory").WithArgs("tenant-a").WillReturnRows(
 		sqlmock.NewRows([]string{"targets", "known", "not_reported", "stale", "observed"}).AddRow(2, 5, 0, 0, time.Now()))
 	h := NewSLOHandler(db, prom.URL)
@@ -50,6 +52,9 @@ func TestSLOHandlerAggregatesOperationCapacityAndCertificateState(t *testing.T) 
 	got := envelope.Data
 	if got.Operations.Status != "Degraded" || got.Operations.CompliancePercent == nil || *got.Operations.CompliancePercent != 75 {
 		t.Fatalf("operations = %+v", got.Operations)
+	}
+	if got.Operations.RollingSamples != 3 || got.Operations.RollingErrorBudgetPercent == nil || *got.Operations.RollingErrorBudgetPercent != 75.5 {
+		t.Fatalf("rolling operations = %+v", got.Operations)
 	}
 	if got.Capacity.Status != "Healthy" {
 		t.Fatalf("capacity = %+v", got.Capacity)

@@ -22,7 +22,7 @@ describe('SLO dashboard', () => {
   it('renders Unknown instead of inventing evidence when the backend is unavailable', async () => {
     setDashboardApiClient({ get: vi.fn().mockResolvedValue({ data: {
       schemaVersion: 'hnb.slo/v1', generatedAt: '2026-11-24T00:00:00Z',
-      operations: { status: 'Unknown', active: 0, stalled: 0, threshold: '30m', source: 'operations' },
+      operations: { status: 'Unknown', active: 0, stalled: 0, threshold: '30m', source: 'operations', rollingErrorBudgetPercent: 75.5, rollingSamples: 3, rollingWindowDays: 30 },
       capacity: { status: 'Unknown', targets: 0, knownCapacity: 0, notReported: 0, source: 'storage' },
       certificates: { status: 'Unknown', source: 'prometheus' },
     } }) } as unknown as ApiClient)
@@ -30,7 +30,8 @@ describe('SLO dashboard', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('SLO 仪表盘')
     expect(wrapper.text()).toContain('Unknown')
-    expect(wrapper.text()).toContain('错误预算')
+    expect(wrapper.text()).toContain('错误预算（30 天）')
+    expect(wrapper.text()).toContain('75.5%')
   })
 
   it('shows the API error without fabricating health', async () => {

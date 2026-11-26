@@ -8,6 +8,10 @@ export interface OperationSLO {
   errorBudgetPercent?: number
   threshold: string
   source: string
+  rollingErrorBudgetPercent?: number
+  rollingSamples: number
+  rollingWindowDays: number
+  lastSnapshotAt?: string
 }
 
 export interface CapacitySLO {

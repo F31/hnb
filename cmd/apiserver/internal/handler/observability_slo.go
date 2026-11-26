@@ -32,13 +32,17 @@ func NewSLOHandler(db *sql.DB, prometheusURL string) *SLOHandler {
 }
 
 type operationSLO struct {
-	Status             string   `json:"status"`
-	Active             int      `json:"active"`
-	Stalled            int      `json:"stalled"`
-	CompliancePercent  *float64 `json:"compliancePercent,omitempty"`
-	ErrorBudgetPercent *float64 `json:"errorBudgetPercent,omitempty"`
-	Threshold          string   `json:"threshold"`
-	Source             string   `json:"source"`
+	Status                    string     `json:"status"`
+	Active                    int        `json:"active"`
+	Stalled                   int        `json:"stalled"`
+	CompliancePercent         *float64   `json:"compliancePercent,omitempty"`
+	ErrorBudgetPercent        *float64   `json:"errorBudgetPercent,omitempty"`
+	Threshold                 string     `json:"threshold"`
+	Source                    string     `json:"source"`
+	RollingErrorBudgetPercent *float64   `json:"rollingErrorBudgetPercent,omitempty"`
+	RollingSamples            int        `json:"rollingSamples"`
+	RollingWindowDays         int        `json:"rollingWindowDays"`
+	LastSnapshotAt            *time.Time `json:"lastSnapshotAt,omitempty"`
 }
 
 type capacitySLO struct {
@@ -79,6 +83,7 @@ func (h *SLOHandler) Get(w http.ResponseWriter, r *http.Request) {
 		Certificates: certificateSLO{Status: "Unknown", Source: "prometheus:hnb_tls_certificate_expiry_timestamp_seconds"},
 	}
 	out.Operations = h.operationSLO(r.Context(), trusted.TenantID)
+	out.Operations = h.rollingOperationSLO(r.Context(), trusted.TenantID, out.Operations)
 	out.Capacity = h.capacitySLO(r.Context(), trusted.TenantID)
 	out.Certificates = h.certificateSLO(r.Context(), trusted.TenantID, now)
 	response.Success(w, out)
@@ -112,6 +117,33 @@ func (h *SLOHandler) operationSLO(ctx context.Context, tenantID string) operatio
 		out.Status = "Degraded"
 	} else {
 		out.Status = "Healthy"
+	}
+	return out
+}
+
+func (h *SLOHandler) rollingOperationSLO(ctx context.Context, tenantID string, out operationSLO) operationSLO {
+	out.RollingWindowDays = 30
+	if h.db == nil {
+		return out
+	}
+	var samples int
+	var avg sql.NullFloat64
+	var last sql.NullTime
+	err := h.db.QueryRowContext(ctx, `
+		SELECT count(*), avg(compliance_percent)::float8, max(captured_at)
+		FROM slo_snapshots
+		WHERE tenant_id=$1 AND captured_at >= now() - interval '30 days'`, tenantID).Scan(&samples, &avg, &last)
+	if err != nil {
+		return out
+	}
+	out.RollingSamples = samples
+	if samples > 0 && avg.Valid {
+		value := math.Round(avg.Float64*100) / 100
+		out.RollingErrorBudgetPercent = &value
+	}
+	if last.Valid {
+		value := last.Time.UTC()
+		out.LastSnapshotAt = &value
 	}
 	return out
 }

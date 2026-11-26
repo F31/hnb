@@ -14,6 +14,12 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: {{ .Chart.Name }}
+      {{- if .Values.metrics.enabled }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.metrics.port | quote }}
+        prometheus.io/path: "/metrics"
+      {{- end }}
     spec:
       securityContext:
         runAsNonRoot: true
@@ -118,9 +124,17 @@ spec:
               value: /etc/hnb/observer-token/token
             {{- end }}
             {{- end }}
+            {{- if .Values.metrics.enabled }}
+            - name: METRICS_LISTEN_ADDR
+              value: ":{{ .Values.metrics.port }}"
+            {{- end }}
           ports:
             - containerPort: 8080
               name: http
+            {{- if .Values.metrics.enabled }}
+            - containerPort: {{ .Values.metrics.port }}
+              name: metrics
+            {{- end }}
           volumeMounts:
 {{- include "cluster-agent.natsAccountMounts" (dict "root" $ "component" .Values.nats) | nindent 12 }}
 {{- if and .Values.onboarding.enabled .Values.onboarding.existingTokenSecret }}

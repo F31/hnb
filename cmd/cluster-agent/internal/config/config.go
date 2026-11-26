@@ -25,6 +25,7 @@ type Config struct {
 	ObserverStateFile    string
 	ObserverGeneration   int64
 	ObservationInterval  time.Duration
+	MetricsListenAddr    string
 
 	EnrollmentSecretFile  string
 	AgentSessionFile      string
@@ -52,6 +53,7 @@ func Load() (*Config, error) {
 	flag.StringVar(&cfg.ObserverStateFile, "observer-state-file", os.Getenv("OBSERVER_STATE_FILE"), "Durable observer generation/sequence file")
 	flag.Int64Var(&cfg.ObserverGeneration, "observer-generation", envOrDefaultInt64("OBSERVER_GENERATION", 1), "Initial observer generation")
 	flag.DurationVar(&cfg.ObservationInterval, "observation-interval", envOrDefaultDuration("OBSERVATION_INTERVAL", 60*time.Second), "Observation report interval")
+	flag.StringVar(&cfg.MetricsListenAddr, "metrics-listen", os.Getenv("METRICS_LISTEN_ADDR"), "Prometheus metrics listen address (empty disables)")
 	flag.StringVar(&cfg.EnrollmentSecretFile, "enrollment-secret-file", os.Getenv("AGENT_ENROLLMENT_SECRET_FILE"), "Single-use enrollment secret file")
 	flag.StringVar(&cfg.AgentSessionFile, "agent-session-file", os.Getenv("AGENT_SESSION_FILE"), "Private file for the renewable agent session (restart recovery)")
 	flag.StringVar(&cfg.ExchangeURL, "exchange-url", os.Getenv("AGENT_EXCHANGE_URL"), "Platform base URL for enrollment exchange and session renewal")

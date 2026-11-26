@@ -8,9 +8,15 @@ healthy-looking result when evidence is missing.
 
 | Panel | Source | Unknown rule |
 |---|---|---|
-| Operation SLO | `operations` + `operation_slo_config` | No active Operation, DB unavailable, or query failure |
+| Operation SLO (current) | `operations` + `operation_slo_config` | No active Operation, DB unavailable, or query failure |
+| Operation error budget (30d) | alert-manager `slo_snapshots` | Fewer than one snapshot in the 30-day window or query failure |
 | Storage capacity | `runtime_target_storage_inventory` | No target inventory, no known CSI capacity, or any stale inventory |
 | Certificate expiry | Prometheus `hnb_tls_certificate_expiry_timestamp_seconds` | Prometheus unconfigured, query failure, empty result, or invalid sample |
+
+Certificate metrics are exported by `cluster-agent` from Gateway TLS Secret
+certificate refs (`tls.crt`), not invented by the dashboard. Prometheus must
+scrape the agent metrics port (default `9108`) and remote-write to the central
+query backend.
 
 `Unknown` is an evidence state, not a zero value. Do not translate it to
 `Healthy`, `0`, or `100%`.
@@ -30,7 +36,9 @@ healthy-looking result when evidence is missing.
    step/provider error as incident evidence.
 
 Threshold changes belong in `operation_slo_config`; the dashboard uses a `30m`
-fallback only when a type has no configured threshold.
+fallback only when a type has no configured threshold. The alert-manager samples
+tenant operation counts every `SLO_SNAPSHOT_INTERVAL` (default 5m) into
+`slo_snapshots`; the dashboard shows the 30-day average only when samples exist.
 
 ## Storage capacity
 
@@ -45,7 +53,7 @@ fallback only when a type has no configured threshold.
 ## Certificate expiry
 
 1. Confirm the Prometheus sample exists and its timestamp is plausible.
-2. Inspect the Gateway HTTPS listener and referenced `kubernetes.io/tls` Secret.
+2. Inspect the Gateway HTTPS listener and referenced `kubernetes.io/tls` Secret; the exporter only emits metrics for valid referenced certificates.
 3. A certificate that is expired or not yet valid must be treated as an outage,
    not a warning.
 4. Rotate through the approved Secret/certificate operation, then re-check the
@@ -67,4 +75,5 @@ fallback only when a type has no configured threshold.
   recorded yet.
 - Certificate expiry depends on the metric exporter; without it the panel stays
   `Unknown`.
-- Operation SLO is a live state view, not historical error-budget accounting.
+- Rolling error budget needs 30 days of `slo_snapshots`; a new installation shows
+  `Unknown` until samples accumulate.

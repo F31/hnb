@@ -141,6 +141,8 @@
   - 仍未实现：邮件/SMS worker、Alertmanager silence 同步、Alertmanager 部署与 72h 演练。
 - [ ] 7.5 [PLC-009] 发布 SLO dashboard：错误预算、容量、证书到期；后端不可用显示 `Unknown`。
   - 2026-11-24 code slice：新增 `GET /api/v1/observability/slo` 与 Portal `/observability/slo`；Operation SLO 聚合活动/滞留数与 error budget，容量聚合 target/known/not-reported/stale，证书从 `hnb_tls_certificate_expiry_timestamp_seconds` 读取；DB/Prometheus 缺失或失败均返回 `Unknown`，不伪造健康值。
+  - 2026-11-24 code slice：新增 migration `111_slo_snapshots` 与 alert-manager 每 5 分钟 SLO 采样器，按租户记录 active/stalled/compliance；SLO API 增加 30 天滚动 error budget、样本数和最后快照时间，样本不足时保持缺失而不推算。
+  - 2026-11-24 code slice：cluster-agent 新增证书 exporter：跟随 Gateway HTTPS `certificateRefs` 读取 `kubernetes.io/tls` Secret，解析 `tls.crt` 并输出 `hnb_tls_certificate_expiry_timestamp_seconds`；Chart 暴露 metrics 端口/annotation，默认 9108，RBAC 复用现有 Gateway/Secret 只读权限。
   - 2026-11-24 docs slice：新增 `docs/runbooks/slo-capacity-certificate.md`，覆盖 Operation 滞留、容量未上报、证书过期/轮换和升级路径。
 
 - [ ] 7.6 [PLC-009] 编写安装、升级、回滚、节点替换、Harbor 故障、离线补包、整组恢复 runbook。

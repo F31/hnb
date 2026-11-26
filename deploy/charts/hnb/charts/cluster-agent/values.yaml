@@ -6,6 +6,9 @@ serviceAccount:
   executorName: ""
 rbac:
   create: true
+metrics:
+  enabled: true
+  port: 9108
 image:
   repository: hnb/{{ .Chart.Name }}
   digest: ""
