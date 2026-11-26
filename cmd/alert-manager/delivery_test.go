@@ -49,3 +49,14 @@ func TestDeliverWebhookClassifiesResponses(t *testing.T) {
 		t.Fatal("webhook destination was not masked to host")
 	}
 }
+
+func TestWebhookTransportRejectsLoopbackAndLinkLocal(t *testing.T) {
+	for _, address := range []string{"127.0.0.1:80", "[::1]:443", "169.254.169.254:80"} {
+		if err := validateOutboundAddress(address); err == nil {
+			t.Fatalf("unsafe address accepted: %s", address)
+		}
+	}
+	if err := validateOutboundAddress("8.8.8.8:443"); err != nil {
+		t.Fatalf("public address rejected: %v", err)
+	}
+}

@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -25,7 +27,7 @@ type notificationDispatcher struct {
 }
 
 func newNotificationDispatcher(db *sql.DB, interval time.Duration) *notificationDispatcher {
-	return &notificationDispatcher{db: db, client: &http.Client{Timeout: 10 * time.Second}, interval: interval}
+	return &notificationDispatcher{db: db, client: newWebhookClient(), interval: interval}
 }
 
 func (d *notificationDispatcher) Run(ctx context.Context) {
@@ -199,6 +201,38 @@ func notificationRetryDelay(attempt int) time.Duration {
 		}
 	}
 	return delay
+}
+
+func newWebhookClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+		return validateOutboundAddress(address)
+	}}
+	transport.DialContext = dialer.DialContext
+	return &http.Client{
+		Timeout: 10 * time.Second, Transport: transport,
+		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return fmt.Errorf("too many webhook redirects")
+			}
+			return nil
+		},
+	}
+}
+
+func validateOutboundAddress(address string) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return fmt.Errorf("webhook resolved to an invalid address")
+	}
+	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+		return fmt.Errorf("webhook destination %s is not permitted", ip)
+	}
+	return nil
 }
 
 func deliverWebhook(ctx context.Context, client *http.Client, configRef string, body []byte) (string, int, error) {

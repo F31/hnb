@@ -136,9 +136,17 @@
   - 2026-11-24 code slice：新增通知策略匹配：按租户/contact group 读取 `notification_policies`，支持精确/正则 matchers、project>tenant>global 优先级；firing/resolved 事件按 policy channels 写入 `notification_jobs`，稳定 idempotency key 去重，recovery 受 `recovery_notification` 控制。
   - 2026-11-24 code slice：`alert-manager` 新增 notification_jobs 轮询投递 worker：portal 直接完成，webhook 从 `notification_channels.config_ref` 解析 http(s) URL 并 POST；创建 `delivery_records`/`delivery_attempts`，2xx 成功，429/5xx 标记 transient，其他 4xx permanent；限制仅处理 portal/webhook，email/sms 留待专用 worker。
   - 2026-11-24 code slice：notification worker 增加失败重试：transient 按 30s 起指数退避、封顶 30m、最多 5 次；复用单条 delivery record 并记录 attempts；耗尽后 job/delivery 置 failed。
-  - 仍未实现：邮件/SMS worker、Webhook SSRF 策略、Alertmanager 部署与 72h 演练。
+  - 2026-11-24 code slice：Webhook SSRF 防护：禁止 loopback、unspecified、link-local（含云元数据地址），在实际拨号地址校验，限制最多 3 次重定向。
+  - 2026-11-24 code slice：通知抑制联动：写入静默时使用合法 matchers 数组，通知入队前检查 active silence，命中则跳过 notification_jobs。
+  - 仍未实现：邮件/SMS worker、Alertmanager silence 同步、Alertmanager 部署与 72h 演练。
 - [ ] 7.5 [PLC-009] 发布 SLO dashboard：错误预算、容量、证书到期；后端不可用显示 `Unknown`。
+  - 2026-11-24 code slice：新增 `GET /api/v1/observability/slo` 与 Portal `/observability/slo`；Operation SLO 聚合活动/滞留数与 error budget，容量聚合 target/known/not-reported/stale，证书从 `hnb_tls_certificate_expiry_timestamp_seconds` 读取；DB/Prometheus 缺失或失败均返回 `Unknown`，不伪造健康值。
+  - 2026-11-24 docs slice：新增 `docs/runbooks/slo-capacity-certificate.md`，覆盖 Operation 滞留、容量未上报、证书过期/轮换和升级路径。
+
 - [ ] 7.6 [PLC-009] 编写安装、升级、回滚、节点替换、Harbor 故障、离线补包、整组恢复 runbook。
+  - 2026-11-24 docs slice：新增 `docs/runbooks/production-lifecycle.md` 与索引，覆盖安装、升级、回滚、节点替换、Harbor 故障、离线补包、整组恢复、证据清单；明确 draft/未演练边界。
+  - 仍未完成：上述场景的真实演练证据与独立实施者验证。
+
 - [ ] 7.7 [PLC-009] 实现脱敏 collect，覆盖身份续期、积压、依赖、观测水位；凭据/私钥/客户数据负向测试。
 - [ ] 7.8 [PLC-009] 执行 72h 长稳和故障演练，记录告警可定位、误报/漏报和人工步骤。
 

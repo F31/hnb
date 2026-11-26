@@ -63,6 +63,7 @@ func NewWithCapabilities(db *sql.DB, ts *tunnel.TunnelServer, authMW *middleware
 	resourceClusterH.ConfigureDelegation(delegationSigner)
 	agentOnboardingH := handler.NewAgentOnboardingHandler(db, agentTunnelSigner, publicBaseURL, agentImage)
 	monitoringH := handler.NewClusterMonitoringHandler(db, os.Getenv("HNB_PROMETHEUS_URL"))
+	sloH := handler.NewSLOHandler(db, os.Getenv("HNB_PROMETHEUS_URL"))
 	extensionH := handler.NewExtensionHandler(db)
 	navigationH := handler.NewNavigationHandler(navinfra.NewCapabilityWrappingRepository(navinfra.NewPostgresRepository(db), caps.Snapshot()))
 	schemaH := handler.NewSchemaHandlerWithService(schemaapp.NewService(schemaapp.NewPostgresRepository(db)))
@@ -168,6 +169,7 @@ func NewWithCapabilities(db *sql.DB, ts *tunnel.TunnelServer, authMW *middleware
 		"resources.clusters.agentOnboarding":      readGate(agentOnboardingH.AgentOnboarding),
 		"resources.clusters.monitoring.summary":   readGate(monitoringH.Summary),
 		"resources.clusters.monitoring.metrics":   readGate(monitoringH.Metrics),
+		"observability.slo":                       readGate(sloH.Get),
 		"runtime-intents.submit":                  writeGate(providerGate(resourceClusterH.SubmitRuntimeIntent)),
 		"runtime-intents.batchDelete":             writeGate(providerGate(resourceClusterH.SubmitRuntimeIntentBatch)),
 		"secrets.register":                        writeGate(providerGate(resourceClusterH.RegisterSecret)),
@@ -333,6 +335,7 @@ func NewWithCapabilities(db *sql.DB, ts *tunnel.TunnelServer, authMW *middleware
 	coreMux.HandleFunc("POST /api/v1/resources/clusters/{id}/network-policies:preview", coreHandlers["resources.clusters.networkPolicyPreview"])
 	coreMux.HandleFunc("GET /api/v1/resources/clusters/{id}/monitoring/summary", coreHandlers["resources.clusters.monitoring.summary"])
 	coreMux.HandleFunc("GET /api/v1/resources/clusters/{id}/monitoring/metrics", coreHandlers["resources.clusters.monitoring.metrics"])
+	coreMux.HandleFunc("GET /api/v1/observability/slo", coreHandlers["observability.slo"])
 	coreMux.HandleFunc("PATCH /api/v1/resources/clusters/{id}/description", coreHandlers["resources.clusters.updateDescription"])
 	coreMux.HandleFunc("POST /api/v1/resources/clusters/{id}/kubeconfig:download", coreHandlers["resources.clusters.downloadKubeconfig"])
 	coreMux.HandleFunc("POST /api/v1/resources/clusters/{id}/agent-onboarding", coreHandlers["resources.clusters.agentOnboarding"])

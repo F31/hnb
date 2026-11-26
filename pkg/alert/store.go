@@ -137,6 +137,18 @@ func (s *AlertDBStore) EnqueueNotificationJobs(ctx context.Context, event *Alert
 	if event.Labels["tenant_id"] == "" || event.Status == StatusSilenced {
 		return nil
 	}
+	labels := make(map[string]string, len(event.Labels)+1)
+	for key, value := range event.Labels {
+		labels[key] = value
+	}
+	labels["alert_id"] = event.ID
+	silenced, err := s.activeSilenceMatches(ctx, event.Labels["tenant_id"], labels)
+	if err != nil {
+		return err
+	}
+	if silenced {
+		return nil
+	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.id, p.tenant_scope, p.matchers, p.contact_group_id, p.channels, p.recovery_notification
 		FROM notification_policies p JOIN contact_groups cg ON cg.id = p.contact_group_id
@@ -158,7 +170,7 @@ func (s *AlertDBStore) EnqueueNotificationJobs(ctx context.Context, event *Alert
 		if err := json.Unmarshal(channelsJSON, &policy.Channels); err != nil {
 			continue
 		}
-		if policyMatches(policy.Matchers, event.Labels) {
+		if policyMatches(policy.Matchers, labels) {
 			break
 		}
 		policy.ID = ""
@@ -204,6 +216,30 @@ func (s *AlertDBStore) EnqueueNotificationJobs(ctx context.Context, event *Alert
 		}
 	}
 	return tx.Commit()
+}
+
+func (s *AlertDBStore) activeSilenceMatches(ctx context.Context, tenantID string, labels map[string]string) (bool, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT matchers FROM silences
+		WHERE tenant_id=$1 AND status='active' AND starts_at<=now() AND ends_at>now()`, tenantID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return false, err
+		}
+		var matchers []NotificationMatcher
+		if err := json.Unmarshal(raw, &matchers); err != nil {
+			continue
+		}
+		if policyMatches(matchers, labels) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func (s *AlertDBStore) UpdateEvent(event *AlertEvent) error {
@@ -309,7 +345,7 @@ func (s *AlertDBStore) SilenceEvent(ctx context.Context, tenantID, alertID, acto
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return sql.ErrNoRows
 	}
-	matchers, _ := json.Marshal(map[string]string{"alert_id": alertID})
+	matchers, _ := json.Marshal([]map[string]any{{"name": "alert_id", "value": alertID}})
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO silences (tenant_id, matchers, starts_at, ends_at, reason, created_by, status, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, 'active', $3, $3)`, tenantID, matchers, now, endsAt, reason, actor); err != nil {
