@@ -86,9 +86,13 @@
 - [ ] 5.7 [PLC-005] Playwright 在真实后端执行 add/drain/remove/upgrade，不使用 mock。
   - 2026-11-15 partial：`web/e2e/real-node-approval.spec.ts` 已通过 `REAL_BACKEND=1` 对真实 cloud BFF 运行：登录真实 Console、打开 `/resource/operations/:id`、点击「批准」、轮询真实 API、刷新后断言成功。已完成 synthetic 节点 drain（`383897e0…`）、真实 control-plane cordon（`6157d8b6…`，节点 unschedulable=true）和 uncordon（`1d2081ba…`，恢复 schedulable）的 `pending_approval → succeeded` 审批闭环。add/remove/replace/upgrade 真实后端 Playwright 仍缺失；测试默认 skip，需要 `HNB_ADMIN_PASSWORD`、`REAL_OPERATION_ID` 和真实 API。
 - [ ] 5.8 [PLC-006] 实现 EdgeGroup 创建、批量 enrollment/re-enrollment 和旧 generation fencing。
+  - 2026-11-24 code slice：新增 migration `110_edge_groups`（EdgeGroup、成员、generation）、`EdgeGroupHandler` 与 BFF API：create/list/get/set-members/batch-enroll。成员只允许同租户 `edge_runtime` 目标，成员变更递增 generation；批量 enrollment 为每个成员签发一次性 Agent enrollment secret，并返回 generation。旧 generation 的凭据撤销/交换强制仍未实现，因此是基础切片。
 - [ ] 5.9 [PLC-006] 实现断连重连、离线缓存策略和退役；验证不删除审计事实。
+  - 2026-11-24 code slice：enrollment credential 增加 `edge_group_id`/`edge_group_generation`；EdgeGroup 批量 enrollment 签发 `edge-agent` 凭据并绑定当前 generation；exchange 对 edge_runtime 走独立 enrollment resolver，session subject/target kind 区分 edge；consume SQL 强制 group generation 与 EdgeGroup 当前 generation 一致，旧 generation 或已递增 group 的未消费凭据不可兑换。断连重连已有 session 续期/隧道重连基础；EdgeGroup 新增离线宽限/缓存策略字段与 retire 端点，retire 递增 generation、停止新 enrollment、保留成员行/审计事实；策略执行与真实离线缓存仍未实现。
 - [ ] 5.10 [PLC-006] 生产 edge 使用受信 TLS、非 root agent、最小 RBAC；移除 hostNetwork/host-local forward。
+  - 2026-11-24 code slice：cluster-agent 与 edge-provider Pod 容器补齐 `allowPrivilegeEscalation=false`、`capabilities.drop=ALL`、`seccompProfile=RuntimeDefault`；两者已有 `runAsNonRoot`。Edge Provider `CLOUDCORE_ENDPOINT` 现在强制 https URL，配合 kubeconfig CA 使用受信 TLS；新增单测拒绝明文 endpoint。hostNetwork/host-local forward 和边缘 agent 最小 RBAC 仍需部署验收。
 - [ ] 5.11 [PLC-006] 验证 KubeEdge 节点不重复部署 HNB Agent，edge 目标状态可观测。
+  - 2026-11-24 code slice：补 `TestAgentEnrollmentRejectsEdgeTargetsWithoutDuplicatingAgent`，验证 `edge_runtime` 目标不能创建 cluster-agent enrollment，返回 400；edge 目标 Read Model 已支持 `edge_runtime`。真实 KubeEdge 节点仍待验收。
 
 ## 6. G4 网络与存储生命周期
 
@@ -102,19 +106,24 @@
   - 2026-11-16 partial：已读取真实 NetworkPolicy，并在目标无策略时返回 `NO_NETWORK_POLICY`；新增 preview 对无命名空间 peer 返回 `OVERBROAD_POLICY` 422。`ApplyNetworkPolicy` / `DeleteNetworkPolicy` 已贯通 BFF → platform-api planner → Operation → runtime-target lifecycle provider，云上 apply `12c13068…`/`5f732ad7…`、delete `436b5029…`/`712a752b…` 均 succeeded，删除后 GET 404；apply/delete 强制 managed-by 与 expectedUID。Portal 创建/更新/删除/单步回滚已切换到 preview → Intent → Operation 审批；真实后端 Playwright 全链路 1 passed（create `b9133350…`、update `d09f74ea…`、rollback `6e9cc8d7…`、delete `410c350a…`）。单步回滚通过前序 spec annotation 实现；ClusterwidePolicy/任意版本历史/manifest diff/证书仍未实现。证据见 `docs/acceptance/reports/20261116-g4-network-policy-lifecycle.md`。
 - [ ] 6.4 [PLC-007] 实现 DNS/TLS 配置和入口诊断，返回真实解析、证书、路由和后端状态。
   - 2026-11-16 partial：BFF 已返回真实 Gateway/HTTPRoute condition 和诊断，但 DNS/TLS 解析、证书和后端探测仍未实现。
-  - 2026-11-16 code slice：BFF 网络 inventory 新增 HTTPS listener 证书诊断：读取 `certificateRef` Secret，校验 `tls.crt`/`tls.key`、key pair、有效期和 listener hostname，并返回每个 listener 的证书 subject/DNS names/有效期/状态；缺失、非法、过期、hostname 不匹配分别产生稳定诊断码。DNS 解析、CA 信任链和后端探测仍未实现。
+  - 2026-11-16 code slice：BFF 网络 inventory 新增 HTTPS listener 证书诊断：读取 `certificateRef` Secret，校验 `tls.crt`/`tls.key`、key pair、有效期和 listener hostname，并返回每个 listener 的证书 subject/DNS names/有效期/状态；缺失、非法、过期、hostname 不匹配分别产生稳定诊断码。后端探测已接入：HTTPRoute backendRefs 会读取 Service/Endpoints，返回 BACKEND_SERVICE_MISSING、BACKEND_PORT_MISSING、BACKEND_NO_ENDPOINTS 等诊断；DNS 解析和 CA 信任链仍未实现。
 - [ ] 6.5 [PLC-007] 启用真实网络页面；未实现动作返回 `UNSUPPORTED`，移除 fixture 数据。
   - 2026-11-16 partial：网络页新增 `网关与策略` 真实页签，无 fixture；仍受 `VITE_FEATURE_RESOURCE_NETWORK=true` 控制，未实现动作未暴露为成功。
+  - 2026-11-24 code slice：网络页默认启用，不再依赖构建时 feature flag；路由与菜单始终展示真实 Gateway/HTTPRoute/NetworkPolicy 页面。未实现的 CNI/ClusterwidePolicy 动作仍不暴露。
 - [ ] 6.6 [PLC-007] Playwright 执行网络全链路，不使用 mock；记录失败回滚。
   - 2026-11-16 partial：`web/e2e/real-network-inventory.spec.ts` 在真实云目标验证 1 个 accepted GatewayClass、1 个 Programmed Gateway、3 个 ready HTTPRoute 和无 NetworkPolicy 诊断；`web/e2e/real-network-policy-ui.spec.ts` 完成 Portal preview → create/update/rollback/delete Intent → 审批 → 列表全链路（1 passed）。尚无失败补偿 E2E。
   - 2026-11-16 code slice：新增 `web/e2e/real-gateway-lifecycle.spec.ts`，覆盖 Gateway create/update/rollback/delete、HTTPRoute create/delete、Portal 提交 → Operation 审批 → 列表校验；默认 skip，待部署后以 `REAL_BACKEND=1` 执行。尚无失败补偿 E2E。
 - [ ] 6.7 [PLC-008] 实现 StorageClass 供给/绑定/同步/解绑，校验 StorageClass UID/版本和 target ownership。
 - [ ] 6.8 [PLC-008] 实现 PVC 创建/扩容，校验 allowVolumeExpansion、版本和失败保留原容量。
+  - 2026-11-24 code slice：新增 `ExpandPersistentVolumeClaim` Intent 与 runtime-target provider `pvc-expand` action；Provider 读取 PVC/StorageClass UID、拒绝缩容、校验 `allowVolumeExpansion`、保留原容量，并通过 typed Update 扩容；BFF、compatibility matrix、Portal 容器存储「扩容」入口已接入 Operation 审批。Provider/platform/BFF/前端单测通过；尚未部署、未执行真实 PVC 扩容 E2E，PVC 创建仍走原代理路径。
 - [ ] 6.9 [PLC-008] 实现快照/克隆/快照恢复，校验快照 UID、PVC/卷依赖和恢复后读写。
+  - 2026-11-24 code slice：新增 `CreateVolumeSnapshot` / `RestoreVolumeSnapshot` / `ClonePersistentVolumeClaim` Intent，provider 新增 `snapshot-create` / `snapshot-restore` / `pvc-clone` action。创建快照校验源 PVC UID、StorageClass 与 VolumeSnapshotClass driver；恢复校验快照 UID/ReadyToUse/restoreSize 并创建 PVC dataSource；克隆校验源 PVC UID、目标 PVC 不存在、禁止小于源容量。BFF/platform/compatibility/contracts 与单测通过；尚未部署、未实现快照删除/保留策略、恢复后读写验收。
 - [ ] 6.10 [PLC-008] 实现删除/保留、retained-volume 清洗和回收；拒绝不安全回收。
 - [ ] 6.11 [PLC-008] 接入 HLVM/TopoLVM 容量/健康/SMART 降级；Unknown 不得显示 Healthy。
 - [ ] 6.12 [PLC-008] 存储页面从只读 inventory 升级为真实生命周期；移除 fixture/mock E2E。
+  - 2026-11-24 code slice：容器存储页新增「快照」页签，读取真实 VolumeSnapshot/VolumeSnapshotClass；PVC 行接入扩容、创建快照、克隆、删除/保留操作，所有写操作走 RuntimeIntent → Operation 审批；快照行接入恢复与删除；新增快照/恢复/克隆/删除/保留 drawer、i18n、API mapper 和组件测试。PVC 删除不再走 direct proxy；PV/StorageClass 创建删除仍保留代理路径，fixture/mock E2E 尚未移除。
 - [ ] 6.13 [PLC-008] 执行 PVC 扩容/快照/恢复/回收真实演练并保存报告。
+  - 2026-11-24 test-prep：新增 `web/e2e/real-storage-lifecycle.spec.ts`，覆盖 disposable PVC 扩容、创建快照、从快照恢复、克隆、retain 回收已恢复/克隆 PVC、删除快照；默认 skip，需 `REAL_BACKEND=1`、`REAL_STORAGE_PVC`、`REAL_SNAPSHOT_CLASS`、`HNB_ADMIN_PASSWORD`。真机执行按用户要求延后，尚未保存演练报告。
 
 ## 7. G5 监控、告警、SLO 与运维
 
@@ -122,6 +131,12 @@
 - [ ] 7.2 [PLC-009] 用受信身份注入租户/目标标签，验证客户端不可伪造标签。
 - [ ] 7.3 [PLC-009] 建立 Node NotReady、target STALE、PVC/磁盘、证书、CNI、Provider 错误、Outbox/JetStream 积压、PG/NATS/Harbor 故障告警。
 - [ ] 7.4 [PLC-009] 实现 Portal 告警中心：确认/认领/静默/跳转及告警→资源→Operation→日志/指标→Runbook。
+  - 2026-11-24 code slice：新增 `AlertCenterHandler` 与 BFF API：`GET /api/v1/alerts`、`GET /api/v1/alerts/{id}`、`POST /api/v1/alerts/{id}:acknowledge|claim|silence`；租户校验、resolved 拒绝确认/静默、认领人/确认人持久化、silences 表写入；修复 AlertDBStore 状态过滤使用 `state` 列。Portal 告警中心 UI 已接入：列表/级别/状态筛选、详情、确认、认领、静默、资源/Operation/指标/日志/Runbook 跳转。
+  - 2026-11-24 code slice：`alert-manager` 新增 `POST /api/v1/alerts/alertmanager`，Bearer token + 受信 `ALERTMANAGER_TENANT_ID` 注入，忽略客户端 `tenant_id`；按 `tenant_id+fingerprint` 幂等 upsert，保留 acknowledged/silenced 状态。
+  - 2026-11-24 code slice：新增通知策略匹配：按租户/contact group 读取 `notification_policies`，支持精确/正则 matchers、project>tenant>global 优先级；firing/resolved 事件按 policy channels 写入 `notification_jobs`，稳定 idempotency key 去重，recovery 受 `recovery_notification` 控制。
+  - 2026-11-24 code slice：`alert-manager` 新增 notification_jobs 轮询投递 worker：portal 直接完成，webhook 从 `notification_channels.config_ref` 解析 http(s) URL 并 POST；创建 `delivery_records`/`delivery_attempts`，2xx 成功，429/5xx 标记 transient，其他 4xx permanent；限制仅处理 portal/webhook，email/sms 留待专用 worker。
+  - 2026-11-24 code slice：notification worker 增加失败重试：transient 按 30s 起指数退避、封顶 30m、最多 5 次；复用单条 delivery record 并记录 attempts；耗尽后 job/delivery 置 failed。
+  - 仍未实现：邮件/SMS worker、Webhook SSRF 策略、Alertmanager 部署与 72h 演练。
 - [ ] 7.5 [PLC-009] 发布 SLO dashboard：错误预算、容量、证书到期；后端不可用显示 `Unknown`。
 - [ ] 7.6 [PLC-009] 编写安装、升级、回滚、节点替换、Harbor 故障、离线补包、整组恢复 runbook。
 - [ ] 7.7 [PLC-009] 实现脱敏 collect，覆盖身份续期、积压、依赖、观测水位；凭据/私钥/客户数据负向测试。

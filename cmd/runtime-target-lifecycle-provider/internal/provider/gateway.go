@@ -31,6 +31,18 @@ var (
 	httpRouteGVR    = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "httproutes"}
 )
 
+func (m *KubernetesManager) dynamicClient(execution ExecutionContext) (dynamic.Interface, error) {
+	restConfig, err := clientcmd.RESTConfigFromKubeConfig([]byte(execution.Inputs["_resolvedSecretContent"].(string)))
+	if err != nil {
+		return nil, fail(400, ErrorInvalidRequest, false, "invalid kubeconfig: %v", err)
+	}
+	dyn, err := dynamic.NewForConfig(restConfig)
+	if err != nil {
+		return nil, fail(400, ErrorInvalidRequest, false, "create dynamic client: %v", err)
+	}
+	return dyn, nil
+}
+
 func (m *KubernetesManager) applyGateway(ctx context.Context, execution ExecutionContext, input LifecycleInput) (map[string]string, error) {
 	action, _ := input.Parameters["action"].(string)
 	resourceKind, _ := input.Parameters["resourceKind"].(string)

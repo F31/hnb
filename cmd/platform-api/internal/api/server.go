@@ -1197,7 +1197,7 @@ func (s *Server) writeStoreError(w http.ResponseWriter, r *http.Request, err err
 
 func (s *Server) admitClusterIntent(w http.ResponseWriter, r *http.Request, trusted iam.TrustedContext, intent *engine.RuntimeIntent) (iam.TrustedContext, *store.RuntimeTarget, bool) {
 	var target *store.RuntimeTarget
-	if intent.Kind == engine.IntentUpgradeRuntimeTarget || intent.Kind == engine.IntentDeleteRuntimeTarget || intent.Kind == engine.IntentManageNode || (intent.Kind == engine.IntentApplyNetworkPolicy || intent.Kind == engine.IntentDeleteNetworkPolicy || intent.Kind == engine.IntentRollbackNetworkPolicy || engine.IsGatewayIntentKind(intent.Kind)) {
+	if intent.Kind == engine.IntentUpgradeRuntimeTarget || intent.Kind == engine.IntentDeleteRuntimeTarget || intent.Kind == engine.IntentManageNode || (intent.Kind == engine.IntentApplyNetworkPolicy || intent.Kind == engine.IntentDeleteNetworkPolicy || intent.Kind == engine.IntentRollbackNetworkPolicy || engine.IsGatewayIntentKind(intent.Kind) || engine.IsPVCExpansionIntentKind(intent.Kind) || engine.IsVolumeSnapshotIntentKind(intent.Kind) || engine.IsStorageDeleteIntentKind(intent.Kind)) {
 		var err error
 		target, err = s.store.GetRuntimeTarget(r.Context(), intent.Spec.TargetID, trusted.TenantID)
 		if err != nil {
@@ -1216,7 +1216,7 @@ func (s *Server) admitClusterIntent(w http.ResponseWriter, r *http.Request, trus
 			return trusted, nil, false
 		}
 	}
-	if (intent.Kind == engine.IntentManageNode || intent.Kind == engine.IntentApplyNetworkPolicy || intent.Kind == engine.IntentDeleteNetworkPolicy || intent.Kind == engine.IntentRollbackNetworkPolicy || engine.IsGatewayIntentKind(intent.Kind)) && intent.Spec.CredentialSecretRef == nil && target != nil && target.CredentialRef != nil {
+	if (intent.Kind == engine.IntentManageNode || intent.Kind == engine.IntentApplyNetworkPolicy || intent.Kind == engine.IntentDeleteNetworkPolicy || intent.Kind == engine.IntentRollbackNetworkPolicy || engine.IsGatewayIntentKind(intent.Kind) || engine.IsPVCExpansionIntentKind(intent.Kind) || engine.IsVolumeSnapshotIntentKind(intent.Kind) || engine.IsStorageDeleteIntentKind(intent.Kind)) && intent.Spec.CredentialSecretRef == nil && target != nil && target.CredentialRef != nil {
 		intent.Spec.CredentialSecretRef = &engine.SecretReferenceEntry{
 			Provider: target.CredentialRef.Provider,
 			Scope:    target.CredentialRef.Scope,

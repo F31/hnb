@@ -15,7 +15,7 @@ func TestRealMigrationDirectoryHasUniqueVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 108 || files[len(files)-1].Version != 109 {
+	if len(files) != 109 || files[len(files)-1].Version != 110 {
 		t.Fatalf("unexpected real migration set: %d files", len(files))
 	}
 	for _, file := range files {

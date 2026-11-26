@@ -381,3 +381,74 @@ func TestGatewayIntentsPlanProviderSteps(t *testing.T) {
 		}
 	}
 }
+
+func TestExpandPersistentVolumeClaimPlansProviderStep(t *testing.T) {
+	planner := NewPlanner(goldenLifecycleResolver{})
+	intent, err := ParseRuntimeIntent([]byte(`{"apiVersion":"hnb.io/v1","kind":"ExpandPersistentVolumeClaim","metadata":{"idempotencyKey":"pvc-expand-1","correlationId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c1"},"spec":{"targetId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c2","targetKind":"KubernetesTarget","expectedVersion":3,"parameters":{"action":"expand","namespace":"default","name":"data","expectedUID":"uid-1","requestedSize":"20Gi"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewIntentValidator().Validate(intent); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planner.Plan(intent, "tenant-a", "project", "env", "namespace", "subject")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.CompatibilityDecision == nil || plan.CompatibilityDecision.Action != "pvc-expand" || plan.Steps[0].StepType != "runtime_target.kubernetes.pvc-expand" {
+		t.Fatalf("plan = %+v", plan)
+	}
+	parameters, _ := plan.Steps[0].Inputs["parameters"].(map[string]any)
+	if parameters["requestedSize"] != "20Gi" {
+		t.Fatalf("parameters = %#v", parameters)
+	}
+}
+
+func TestVolumeSnapshotIntentsPlanProviderSteps(t *testing.T) {
+	planner := NewPlanner(goldenLifecycleResolver{})
+	for _, test := range []struct {
+		body, action, step string
+	}{
+		{`{"apiVersion":"hnb.io/v1","kind":"CreateVolumeSnapshot","metadata":{"idempotencyKey":"snap-create-1","correlationId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c1"},"spec":{"targetId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c2","targetKind":"KubernetesTarget","expectedVersion":3,"parameters":{"action":"create","namespace":"default","name":"daily","sourcePVC":"data","snapshotClassName":"csi-snap","expectedPVCUID":"uid-1"}}}`, "snapshot-create", "runtime_target.kubernetes.snapshot-create"},
+		{`{"apiVersion":"hnb.io/v1","kind":"RestoreVolumeSnapshot","metadata":{"idempotencyKey":"snap-restore-1","correlationId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c1"},"spec":{"targetId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c2","targetKind":"KubernetesTarget","expectedVersion":3,"parameters":{"action":"restore","namespace":"default","name":"restored","snapshotName":"daily","storageClassName":"hnb-topolvm","expectedSnapshotUID":"snap-uid","size":"20Gi"}}}`, "snapshot-restore", "runtime_target.kubernetes.snapshot-restore"},
+		{`{"apiVersion":"hnb.io/v1","kind":"ClonePersistentVolumeClaim","metadata":{"idempotencyKey":"pvc-clone-1","correlationId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c1"},"spec":{"targetId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c2","targetKind":"KubernetesTarget","expectedVersion":3,"parameters":{"action":"clone","namespace":"default","name":"clone","sourcePVC":"data","storageClassName":"hnb-topolvm","expectedPVCUID":"uid-1","size":"20Gi"}}}`, "pvc-clone", "runtime_target.kubernetes.pvc-clone"},
+	} {
+		intent, err := ParseRuntimeIntent([]byte(test.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := NewIntentValidator().Validate(intent); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := planner.Plan(intent, "tenant-a", "project", "env", "namespace", "subject")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.CompatibilityDecision == nil || plan.CompatibilityDecision.Action != test.action || plan.Steps[0].StepType != test.step {
+			t.Fatalf("plan = %+v", plan)
+		}
+	}
+}
+
+func TestStorageDeleteIntentsPlanProviderSteps(t *testing.T) {
+	planner := NewPlanner(goldenLifecycleResolver{})
+	for _, test := range []struct{ body, action, step string }{
+		{`{"apiVersion":"hnb.io/v1","kind":"DeleteVolumeSnapshot","metadata":{"idempotencyKey":"snap-delete-1","correlationId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c1"},"spec":{"targetId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c2","targetKind":"KubernetesTarget","expectedVersion":3,"parameters":{"action":"delete","namespace":"default","name":"daily","expectedUID":"snap-uid"}}}`, "snapshot-delete", "runtime_target.kubernetes.snapshot-delete"},
+		{`{"apiVersion":"hnb.io/v1","kind":"DeletePersistentVolumeClaim","metadata":{"idempotencyKey":"pvc-delete-1","correlationId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c1"},"spec":{"targetId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c2","targetKind":"KubernetesTarget","expectedVersion":3,"parameters":{"action":"delete","namespace":"default","name":"data","expectedUID":"pvc-uid","mode":"retain"}}}`, "pvc-delete", "runtime_target.kubernetes.pvc-delete"},
+	} {
+		intent, err := ParseRuntimeIntent([]byte(test.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := NewIntentValidator().Validate(intent); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := planner.Plan(intent, "tenant-a", "project", "env", "namespace", "subject")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.CompatibilityDecision == nil || plan.CompatibilityDecision.Action != test.action || plan.Steps[0].StepType != test.step {
+			t.Fatalf("plan = %+v", plan)
+		}
+	}
+}

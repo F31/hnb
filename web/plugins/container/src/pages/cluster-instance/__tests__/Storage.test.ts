@@ -14,6 +14,8 @@ const storageApi = vi.hoisted(() => ({
   listPersistentVolumes: vi.fn(),
   listPersistentVolumeClaims: vi.fn(),
   listStorageClasses: vi.fn(),
+  listVolumeSnapshots: vi.fn(),
+  listVolumeSnapshotClasses: vi.fn(),
 }))
 
 vi.mock('../../../api/containerApi', async (importOriginal) => ({
@@ -57,6 +59,8 @@ describe('Container Storage query context', () => {
     containerApi.listNamespaces.mockResolvedValue([])
     storageApi.listPersistentVolumes.mockResolvedValue([])
     storageApi.listPersistentVolumeClaims.mockResolvedValue([])
+    storageApi.listVolumeSnapshots.mockResolvedValue([])
+    storageApi.listVolumeSnapshotClasses.mockResolvedValue([])
     storageApi.listStorageClasses.mockResolvedValue([
       { name: 'sc-fast', provisioner: 'csi.test', reclaimPolicy: 'Retain', allowVolumeExpansion: true, poolPolicy: '', createdAt: '', parameters: {}, labels: {} },
       { name: 'sc-slow', provisioner: 'csi.test', reclaimPolicy: 'Retain', allowVolumeExpansion: false, poolPolicy: '', createdAt: '', parameters: {}, labels: {} },
@@ -74,7 +78,24 @@ describe('Container Storage query context', () => {
     expect(wrapper.text()).not.toContain('sc-slow')
   })
 
+
+  it('renders real VolumeSnapshots and live lifecycle actions', async () => {
+    storageApi.listVolumeSnapshots.mockResolvedValue([
+      { name: 'daily', namespace: 'default', uid: 'snap-uid', sourcePVC: 'mysql-data', className: 'csi-snap', ready: true, restoreSize: '20Gi', createdAt: '2026-11-24T00:00:00Z' },
+    ])
+    storageApi.listVolumeSnapshotClasses.mockResolvedValue([{ name: 'csi-snap', driver: 'topolvm.io' }])
+    const wrapper = await mountStorage('/container/storage')
+    const tab = wrapper.findAll('[role="tab"]').find((item) => item.text() === 'Snapshots')
+    expect(tab).toBeDefined()
+    await tab!.trigger('click')
+    expect(wrapper.text()).toContain('daily')
+    expect(wrapper.text()).toContain('mysql-data')
+    expect(wrapper.text()).toContain('20Gi')
+  })
+
   it('toggles StorageClass details in a read-only drawer', async () => {
+    storageApi.listVolumeSnapshots.mockResolvedValue([])
+    storageApi.listVolumeSnapshotClasses.mockResolvedValue([])
     storageApi.listStorageClasses.mockResolvedValue([
       { name: 'sc-fast', provisioner: 'csi.test', reclaimPolicy: 'Retain', allowVolumeExpansion: true, poolPolicy: '', createdAt: '', parameters: { server: 'nfs.test' }, labels: { tier: 'fast' } },
     ])

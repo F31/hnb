@@ -244,6 +244,24 @@ func (m *KubernetesManager) Apply(ctx context.Context, execution ExecutionContex
 			return Result{}, err
 		}
 		provisionOutputs = outputs
+	case "pvc-expand":
+		outputs, err := m.expandPVC(ctx, execution, input)
+		if err != nil {
+			return Result{}, err
+		}
+		provisionOutputs = outputs
+	case "snapshot-create", "snapshot-restore", "pvc-clone":
+		outputs, err := m.manageVolumeSnapshot(ctx, execution, input)
+		if err != nil {
+			return Result{}, err
+		}
+		provisionOutputs = outputs
+	case "snapshot-delete", "pvc-delete":
+		outputs, err := m.manageStorageDelete(ctx, execution, input)
+		if err != nil {
+			return Result{}, err
+		}
+		provisionOutputs = outputs
 	case "node-cordon", "node-uncordon":
 		outputs, err := m.setNodeSchedulable(ctx, execution, input, input.Action == "node-cordon")
 		if err != nil {

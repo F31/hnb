@@ -3,6 +3,8 @@ import { definePlugin } from '@hnb/plugin-sdk'
 import ResourceLayout from './pages/ResourceLayout.vue'
 import NodeList from './pages/NodeList.vue'
 import NetworkManagementPage from './pages/cluster-management/NetworkManagementPage.vue'
+import AlertCenterPage from './pages/alerts/AlertCenterPage.vue'
+import { setAlertApiClient } from './pages/alerts/alertApi'
 import Storage from './pages/Storage.vue'
 import GSLB from './pages/GSLB.vue'
 import ClusterList from './pages/cluster-management/ClusterList.vue'
@@ -47,10 +49,9 @@ const clusterMgmtEnabled = import.meta.env.VITE_FEATURE_RESOURCE_CLUSTER_MGMT !=
 // This avoids presenting fixture-backed or empty screens as usable controls.
 const clusterAdvancedEnabled = import.meta.env.VITE_FEATURE_RESOURCE_CLUSTER_ADVANCED === 'true'
 const clusterMonitoringEnabled = import.meta.env.VITE_FEATURE_RESOURCE_CLUSTER_MONITORING === 'true'
-// 网络管理页的后端路由尚不存在（全部读写无真实 HTTP）。
-// 构建时设置 VITE_FEATURE_RESOURCE_NETWORK=true 才会启用菜单项与真实页面；
-// 默认关闭：菜单不展示该入口，/resource/network 降级为占位页。
-const networkEnabled = import.meta.env.VITE_FEATURE_RESOURCE_NETWORK === 'true'
+// 网络页已读取真实 inventory 并通过 RuntimeIntent 写 Gateway/NetworkPolicy。
+// 保留常量仅用于兼容旧部署文档，默认始终启用。
+const networkEnabled = true
 
 const plugin: HNBPlugin = definePlugin({
   name: 'resource',
@@ -91,6 +92,7 @@ const plugin: HNBPlugin = definePlugin({
     setGslbApiClient(ctx.apiClient)
     setGslbContextStore(ctx.context)
     setOperationApiClient(ctx.apiClient)
+    setAlertApiClient(ctx.apiClient)
     setAgentOnboardingApiClient(ctx.apiClient)
     setClusterContextStore(ctx.context)
     setClusterPermissionStore(ctx.permission)
@@ -125,6 +127,7 @@ const plugin: HNBPlugin = definePlugin({
         { path: '/resource/operations/:operationId', componentKey: 'OperationDetail', pluginId: 'resource', permission: 'operation:read' },
         { path: '/resource/nodes', componentKey: 'NodeList', pluginId: 'resource' },
         { path: '/resource/network', componentKey: 'NetworkManagementPage', pluginId: 'resource' },
+        { path: '/resource/alerts', componentKey: 'AlertCenterPage', pluginId: 'resource' },
         { path: '/resource/storage', componentKey: 'Storage', pluginId: 'resource' },
         { path: '/resource/gslb', componentKey: 'GSLB', pluginId: 'resource' },
         { path: '/resource/plugin-market', componentKey: 'PluginMarketPage', pluginId: 'resource', permission: 'cluster:read' },
@@ -133,6 +136,7 @@ const plugin: HNBPlugin = definePlugin({
       menuItems: [
         { title: t('menu.clusters'), path: '/resource/clusters', icon: 'cluster', permission: 'cluster:list' },
         { title: t('menu.operations'), path: '/resource/operations', icon: 'operation', permission: 'operation:list' },
+        { title: t('menu.alerts'), path: '/resource/alerts', icon: 'alert', permission: 'alert:list' },
         ...(networkEnabled ? [
           { title: t('menu.network'), path: '/resource/network', icon: 'network' },
         ] : []),

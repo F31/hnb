@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -1121,21 +1122,25 @@ func (h *ResourceClusterHandler) StatusDictionary(w http.ResponseWriter, r *http
 // ---------------------------------------------------------------------------
 
 var clusterIntentKinds = map[string]bool{
-	"CreateKubernetesTarget": true,
-	"ImportRuntimeTarget":    true,
-	"UpgradeRuntimeTarget":   true,
-	"DeleteRuntimeTarget":    true,
-	"AddNodesRuntimeTarget":  true,
-	"ManageNode":             true,
-	"ApplyNetworkPolicy":     true,
-	"DeleteNetworkPolicy":    true,
-	"RollbackNetworkPolicy":  true,
-	"ApplyGateway":           true,
-	"DeleteGateway":          true,
-	"RollbackGateway":        true,
-	"ApplyHTTPRoute":         true,
-	"DeleteHTTPRoute":        true,
-	"RollbackHTTPRoute":      true,
+	"CreateKubernetesTarget":      true,
+	"ImportRuntimeTarget":         true,
+	"UpgradeRuntimeTarget":        true,
+	"DeleteRuntimeTarget":         true,
+	"AddNodesRuntimeTarget":       true,
+	"ManageNode":                  true,
+	"ApplyNetworkPolicy":          true,
+	"DeleteNetworkPolicy":         true,
+	"RollbackNetworkPolicy":       true,
+	"ExpandPersistentVolumeClaim": true,
+	"CreateVolumeSnapshot":        true,
+	"RestoreVolumeSnapshot":       true,
+	"ClonePersistentVolumeClaim":  true,
+	"ApplyGateway":                true,
+	"DeleteGateway":               true,
+	"RollbackGateway":             true,
+	"ApplyHTTPRoute":              true,
+	"DeleteHTTPRoute":             true,
+	"RollbackHTTPRoute":           true,
 }
 
 type bffIntentEnvelope struct {
@@ -1381,7 +1386,9 @@ func validateBFFClusterIntent(envelope bffIntentEnvelope) error {
 	case "ImportRuntimeTarget":
 		return nil
 	case "UpgradeRuntimeTarget", "DeleteRuntimeTarget", "AddNodesRuntimeTarget", "ManageNode", "ApplyNetworkPolicy", "DeleteNetworkPolicy", "RollbackNetworkPolicy",
-		"ApplyGateway", "DeleteGateway", "RollbackGateway", "ApplyHTTPRoute", "DeleteHTTPRoute", "RollbackHTTPRoute":
+		"ApplyGateway", "DeleteGateway", "RollbackGateway", "ApplyHTTPRoute", "DeleteHTTPRoute", "RollbackHTTPRoute",
+		"ExpandPersistentVolumeClaim", "CreateVolumeSnapshot", "RestoreVolumeSnapshot", "ClonePersistentVolumeClaim",
+		"DeleteVolumeSnapshot", "DeletePersistentVolumeClaim":
 		if !uuidStr(envelope.Spec.TargetID) {
 			return errors.New("spec.targetId must be a valid UUID")
 		}
@@ -1462,6 +1469,30 @@ func validateBFFClusterIntent(envelope bffIntentEnvelope) error {
 				return err
 			}
 		}
+		if envelope.Kind == "ExpandPersistentVolumeClaim" {
+			if envelope.Spec.TargetKind != "KubernetesTarget" {
+				return errors.New("PVC expansion requires KubernetesTarget")
+			}
+			if err := validateBFFPVCExpansion(envelope.Spec.Parameters); err != nil {
+				return err
+			}
+		}
+		if envelope.Kind == "DeleteVolumeSnapshot" || envelope.Kind == "DeletePersistentVolumeClaim" {
+			if envelope.Spec.TargetKind != "KubernetesTarget" {
+				return errors.New(envelope.Kind + " requires KubernetesTarget")
+			}
+			if err := validateBFFStorageDelete(envelope.Kind, envelope.Spec.Parameters); err != nil {
+				return err
+			}
+		}
+		if envelope.Kind == "CreateVolumeSnapshot" || envelope.Kind == "RestoreVolumeSnapshot" || envelope.Kind == "ClonePersistentVolumeClaim" {
+			if envelope.Spec.TargetKind != "KubernetesTarget" {
+				return errors.New(envelope.Kind + " requires KubernetesTarget")
+			}
+			if err := validateBFFVolumeSnapshot(envelope.Kind, envelope.Spec.Parameters); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -1473,6 +1504,81 @@ func isBFFGatewayKind(kind string) bool {
 	default:
 		return false
 	}
+}
+
+func validateBFFStorageDelete(kind string, parameters map[string]any) error {
+	if value, _ := parameters["action"].(string); value != "delete" {
+		return errors.New("spec.parameters.action must be delete")
+	}
+	namespace, _ := parameters["namespace"].(string)
+	name, _ := parameters["name"].(string)
+	uid, _ := parameters["expectedUID"].(string)
+	if namespace == "" || len(namespace) > 63 || name == "" || len(name) > 253 || uid == "" || len(uid) > 128 {
+		return errors.New("spec.parameters.namespace, name, and expectedUID are required")
+	}
+	if kind == "DeletePersistentVolumeClaim" {
+		mode, _ := parameters["mode"].(string)
+		if mode != "retain" && mode != "delete" {
+			return errors.New("spec.parameters.mode must be retain or delete")
+		}
+	}
+	return nil
+}
+
+func validateBFFVolumeSnapshot(kind string, parameters map[string]any) error {
+	wantAction := map[string]string{"CreateVolumeSnapshot": "create", "RestoreVolumeSnapshot": "restore", "ClonePersistentVolumeClaim": "clone"}[kind]
+	if value, _ := parameters["action"].(string); value != wantAction {
+		return errors.New("spec.parameters.action must be " + wantAction)
+	}
+	namespace, _ := parameters["namespace"].(string)
+	name, _ := parameters["name"].(string)
+	if namespace == "" || len(namespace) > 63 || name == "" || len(name) > 253 {
+		return errors.New("spec.parameters.namespace and name are required")
+	}
+	switch kind {
+	case "CreateVolumeSnapshot":
+		source, _ := parameters["sourcePVC"].(string)
+		class, _ := parameters["snapshotClassName"].(string)
+		uid, _ := parameters["expectedPVCUID"].(string)
+		if source == "" || class == "" || uid == "" {
+			return errors.New("sourcePVC, snapshotClassName, and expectedPVCUID are required")
+		}
+	case "RestoreVolumeSnapshot":
+		snapshot, _ := parameters["snapshotName"].(string)
+		class, _ := parameters["storageClassName"].(string)
+		uid, _ := parameters["expectedSnapshotUID"].(string)
+		if snapshot == "" || class == "" || uid == "" {
+			return errors.New("snapshotName, storageClassName, and expectedSnapshotUID are required")
+		}
+	default:
+		source, _ := parameters["sourcePVC"].(string)
+		class, _ := parameters["storageClassName"].(string)
+		uid, _ := parameters["expectedPVCUID"].(string)
+		if source == "" || class == "" || uid == "" {
+			return errors.New("sourcePVC, storageClassName, and expectedPVCUID are required")
+		}
+	}
+	if size, _ := parameters["size"].(string); size != "" && !regexp.MustCompile(`^[1-9][0-9]*(\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$`).MatchString(strings.TrimSpace(size)) {
+		return errors.New("spec.parameters.size must be a positive Kubernetes quantity")
+	}
+	return nil
+}
+
+func validateBFFPVCExpansion(parameters map[string]any) error {
+	if value, _ := parameters["action"].(string); value != "expand" {
+		return errors.New("spec.parameters.action must be expand")
+	}
+	namespace, _ := parameters["namespace"].(string)
+	name, _ := parameters["name"].(string)
+	uid, _ := parameters["expectedUID"].(string)
+	size, _ := parameters["requestedSize"].(string)
+	if namespace == "" || len(namespace) > 63 || name == "" || len(name) > 253 || uid == "" || len(uid) > 128 {
+		return errors.New("spec.parameters.namespace, name, and expectedUID are required")
+	}
+	if !regexp.MustCompile(`^[1-9][0-9]*(\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$`).MatchString(strings.TrimSpace(size)) {
+		return errors.New("spec.parameters.requestedSize must be a positive Kubernetes quantity")
+	}
+	return nil
 }
 
 func validateBFFGateway(kind string, parameters map[string]any) error {

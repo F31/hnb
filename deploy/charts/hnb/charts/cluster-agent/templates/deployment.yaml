@@ -81,6 +81,12 @@ spec:
         - name: {{ .Chart.Name }}
           image: {{ include "hnb.image" . }}
           imagePullPolicy: {{ include "hnb.imagePullPolicy" . }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
           env:
             - name: NATS_URL
               value: {{ .Values.nats.url | default $.Values.global.nats.url }}

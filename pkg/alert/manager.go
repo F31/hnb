@@ -92,6 +92,7 @@ func (am *AlertManager) FireEvent(event *AlertEvent) {
 	am.active[event.RuleID] = event
 	am.mu.Unlock()
 
+	am.enqueueNotifications(event)
 	notifications := am.notifier.Send(event)
 	for _, n := range notifications {
 		if err := am.store.CreateNotification(n); err != nil {
@@ -102,6 +103,26 @@ func (am *AlertManager) FireEvent(event *AlertEvent) {
 	log.Printf("[alert] fired: %s (severity=%s)", event.RuleName, event.Severity)
 }
 
+func (am *AlertManager) IngestEvent(tenantID, fingerprint string, event *AlertEvent) error {
+	if err := am.store.UpsertEvent(tenantID, fingerprint, event); err != nil {
+		log.Printf("[alert] ingest event: %v", err)
+		return err
+	}
+	am.enqueueNotifications(event)
+	return nil
+}
+
+func (am *AlertManager) enqueueNotifications(event *AlertEvent) {
+	enqueuer, ok := am.store.(interface {
+		EnqueueNotificationJobs(context.Context, *AlertEvent) error
+	})
+	if !ok {
+		return
+	}
+	if err := enqueuer.EnqueueNotificationJobs(context.Background(), event); err != nil {
+		log.Printf("[alert] enqueue notifications: %v", err)
+	}
+}
 func (am *AlertManager) ResolveEvent(ruleID string) {
 	am.mu.RLock()
 	event, exists := am.active[ruleID]
@@ -123,6 +144,7 @@ func (am *AlertManager) ResolveEvent(ruleID string) {
 	delete(am.active, ruleID)
 	am.mu.Unlock()
 
+	am.enqueueNotifications(event)
 	notifications := am.notifier.Send(event)
 	for _, n := range notifications {
 		am.store.CreateNotification(n)

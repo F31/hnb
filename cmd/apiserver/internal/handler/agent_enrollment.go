@@ -38,6 +38,7 @@ type AgentEnrollmentStore interface {
 
 type AgentTargetResolver interface {
 	ResolveAgentTarget(context.Context, string, string) error
+	ResolveEnrollmentTarget(context.Context, string, string) error
 }
 
 type SQLAgentTargetResolver struct{ db *sql.DB }
@@ -57,6 +58,22 @@ func (r *SQLAgentTargetResolver) ResolveAgentTarget(ctx context.Context, tenantI
 		return err
 	}
 	if targetType != "kubernetes" {
+		return ErrAgentTargetNotKubernetes
+	}
+	return nil
+}
+
+func (r *SQLAgentTargetResolver) ResolveEnrollmentTarget(ctx context.Context, tenantID, targetID string) error {
+	var targetType string
+	err := r.db.QueryRowContext(ctx, `
+		SELECT target_type FROM runtime_targets WHERE id = $1 AND tenant_id = $2`, targetID, tenantID).Scan(&targetType)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrAgentTargetNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if targetType != "kubernetes" && targetType != "edge_runtime" {
 		return ErrAgentTargetNotKubernetes
 	}
 	return nil
@@ -141,8 +158,16 @@ func (h *AgentEnrollmentHandler) issueObserverToken(ctx context.Context, session
 	if h.observerSigner == nil || h.observerTTL <= 0 {
 		return "", time.Time{}, nil
 	}
-	token, err := h.observerSigner.Sign(ctx, agentEnrollmentSubject, iam.ObserverIdentity{
-		TenantID: session.TenantID, TargetID: session.TargetID, TargetKind: "KubernetesTarget",
+	subject := session.Subject
+	if subject == "" {
+		subject = agentEnrollmentSubject
+	}
+	targetKind := "KubernetesTarget"
+	if subject == "edge-agent" {
+		targetKind = "EdgeRuntimeTarget"
+	}
+	token, err := h.observerSigner.Sign(ctx, subject, iam.ObserverIdentity{
+		TenantID: session.TenantID, TargetID: session.TargetID, TargetKind: targetKind,
 		ObserverID: "agent-" + session.TargetID, ObserverKind: "Agent",
 	}, session.ID, session.Generation)
 	if err != nil {
@@ -221,13 +246,17 @@ func (h *AgentEnrollmentHandler) Exchange(w http.ResponseWriter, r *http.Request
 		response.Unauthorized(w, "enrollment credential rejected")
 		return
 	}
-	if err := h.targets.ResolveAgentTarget(r.Context(), record.TenantID, record.TargetID); err != nil {
+	if err := h.targets.ResolveEnrollmentTarget(r.Context(), record.TenantID, record.TargetID); err != nil {
 		response.Unauthorized(w, "enrollment credential rejected")
 		return
 	}
+	subjectID := record.ExpectedSubject
+	if subjectID == "" {
+		subjectID = agentEnrollmentSubject
+	}
 	session, err := h.sessions.CreateAgentSession(r.Context(), iam.AgentSessionRecord{
 		ID: uuid.NewString(), TenantID: record.TenantID, TargetID: record.TargetID,
-		Subject: agentEnrollmentSubject, IssuedAt: now, ExpiresAt: now.Add(h.sessionTTL),
+		Subject: subjectID, IssuedAt: now, ExpiresAt: now.Add(h.sessionTTL),
 	})
 	if err != nil {
 		response.ServiceUnavailable(w, "agent session issuance unavailable")

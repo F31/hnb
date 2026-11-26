@@ -1110,9 +1110,9 @@ func intentKindToOperationType(kind engine.IntentKind) string {
 	case engine.IntentAddNodesRuntimeTarget:
 		return "deploy"
 	case engine.IntentManageNode, engine.IntentApplyNetworkPolicy, engine.IntentRollbackNetworkPolicy,
-		engine.IntentApplyGateway, engine.IntentRollbackGateway, engine.IntentApplyHTTPRoute, engine.IntentRollbackHTTPRoute:
+		engine.IntentApplyGateway, engine.IntentRollbackGateway, engine.IntentApplyHTTPRoute, engine.IntentRollbackHTTPRoute, engine.IntentExpandPersistentVolumeClaim, engine.IntentCreateVolumeSnapshot, engine.IntentRestoreVolumeSnapshot, engine.IntentClonePersistentVolumeClaim:
 		return "config_change"
-	case engine.IntentDeleteNetworkPolicy, engine.IntentDeleteGateway, engine.IntentDeleteHTTPRoute:
+	case engine.IntentDeleteNetworkPolicy, engine.IntentDeleteGateway, engine.IntentDeleteHTTPRoute, engine.IntentDeleteVolumeSnapshot, engine.IntentDeletePersistentVolumeClaim:
 		return "delete"
 	case engine.IntentImportStorageClassBinding, engine.IntentReconcileStorageClassBinding:
 		return "config_change"

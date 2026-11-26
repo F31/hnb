@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { HNBButton, HNBPageShell } from '@hnb/ui-kit'
 import { listNamespaces, listWorkspaceClusters, type ContainerCluster } from '../../api/containerApi'
 import {
@@ -35,6 +36,7 @@ interface LogTabState {
 }
 
 const { t } = useI18n()
+const route = useRoute()
 const clusters = ref<ContainerCluster[]>([])
 const nextTabId = ref(1)
 const tabs = ref<LogTabState[]>([])
@@ -227,13 +229,17 @@ function showNotice(message: string): void {
 }
 
 async function initialize(): Promise<void> {
-  tabs.value = [makeTab()]
-  activeTabId.value = tabs.value[0].id
+  const tab = makeTab()
+  const queryCluster = route.query.clusterId
+  if (typeof queryCluster === 'string') tab.clusterId = queryCluster
+  tabs.value = [tab]
+  activeTabId.value = tab.id
   try {
     clusters.value = await listWorkspaceClusters()
   } catch (error) {
     pageError.value = error instanceof Error ? error.message : t('container.logs.error.clusters')
   }
+  if (tab.clusterId) await onClusterChange(tab)
   pollingTimer = window.setInterval(() => {
     for (const tab of tabs.value) if (tab.autoRefresh && queryReady(tab) && !tab.loading) void refreshLogs(tab)
   }, 5000)

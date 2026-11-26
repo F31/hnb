@@ -1,17 +1,24 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { parse, stringify } from 'yaml'
 import { HNBButton, HNBConfirmation } from '@hnb/ui-kit'
 import { listNamespaces, listWorkspaceClusters, type ContainerCluster } from '../../api/containerApi'
 import {
+  createVolumeSnapshotIntent,
+  deleteVolumeSnapshotIntent,
+  clonePersistentVolumeClaimIntent,
+  deletePersistentVolumeClaimIntent,
+  listVolumeSnapshotClasses,
+  restoreVolumeSnapshotIntent,
+  listVolumeSnapshots,
   createPersistentVolume,
   createPersistentVolumeClaim,
   createStorageClass,
   deletePersistentVolume,
-  deletePersistentVolumeClaim,
   deleteStorageClass,
+  expandPersistentVolumeClaim,
   listPersistentVolumeClaims,
   listPersistentVolumes,
   listStorageClasses,
@@ -21,16 +28,19 @@ import {
   type StorageAccessMode,
   type StorageClassInfo,
   type StorageResourceKind,
+  type VolumeSnapshot,
+  type VolumeSnapshotClassInfo,
 } from '../../api/storageApi'
 import NetworkDrawer from '../network/NetworkDrawer.vue'
 import { docsUrl } from '../../docs'
 
-type StorageTab = 'pv' | 'pvc' | 'storageClass'
+type StorageTab = 'pv' | 'pvc' | 'storageClass' | 'snapshot'
 type LabelRow = { key: string; value: string }
 
 const { t } = useI18n()
 const route = useRoute()
-const tabs: StorageTab[] = ['pv', 'pvc', 'storageClass']
+const router = useRouter()
+const tabs: StorageTab[] = ['pv', 'pvc', 'storageClass', 'snapshot']
 const queryValue = (value: unknown): string => Array.isArray(value) ? String(value[0] ?? '') : String(value ?? '')
 const requestedCluster = queryValue(route.query.cluster) || queryValue(route.query.target)
 const requestedOffering = queryValue(route.query.offering)
@@ -48,6 +58,8 @@ const appliedName = ref(requestedStorageClass)
 const persistentVolumes = ref<PersistentVolume[]>([])
 const persistentVolumeClaims = ref<PersistentVolumeClaim[]>([])
 const storageClasses = ref<StorageClassInfo[]>([])
+const snapshots = ref<VolumeSnapshot[]>([])
+const snapshotClasses = ref<VolumeSnapshotClassInfo[]>([])
 const loading = ref(false)
 const loadError = ref('')
 const notice = ref('')
@@ -65,6 +77,7 @@ const visibleColumns = ref<Record<StorageTab, string[]>>({
   pv: ['capacity', 'status', 'accessMode', 'reclaimPolicy', 'service', 'createdAt'],
   pvc: ['status', 'capacity', 'accessMode', 'storageClass', 'volume', 'namespace', 'service', 'createdAt'],
   storageClass: ['provisioner', 'reclaimPolicy', 'availability', 'poolPolicy', 'createdAt'],
+  snapshot: ['namespace', 'source', 'ready', 'capacity', 'createdAt'],
 })
 
 const columnOptions = computed(() => {
@@ -72,7 +85,9 @@ const columnOptions = computed(() => {
     ? ['capacity', 'status', 'accessMode', 'reclaimPolicy', 'service', 'createdAt']
     : activeTab.value === 'pvc'
       ? ['status', 'capacity', 'accessMode', 'storageClass', 'volume', 'namespace', 'service', 'createdAt']
-      : ['provisioner', 'reclaimPolicy', 'availability', 'poolPolicy', 'createdAt']
+      : activeTab.value === 'snapshot'
+        ? ['namespace', 'source', 'ready', 'capacity', 'createdAt']
+        : ['provisioner', 'reclaimPolicy', 'availability', 'poolPolicy', 'createdAt']
   return keys.map((key) => ({ key, label: t(`container.storage.columns.${key}`) }))
 })
 
@@ -85,6 +100,7 @@ const clusterOptions = computed(() => clusters.value.map((cluster) => ({
   label: cluster.display_name || cluster.name,
 })))
 const namespaceOptions = computed(() => Array.from(new Set(['default', ...namespaces.value])))
+const snapshotSourceOptions = computed(() => persistentVolumeClaims.value.filter((item) => item.namespace === snapshotCreateForm.value.namespace))
 
 function matchesName(name: string): boolean {
   return !appliedName.value || name.toLowerCase().includes(appliedName.value.toLowerCase())
@@ -102,12 +118,14 @@ const filteredPvcs = computed(() => sortByCreated(persistentVolumeClaims.value.f
   matchesName(item.name) && (!selectedNamespace.value || item.namespace === selectedNamespace.value),
 )))
 const filteredStorageClasses = computed(() => sortByCreated(storageClasses.value.filter((item) => matchesName(item.name))))
-const currentTotal = computed(() => activeTab.value === 'pv' ? filteredPvs.value.length : filteredPvcs.value.length)
+const filteredSnapshots = computed(() => sortByCreated(snapshots.value.filter((item) => matchesName(item.name))))
+const currentTotal = computed(() => activeTab.value === 'pv' ? filteredPvs.value.length : activeTab.value === 'snapshot' ? filteredSnapshots.value.length : filteredPvcs.value.length)
 const pageCount = computed(() => Math.max(1, Math.ceil(currentTotal.value / pageSize.value)))
 const pageStart = computed(() => currentTotal.value ? (page.value - 1) * pageSize.value + 1 : 0)
 const pageEnd = computed(() => Math.min(page.value * pageSize.value, currentTotal.value))
 const pagedPvs = computed(() => filteredPvs.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 const pagedPvcs = computed(() => filteredPvcs.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
+const pagedSnapshots = computed(() => filteredSnapshots.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 
 const pageTokens = computed<Array<number | 'ellipsis'>>(() => {
   const total = pageCount.value
@@ -182,14 +200,18 @@ async function loadStorage(): Promise<void> {
   loading.value = true
   loadError.value = ''
   try {
-    const [pvs, pvcs, classes] = await Promise.all([
+    const [pvs, pvcs, classes, snaps, snapClasses] = await Promise.all([
       listPersistentVolumes(selectedCluster.value),
       listPersistentVolumeClaims(selectedCluster.value),
       listStorageClasses(selectedCluster.value),
+      listVolumeSnapshots(selectedCluster.value),
+      listVolumeSnapshotClasses(selectedCluster.value),
     ])
     persistentVolumes.value = pvs
     persistentVolumeClaims.value = pvcs
     storageClasses.value = classes
+    snapshots.value = snaps
+    snapshotClasses.value = snapClasses
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : t('container.storage.loadError')
   } finally {
@@ -423,6 +445,34 @@ async function saveLabels(): Promise<void> {
 const confirmVisible = ref(false)
 const confirmBusy = ref(false)
 const confirmError = ref('')
+const snapshotCreateVisible = ref(false)
+const snapshotCreateForm = ref({ namespace: 'default', sourcePVC: '', name: '', className: '' })
+const snapshotCreateBusy = ref(false)
+const snapshotCreateError = ref('')
+const cloneVisible = ref(false)
+const cloneTarget = ref<PersistentVolumeClaim | null>(null)
+const cloneForm = ref({ name: '', storageClassName: '', size: '' })
+const cloneBusy = ref(false)
+const cloneError = ref('')
+const deletePVCVisible = ref(false)
+const deletePVCTarget = ref<PersistentVolumeClaim | null>(null)
+const deletePVCMode = ref<'retain' | 'delete'>('retain')
+const deletePVCAuthorized = ref(false)
+const deletePVCBusy = ref(false)
+const deletePVCError = ref('')
+
+const restoreVisible = ref(false)
+const restoreTarget = ref<VolumeSnapshot | null>(null)
+const restoreForm = ref({ name: '', storageClassName: '', size: '' })
+const restoreBusy = ref(false)
+const restoreError = ref('')
+
+const expandVisible = ref(false)
+const expandTarget = ref<PersistentVolumeClaim | null>(null)
+const expandSize = ref(20)
+const expandUnit = ref<'Gi' | 'Ti'>('Gi')
+const expandBusy = ref(false)
+const expandError = ref('')
 const confirmTarget = ref<{ kind: StorageResourceKind; name: string; namespace: string } | null>(null)
 
 function requestDelete(kind: StorageResourceKind, name: string, namespace = ''): void {
@@ -438,7 +488,6 @@ async function confirmOperation(): Promise<void> {
   confirmError.value = ''
   try {
     if (confirmTarget.value.kind === 'pv') await deletePersistentVolume(selectedCluster.value, confirmTarget.value.name)
-    else if (confirmTarget.value.kind === 'pvc') await deletePersistentVolumeClaim(selectedCluster.value, confirmTarget.value.namespace, confirmTarget.value.name)
     else await deleteStorageClass(selectedCluster.value, confirmTarget.value.name)
     confirmVisible.value = false
     showNotice(t('container.storage.message.deleted'))
@@ -447,6 +496,166 @@ async function confirmOperation(): Promise<void> {
     confirmError.value = error instanceof Error ? error.message : String(error)
   } finally {
     confirmBusy.value = false
+  }
+}
+
+function openCreateSnapshot(item?: PersistentVolumeClaim): void {
+  snapshotCreateVisible.value = true
+  snapshotCreateError.value = ''
+  snapshotCreateForm.value = {
+    namespace: item?.namespace ?? selectedNamespace.value ?? 'default',
+    sourcePVC: item?.name ?? '',
+    name: '',
+    className: snapshotClasses.value[0]?.name ?? '',
+  }
+}
+
+async function submitCreateSnapshot(): Promise<void> {
+  const form = snapshotCreateForm.value
+  if (!form.namespace || !form.sourcePVC || !form.name || !form.className) {
+    snapshotCreateError.value = t('container.storage.validation.required')
+    return
+  }
+  snapshotCreateBusy.value = true
+  snapshotCreateError.value = ''
+  try {
+    const receipt = await createVolumeSnapshotIntent(selectedCluster.value, form.namespace, form.name, form.sourcePVC, form.className)
+    snapshotCreateVisible.value = false
+    showNotice(t('container.storage.message.snapshotSubmitted', { id: receipt.operationId }))
+    await router.push(`/resource/operations/${receipt.operationId}`)
+  } catch (err) {
+    snapshotCreateError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    snapshotCreateBusy.value = false
+  }
+}
+
+function openClone(item: PersistentVolumeClaim): void {
+  cloneTarget.value = item
+  cloneVisible.value = true
+  cloneError.value = ''
+  cloneForm.value = { name: `${item.name}-clone`, storageClassName: item.storageClassName, size: item.capacity === '--' ? '' : item.capacity }
+}
+
+async function submitClone(): Promise<void> {
+  const item = cloneTarget.value
+  const form = cloneForm.value
+  if (!item || !form.name || !form.storageClassName) {
+    cloneError.value = t('container.storage.validation.required')
+    return
+  }
+  cloneBusy.value = true
+  cloneError.value = ''
+  try {
+    const receipt = await clonePersistentVolumeClaimIntent(selectedCluster.value, item.namespace, item.name, form.name, form.storageClassName, form.size || undefined)
+    cloneVisible.value = false
+    showNotice(t('container.storage.message.snapshotSubmitted', { id: receipt.operationId }))
+    await router.push(`/resource/operations/${receipt.operationId}`)
+  } catch (err) {
+    cloneError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    cloneBusy.value = false
+  }
+}
+
+function openDeletePVC(item: PersistentVolumeClaim): void {
+  deletePVCTarget.value = item
+  deletePVCVisible.value = true
+  deletePVCMode.value = 'retain'
+  deletePVCAuthorized.value = false
+  deletePVCError.value = ''
+}
+
+async function submitDeletePVC(): Promise<void> {
+  const item = deletePVCTarget.value
+  if (!item) return
+  if (deletePVCMode.value === 'delete' && !deletePVCAuthorized.value) {
+    deletePVCError.value = t('container.storage.validation.dataCleanupRequired')
+    return
+  }
+  deletePVCBusy.value = true
+  deletePVCError.value = ''
+  try {
+    const receipt = await deletePersistentVolumeClaimIntent(selectedCluster.value, item.namespace, item.name, deletePVCMode.value, deletePVCAuthorized.value)
+    deletePVCVisible.value = false
+    showNotice(t('container.storage.message.snapshotSubmitted', { id: receipt.operationId }))
+    await router.push(`/resource/operations/${receipt.operationId}`)
+  } catch (err) {
+    deletePVCError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    deletePVCBusy.value = false
+  }
+}
+
+function openRestore(item: VolumeSnapshot): void {
+  restoreTarget.value = item
+  restoreVisible.value = true
+  restoreError.value = ''
+  restoreForm.value = { name: `${item.name}-restored`, storageClassName: storageClasses.value[0]?.name ?? '', size: item.restoreSize }
+}
+
+async function submitRestore(): Promise<void> {
+  const item = restoreTarget.value
+  const form = restoreForm.value
+  if (!item || !form.name || !form.storageClassName) {
+    restoreError.value = t('container.storage.validation.required')
+    return
+  }
+  restoreBusy.value = true
+  restoreError.value = ''
+  try {
+    const receipt = await restoreVolumeSnapshotIntent(selectedCluster.value, item.namespace, item.name, form.name, form.storageClassName, form.size || undefined)
+    restoreVisible.value = false
+    showNotice(t('container.storage.message.snapshotSubmitted', { id: receipt.operationId }))
+    await router.push(`/resource/operations/${receipt.operationId}`)
+  } catch (err) {
+    restoreError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    restoreBusy.value = false
+  }
+}
+
+async function removeSnapshot(item: VolumeSnapshot): Promise<void> {
+  if (!window.confirm(`${t('container.storage.action.deleteSnapshot')} ${item.namespace}/${item.name}?`)) return
+  try {
+    const receipt = await deleteVolumeSnapshotIntent(selectedCluster.value, item.namespace, item.name)
+    showNotice(t('container.storage.message.snapshotSubmitted', { id: receipt.operationId }))
+    await router.push(`/resource/operations/${receipt.operationId}`)
+  } catch (err) {
+    loadError.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
+function openExpand(item: PersistentVolumeClaim): void {
+  expandTarget.value = item
+  expandVisible.value = true
+  expandError.value = ''
+  const parsed = item.capacity.match(/^([0-9.]+)([A-Za-z]+)$/)
+  expandSize.value = parsed ? Math.max(Number(parsed[1]) + 1, 1) : 20
+  expandUnit.value = parsed?.[2] === 'Ti' ? 'Ti' : 'Gi'
+}
+
+async function submitExpand(): Promise<void> {
+  if (!expandTarget.value || expandSize.value <= 0) {
+    expandError.value = t('container.storage.validation.required')
+    return
+  }
+  expandBusy.value = true
+  expandError.value = ''
+  try {
+    const requestedSize = `${expandSize.value}${expandUnit.value}`
+    const receipt = await expandPersistentVolumeClaim(selectedCluster.value, expandTarget.value.namespace, expandTarget.value.name, requestedSize)
+    expandVisible.value = false
+    showNotice(t('container.storage.message.expandSubmitted', { id: receipt.operationId }))
+    if (!receipt.operationId.startsWith('fixture-')) {
+      await router.push(`/resource/operations/${receipt.operationId}`)
+    } else {
+      await loadStorage()
+    }
+  } catch (err) {
+    expandError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    expandBusy.value = false
   }
 }
 
@@ -486,7 +695,7 @@ function formatDate(value: string): string {
     </nav>
 
     <div class="storage-toolbar">
-      <HNBButton @click="openCreate">{{ t('container.storage.toolbar.create') }}</HNBButton>
+      <HNBButton @click="activeTab === 'snapshot' ? openCreateSnapshot() : openCreate()">{{ activeTab === 'snapshot' ? t('container.storage.toolbar.createSnapshot') : t('container.storage.toolbar.create') }}</HNBButton>
       <div class="storage-filters">
         <label class="compact-field">
           <span>{{ t('container.storage.toolbar.cluster') }}</span>
@@ -579,15 +788,45 @@ function formatDate(value: string): string {
             <td v-if="isVisible('pvc', 'service')"><span class="ellipsis" :title="serviceText(item.service, item.namespace)">{{ serviceText(item.service, item.namespace) }}</span></td>
             <td v-if="isVisible('pvc', 'createdAt')">{{ formatDate(item.createdAt) }}</td>
             <td><div class="row-actions row-actions--menu">
-              <button type="button" @click="requestDelete('pvc', item.name, item.namespace)">{{ t('container.storage.action.delete') }}</button>
+              <button type="button" @click="openDeletePVC(item)">{{ t('container.storage.action.delete') }}</button>
               <button type="button" @click="moreMenuKey = moreMenuKey === `pvc:${item.namespace}:${item.name}` ? '' : `pvc:${item.namespace}:${item.name}`">{{ t('container.storage.action.more') }}</button>
               <div v-if="moreMenuKey === `pvc:${item.namespace}:${item.name}`" class="more-menu">
                 <button type="button" @click="manageLabels(item, 'pvc')">{{ t('container.storage.action.labels') }}</button>
                 <button type="button" @click="showYaml(item, 'pvc')">{{ t('container.storage.action.yaml') }}</button>
+                <button type="button" :disabled="item.status !== 'Bound'" @click="openExpand(item)">{{ t('container.storage.action.expand') }}</button>
+                <button type="button" :disabled="item.status !== 'Bound' || !snapshotClasses.length" @click="openCreateSnapshot(item)">{{ t('container.storage.action.createSnapshot') }}</button>
+                <button type="button" :disabled="item.status !== 'Bound'" @click="openClone(item)">{{ t('container.storage.action.clone') }}</button>
               </div>
             </div></td>
           </tr>
           <tr v-if="!pagedPvcs.length"><td class="empty-cell" colspan="10">{{ t('container.storage.empty') }}</td></tr>
+        </tbody>
+      </table>
+
+      <table v-else-if="activeTab === 'snapshot'" class="storage-table">
+        <thead><tr>
+          <th>{{ t('container.storage.columns.name') }}</th>
+          <th>{{ t('container.storage.columns.namespace') }}</th>
+          <th>{{ t('container.storage.columns.source') }}</th>
+          <th>{{ t('container.storage.columns.ready') }}</th>
+          <th>{{ t('container.storage.columns.capacity') }}</th>
+          <th>{{ t('container.storage.columns.createdAt') }}</th>
+          <th>{{ t('container.storage.columns.actions') }}</th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="item in pagedSnapshots" :key="`${item.namespace}/${item.name}`">
+            <td><span class="ellipsis" :title="item.name">{{ item.name }}</span></td>
+            <td>{{ item.namespace }}</td>
+            <td>{{ item.sourcePVC || '--' }}</td>
+            <td><span class="status"><i :class="`status-dot status-dot--${item.ready ? 'bound' : 'pending'}`" />{{ item.ready ? t('container.storage.ready') : t('container.storage.notReady') }}</span></td>
+            <td>{{ item.restoreSize || '--' }}</td>
+            <td>{{ formatDate(item.createdAt) }}</td>
+            <td><div class="row-actions">
+              <button type="button" :disabled="!item.ready" @click="openRestore(item)">{{ t('container.storage.action.restore') }}</button>
+              <button type="button" @click="removeSnapshot(item)">{{ t('container.storage.action.deleteSnapshot') }}</button>
+            </div></td>
+          </tr>
+          <tr v-if="!pagedSnapshots.length"><td class="empty-cell" colspan="7">{{ t('container.storage.empty') }}</td></tr>
         </tbody>
       </table>
 
@@ -688,7 +927,50 @@ function formatDate(value: string): string {
       </dl>
     </NetworkDrawer>
 
+    <NetworkDrawer v-model="snapshotCreateVisible" :title="t('container.storage.drawer.snapshotTitle')" :busy="snapshotCreateBusy" :error="snapshotCreateError" @confirm="submitCreateSnapshot">
+      <form class="storage-form" @submit.prevent="submitCreateSnapshot">
+        <label class="form-field"><span>{{ t('container.storage.form.name') }} *</span><input v-model.trim="snapshotCreateForm.name" type="text"></label>
+        <label class="form-field"><span>{{ t('container.storage.form.namespace') }} *</span><input v-model.trim="snapshotCreateForm.namespace" type="text"></label>
+        <label class="form-field"><span>{{ t('container.storage.form.sourcePVC') }} *</span><select v-model="snapshotCreateForm.sourcePVC"><option disabled value="">{{ t('container.storage.form.select') }}</option><option v-for="item in snapshotSourceOptions" :key="`${item.namespace}/${item.name}`" :value="item.name">{{ item.namespace }}/{{ item.name }}</option></select></label>
+        <label class="form-field"><span>{{ t('container.storage.form.snapshotClass') }} *</span><select v-model="snapshotCreateForm.className"><option disabled value="">{{ t('container.storage.form.select') }}</option><option v-for="item in snapshotClasses" :key="item.name" :value="item.name">{{ item.name }}</option></select></label>
+      </form>
+    </NetworkDrawer>
+
+    <NetworkDrawer v-model="restoreVisible" :title="t('container.storage.drawer.restoreTitle')" :busy="restoreBusy" :error="restoreError" @confirm="submitRestore">
+      <form class="storage-form" @submit.prevent="submitRestore">
+        <div class="form-tip">{{ restoreTarget?.namespace }}/{{ restoreTarget?.name }}</div>
+        <label class="form-field"><span>{{ t('container.storage.form.newPVCName') }} *</span><input v-model.trim="restoreForm.name" type="text"></label>
+        <label class="form-field"><span>{{ t('container.storage.form.storageClass') }} *</span><select v-model="restoreForm.storageClassName"><option disabled value="">{{ t('container.storage.form.select') }}</option><option v-for="item in storageClasses" :key="item.name" :value="item.name">{{ item.name }}</option></select></label>
+        <label class="form-field"><span>{{ t('container.storage.form.capacity') }}</span><input v-model.trim="restoreForm.size" type="text" placeholder="20Gi"></label>
+      </form>
+    </NetworkDrawer>
+
+    <NetworkDrawer v-model="cloneVisible" :title="t('container.storage.drawer.cloneTitle')" :busy="cloneBusy" :error="cloneError" @confirm="submitClone">
+      <form class="storage-form" @submit.prevent="submitClone">
+        <div class="form-tip">{{ cloneTarget?.namespace }}/{{ cloneTarget?.name }}</div>
+        <label class="form-field"><span>{{ t('container.storage.form.newPVCName') }} *</span><input v-model.trim="cloneForm.name" type="text"></label>
+        <label class="form-field"><span>{{ t('container.storage.form.storageClass') }} *</span><select v-model="cloneForm.storageClassName"><option v-for="item in storageClasses" :key="item.name" :value="item.name">{{ item.name }}</option></select></label>
+        <label class="form-field"><span>{{ t('container.storage.form.capacity') }}</span><input v-model.trim="cloneForm.size" type="text" placeholder="20Gi"></label>
+      </form>
+    </NetworkDrawer>
+
+    <NetworkDrawer v-model="deletePVCVisible" :title="t('container.storage.drawer.deleteTitle')" :busy="deletePVCBusy" :error="deletePVCError" @confirm="submitDeletePVC">
+      <form class="storage-form" @submit.prevent="submitDeletePVC">
+        <div class="form-tip">{{ deletePVCTarget?.namespace }}/{{ deletePVCTarget?.name }}</div>
+        <label class="form-field"><span>{{ t('container.storage.form.reclaimMode') }}</span><select v-model="deletePVCMode"><option value="retain">{{ t('container.storage.form.reclaimRetain') }}</option><option value="delete">{{ t('container.storage.form.reclaimDelete') }}</option></select></label>
+        <p class="form-tip">{{ t('container.storage.deleteTip') }}</p>
+        <label v-if="deletePVCMode === 'delete'" class="switch-field"><span>{{ t('container.storage.form.dataCleanupAuthorized') }}</span><input v-model="deletePVCAuthorized" type="checkbox"></label>
+      </form>
+    </NetworkDrawer>
+
     <HNBConfirmation v-model="confirmVisible" :title="confirmTitle" :description="confirmMessage" :loading="confirmBusy" :error="confirmError" :confirm-text="t('container.storage.action.confirm')" :cancel-text="t('container.storage.action.cancel')" danger @confirm="confirmOperation" />
+
+    <NetworkDrawer v-model="expandVisible" :title="t('container.storage.drawer.expandTitle')" :busy="expandBusy" :error="expandError" @confirm="submitExpand">
+      <form class="storage-form" @submit.prevent="submitExpand">
+        <div class="form-tip">{{ expandTarget?.namespace }}/{{ expandTarget?.name }} 当前容量 {{ expandTarget?.capacity }}</div>
+        <div class="form-field"><span>{{ t('container.storage.form.newCapacity') }} *</span><div class="capacity-field"><input v-model.number="expandSize" type="number" min="1"><select v-model="expandUnit"><option>Gi</option><option>Ti</option></select></div></div>
+      </form>
+    </NetworkDrawer>
   </section>
 </template>
 

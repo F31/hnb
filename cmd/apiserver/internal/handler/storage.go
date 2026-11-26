@@ -236,6 +236,31 @@ func (h *StorageHandler) TargetInventory(w http.ResponseWriter, r *http.Request)
 	writeStorageJSON(w, result)
 }
 
+type storageMetricObservation struct {
+	ProviderID   string
+	ResourceKind string
+	ResourceUID  string
+	Metrics      []map[string]any
+}
+
+type storageMetricSignal struct {
+	ResourceKind string `json:"resourceKind"`
+	ResourceUID  string `json:"resourceUid"`
+	MetricKind   string `json:"metricKind"`
+	State        string `json:"state"`
+	Source       string `json:"source,omitempty"`
+	Freshness    string `json:"freshness,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+}
+
+type storageHealthSummary struct {
+	HealthState       string                `json:"healthState"`
+	CapacityState     string                `json:"capacityState"`
+	SMARTState        string                `json:"smartState"`
+	Signals           []storageMetricSignal `json:"signals"`
+	DegradedResources []string              `json:"degradedResources"`
+}
+
 func (h *StorageHandler) TargetMetrics(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := storageTenant(r)
 	if !ok {
@@ -262,6 +287,7 @@ func (h *StorageHandler) TargetMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := make([]map[string]any, 0, len(rows))
+	observations := make([]storageMetricObservation, 0, len(rows))
 	for _, row := range rows {
 		var metrics []map[string]any
 		if err := json.Unmarshal(row.Metrics, &metrics); err != nil || len(metrics) != 6 {
@@ -275,8 +301,147 @@ func (h *StorageHandler) TargetMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, map[string]any{"schemaVersion": storageSchemaVersion, "providerId": row.ProviderID, "targetId": targetID,
 			"resourceKind": row.ResourceKind, "resourceUid": row.ResourceUID, "metrics": metrics})
+		observations = append(observations, storageMetricObservation{ProviderID: row.ProviderID, ResourceKind: row.ResourceKind, ResourceUID: row.ResourceUID, Metrics: metrics})
 	}
-	writeStorageJSON(w, map[string]any{"schemaVersion": storageSchemaVersion, "items": items, "total": len(items)})
+	writeStorageJSON(w, map[string]any{"schemaVersion": storageSchemaVersion, "items": items, "total": len(items), "healthSummary": summarizeStorageMetrics(observations)})
+}
+
+func summarizeStorageMetrics(observations []storageMetricObservation) storageHealthSummary {
+	summary := storageHealthSummary{HealthState: "Unknown", CapacityState: "Unknown", SMARTState: "Unknown", Signals: []storageMetricSignal{}, DegradedResources: []string{}}
+	healthFound, capacityFound, smartFound := false, false, false
+	healthHealthy, healthUnknown, healthDegraded, healthUnsupported := false, false, false, false
+	capacityHealthy, capacityUnknown, capacityUnsupported := false, false, false
+	smartHealthy, smartUnknown, smartDegraded, smartUnsupported := false, false, false, false
+	for _, observation := range observations {
+		for _, metric := range observation.Metrics {
+			kind, _ := metric["kind"].(string)
+			if kind != "health" && kind != "capacity" && kind != "smart" {
+				continue
+			}
+			signal := storageMetricSignal{ResourceKind: observation.ResourceKind, ResourceUID: observation.ResourceUID, MetricKind: kind}
+			signal.Source, _ = metric["source"].(string)
+			signal.Freshness, _ = metric["freshness"].(string)
+			signal.State = storageMetricState(metric)
+			summary.Signals = append(summary.Signals, signal)
+			switch kind {
+			case "health":
+				healthFound = true
+				switch signal.State {
+				case "Healthy":
+					healthHealthy = true
+				case "Degraded", "Unhealthy":
+					healthDegraded = true
+					healthUnknown = false
+					summary.DegradedResources = append(summary.DegradedResources, observation.ResourceKind+"/"+observation.ResourceUID)
+				case "NotApplicable":
+					healthUnsupported = true
+				default:
+					if !healthDegraded {
+						healthUnknown = true
+					}
+				}
+			case "capacity":
+				capacityFound = true
+				switch signal.State {
+				case "Known", "Healthy":
+					capacityHealthy = true
+				case "NotApplicable":
+					capacityUnsupported = true
+				default:
+					capacityUnknown = true
+				}
+			case "smart":
+				smartFound = true
+				switch signal.State {
+				case "Healthy":
+					smartHealthy = true
+				case "Degraded", "Unhealthy":
+					smartDegraded = true
+					smartUnknown = false
+				case "NotApplicable":
+					smartUnsupported = true
+				default:
+					if !smartDegraded {
+						smartUnknown = true
+					}
+				}
+			}
+			if kind == "health" && strings.Contains(strings.ToLower(signal.Source), "smart") {
+				smartFound = true
+				switch signal.State {
+				case "Healthy":
+					smartHealthy = true
+				case "Degraded", "Unhealthy":
+					smartDegraded = true
+					smartUnknown = false
+				case "NotApplicable":
+					smartUnsupported = true
+				default:
+					if !smartDegraded {
+						smartUnknown = true
+					}
+				}
+			}
+		}
+	}
+	switch {
+	case !healthFound:
+		summary.HealthState = "Unknown"
+	case healthDegraded:
+		summary.HealthState = "Degraded"
+	case healthUnknown:
+		summary.HealthState = "Unknown"
+	case healthHealthy:
+		summary.HealthState = "Healthy"
+	case healthUnsupported:
+		summary.HealthState = "NotApplicable"
+	}
+	switch {
+	case !capacityFound:
+		summary.CapacityState = "Unknown"
+	case capacityUnknown:
+		summary.CapacityState = "Unknown"
+	case capacityHealthy:
+		summary.CapacityState = "Known"
+	case capacityUnsupported:
+		summary.CapacityState = "NotApplicable"
+	}
+	switch {
+	case !smartFound:
+		summary.SMARTState = "Unknown"
+	case smartDegraded:
+		summary.SMARTState = "Degraded"
+	case smartUnknown:
+		summary.SMARTState = "Unknown"
+	case smartHealthy:
+		summary.SMARTState = "Healthy"
+	case smartUnsupported:
+		summary.SMARTState = "NotApplicable"
+	}
+	return summary
+}
+
+func storageMetricState(metric map[string]any) string {
+	freshness, _ := metric["freshness"].(string)
+	if freshness != "" && freshness != "Fresh" {
+		return "Unknown"
+	}
+	status, _ := metric["status"].(string)
+	applicability, _ := metric["applicability"].(string)
+	if status != "Known" {
+		if applicability == "Unsupported" {
+			return "NotApplicable"
+		}
+		return "Unknown"
+	}
+	value, ok := metric["value"].(float64)
+	if !ok {
+		value, _ = metric["value"].(json.Number).Float64()
+	}
+	if value == 0 {
+		return "Degraded"
+	}
+	return "Healthy"
 }
 
 func appendStorageProjection(result *storageInventoryResponse, row storageProjectionRow, registrations map[string]bool, now time.Time) error {

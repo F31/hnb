@@ -1,0 +1,253 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+const (
+	notificationMaxAttempts = 5
+	notificationRetryBase   = 30 * time.Second
+)
+
+type notificationDispatcher struct {
+	db       *sql.DB
+	client   *http.Client
+	interval time.Duration
+}
+
+func newNotificationDispatcher(db *sql.DB, interval time.Duration) *notificationDispatcher {
+	return &notificationDispatcher{db: db, client: &http.Client{Timeout: 10 * time.Second}, interval: interval}
+}
+
+func (d *notificationDispatcher) Run(ctx context.Context) {
+	if d.interval <= 0 {
+		return
+	}
+	ticker := time.NewTicker(d.interval)
+	defer ticker.Stop()
+	_, _ = d.db.ExecContext(ctx, `UPDATE notification_jobs SET state='pending' WHERE state='sending' AND updated_at < now() - interval '10 minutes'`)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := d.dispatch(ctx); err != nil {
+				log.Printf("[notification] dispatch: %v", err)
+			}
+		}
+	}
+}
+
+type pendingNotification struct {
+	JobID       string
+	AlertID     string
+	ChannelID   string
+	ChannelType string
+	ConfigRef   string
+	TenantID    string
+	Severity    string
+	Status      string
+	Summary     string
+	Labels      []byte
+	StartedAt   time.Time
+	ResolvedAt  sql.NullTime
+}
+
+func (d *notificationDispatcher) dispatch(ctx context.Context) error {
+	rows, err := d.db.QueryContext(ctx, `
+		SELECT j.id, j.alert_id, j.channel_id, n.type, n.config_ref,
+		       a.tenant_id, a.severity, a.state, a.summary, a.labels, a.first_seen_at, a.resolved_at
+		FROM notification_jobs j
+		JOIN notification_channels n ON n.id = j.channel_id AND n.enabled
+		JOIN alert_instances a ON a.id = j.alert_id
+		WHERE j.state = 'pending' AND j.scheduled_at <= now() AND n.type IN ('portal', 'webhook')
+		ORDER BY j.priority DESC, j.created_at
+		LIMIT 20`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var pending []pendingNotification
+	for rows.Next() {
+		var item pendingNotification
+		if err := rows.Scan(&item.JobID, &item.AlertID, &item.ChannelID, &item.ChannelType, &item.ConfigRef,
+			&item.TenantID, &item.Severity, &item.Status, &item.Summary, &item.Labels, &item.StartedAt, &item.ResolvedAt); err != nil {
+			return err
+		}
+		pending = append(pending, item)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, item := range pending {
+		if err := d.deliver(ctx, item); err != nil {
+			log.Printf("[notification] deliver job %s: %v", item.JobID, err)
+		}
+	}
+	return nil
+}
+
+func (d *notificationDispatcher) deliver(ctx context.Context, item pendingNotification) error {
+	var payload struct {
+		EventID    string            `json:"event_id"`
+		AlertID    string            `json:"alert_id"`
+		TenantID   string            `json:"tenant_id"`
+		Severity   string            `json:"severity"`
+		Status     string            `json:"status"`
+		Summary    string            `json:"summary"`
+		Labels     map[string]string `json:"labels"`
+		StartedAt  time.Time         `json:"started_at"`
+		ResolvedAt *time.Time        `json:"resolved_at,omitempty"`
+	}
+	payload.EventID, payload.AlertID, payload.TenantID = item.AlertID, item.AlertID, item.TenantID
+	payload.Severity, payload.Status, payload.Summary, payload.StartedAt = item.Severity, item.Status, item.Summary, item.StartedAt
+	json.Unmarshal(item.Labels, &payload.Labels)
+	if item.ResolvedAt.Valid {
+		payload.ResolvedAt = &item.ResolvedAt.Time
+	}
+	body, _ := json.Marshal(payload)
+	destination := "portal"
+	if item.ChannelType == "webhook" {
+		destination = maskedDestination(item.ConfigRef)
+	}
+	recordID, attempts, err := d.ensureDelivery(ctx, item, destination)
+	if err != nil {
+		return err
+	}
+	if attempts >= notificationMaxAttempts {
+		d.finishDelivery(ctx, recordID, item.JobID, "failed", "permanent_failure", 0, attempts, false)
+		return fmt.Errorf("notification retry budget exhausted")
+	}
+	class, code := "success", 0
+	if item.ChannelType == "webhook" {
+		class, code, err = deliverWebhook(ctx, d.client, item.ConfigRef, body)
+	}
+	if err != nil {
+		retry := class == "transient_failure" && attempts+1 < notificationMaxAttempts
+		d.finishDelivery(ctx, recordID, item.JobID, "failed", class, code, attempts, retry)
+		return err
+	}
+	d.finishDelivery(ctx, recordID, item.JobID, "delivered", class, code, attempts, false)
+	return nil
+}
+
+func (d *notificationDispatcher) ensureDelivery(ctx context.Context, item pendingNotification, destination string) (string, int, error) {
+	var id string
+	var attempts int
+	err := d.db.QueryRowContext(ctx, `SELECT id, attempt_count FROM delivery_records WHERE job_id=$1 ORDER BY created_at LIMIT 1`, item.JobID).Scan(&id, &attempts)
+	if err == nil {
+		_, err = d.db.ExecContext(ctx, `UPDATE delivery_records SET state='sending' WHERE id=$1`, id)
+		return id, attempts, err
+	}
+	if err != sql.ErrNoRows {
+		return "", 0, err
+	}
+	err = d.db.QueryRowContext(ctx, `
+		INSERT INTO delivery_records (job_id, channel_type, destination_masked, state)
+		VALUES ($1, $2, $3, 'sending') RETURNING id`, item.JobID, item.ChannelType, destination).Scan(&id)
+	return id, 0, err
+}
+
+func (d *notificationDispatcher) finishDelivery(ctx context.Context, deliveryID, jobID, state, resultClass string, responseCode, attempts int, retry bool) {
+	recordState := state
+	jobState := state
+	var retryAt time.Time
+	if retry {
+		recordState = "pending"
+		jobState = "pending"
+		retryAt = time.Now().UTC().Add(notificationRetryDelay(attempts + 1))
+	}
+	_, err := d.db.ExecContext(ctx, `
+		UPDATE delivery_records SET state=$2, attempt_count=attempt_count+1,
+			accepted_at=CASE WHEN $2='delivered' THEN now() ELSE accepted_at END,
+			delivered_at=CASE WHEN $2='delivered' THEN now() ELSE delivered_at END,
+			last_error_class=CASE WHEN $2='delivered' THEN NULL ELSE $3 END,
+			next_attempt_at=CASE WHEN $4 THEN $5 ELSE NULL END
+		WHERE id=$1`, deliveryID, recordState, resultClass, retry, retryAt)
+	if err != nil {
+		log.Printf("[notification] update delivery %s: %v", deliveryID, err)
+	}
+	_, err = d.db.ExecContext(ctx, `
+		UPDATE notification_jobs SET state=$2, scheduled_at=CASE WHEN $3 THEN $4 ELSE scheduled_at END, updated_at=now() WHERE id=$1`,
+		jobID, jobState, retry, retryAt)
+	if err != nil {
+		log.Printf("[notification] update job %s: %v", jobID, err)
+	}
+	_, err = d.db.ExecContext(ctx, `
+		INSERT INTO delivery_attempts (delivery_id, attempted_at, result_class, response_code, duration)
+		VALUES ($1, now(), $2, NULLIF($3,0), '')`, deliveryID, resultClass, responseCode)
+	if err != nil {
+		log.Printf("[notification] record attempt %s: %v", deliveryID, err)
+	}
+}
+
+func notificationRetryDelay(attempt int) time.Duration {
+	delay := notificationRetryBase
+	for i := 1; i < attempt; i++ {
+		delay *= 2
+		if delay >= 30*time.Minute {
+			return 30 * time.Minute
+		}
+	}
+	return delay
+}
+
+func deliverWebhook(ctx context.Context, client *http.Client, configRef string, body []byte) (string, int, error) {
+	target, err := webhookURL(configRef)
+	if err != nil {
+		return "permanent_failure", 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+	if err != nil {
+		return "permanent_failure", 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "transient_failure", 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return "success", resp.StatusCode, nil
+	}
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		return "transient_failure", resp.StatusCode, fmt.Errorf("webhook returned %d", resp.StatusCode)
+	}
+	return "permanent_failure", resp.StatusCode, fmt.Errorf("webhook returned %d", resp.StatusCode)
+}
+
+func webhookURL(configRef string) (string, error) {
+	var config struct {
+		URL string `json:"url"`
+	}
+	if strings.HasPrefix(strings.TrimSpace(configRef), "{") {
+		if err := json.Unmarshal([]byte(configRef), &config); err != nil {
+			return "", err
+		}
+	} else {
+		config.URL = strings.TrimSpace(configRef)
+	}
+	u, err := url.Parse(config.URL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("webhook channel config_ref must be an http(s) URL")
+	}
+	return u.String(), nil
+}
+
+func maskedDestination(configRef string) string {
+	target, err := webhookURL(configRef)
+	if err != nil {
+		return "invalid-webhook-url"
+	}
+	u, _ := url.Parse(target)
+	return u.Host
+}

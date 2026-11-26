@@ -8,10 +8,13 @@ import (
 )
 
 type Config struct {
-	ListenAddr string
-	DBDSN      string
-	NATSURL    string
-	EvalInterval time.Duration
+	ListenAddr           string
+	DBDSN                string
+	NATSURL              string
+	EvalInterval         time.Duration
+	AlertmanagerToken    string
+	AlertmanagerTenantID string
+	NotificationInterval time.Duration
 }
 
 func Load() (*Config, error) {
@@ -21,6 +24,9 @@ func Load() (*Config, error) {
 	flag.StringVar(&cfg.DBDSN, "db-dsn", envOrDefault("DB_DSN", ""), "PostgreSQL DSN")
 	flag.StringVar(&cfg.NATSURL, "nats-url", envOrDefault("NATS_URL", "nats://localhost:4222"), "NATS server URL")
 	flag.DurationVar(&cfg.EvalInterval, "eval-interval", envOrDefaultDuration("EVAL_INTERVAL", 30*time.Second), "Alert evaluation interval")
+	flag.StringVar(&cfg.AlertmanagerToken, "alertmanager-token", envOrDefault("ALERTMANAGER_WEBHOOK_TOKEN", ""), "Bearer token for Alertmanager webhook ingestion")
+	flag.StringVar(&cfg.AlertmanagerTenantID, "alertmanager-tenant-id", envOrDefault("ALERTMANAGER_TENANT_ID", ""), "Trusted tenant ID injected into Alertmanager events")
+	flag.DurationVar(&cfg.NotificationInterval, "notification-interval", envOrDefaultDuration("NOTIFICATION_INTERVAL", 10*time.Second), "Notification delivery poll interval")
 
 	flag.Parse()
 

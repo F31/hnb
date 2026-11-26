@@ -109,7 +109,7 @@ func NewCompatibilityMatrix(data []byte, now func() time.Time) (*CompatibilityMa
 		document.EffectiveAt.IsZero() || !document.ExpiresAt.After(document.EffectiveAt) || len(document.Rows) != 2 {
 		return nil, errors.New("compatibility matrix metadata is invalid")
 	}
-	wantedActions := []string{"create", "import", "upgrade", "unmanage", "node-add", "node-manage", "network-policy", "gateway"}
+	wantedActions := []string{"create", "import", "upgrade", "unmanage", "node-add", "node-manage", "network-policy", "gateway", "pvc-expand", "snapshot-create", "snapshot-restore", "pvc-clone", "snapshot-delete", "pvc-delete"}
 	seen := make(map[string]struct{}, len(document.Rows))
 	for _, row := range document.Rows {
 		if (row.TargetKind != "KubernetesTarget" && row.TargetKind != "EdgeRuntimeTarget") || row.ProviderID == "" ||
@@ -199,6 +199,18 @@ func lifecycleAction(kind IntentKind) (string, bool) {
 		return "network-policy", true
 	case IntentApplyGateway, IntentDeleteGateway, IntentRollbackGateway, IntentApplyHTTPRoute, IntentDeleteHTTPRoute, IntentRollbackHTTPRoute:
 		return "gateway", true
+	case IntentExpandPersistentVolumeClaim:
+		return "pvc-expand", true
+	case IntentCreateVolumeSnapshot:
+		return "snapshot-create", true
+	case IntentRestoreVolumeSnapshot:
+		return "snapshot-restore", true
+	case IntentClonePersistentVolumeClaim:
+		return "pvc-clone", true
+	case IntentDeleteVolumeSnapshot:
+		return "snapshot-delete", true
+	case IntentDeletePersistentVolumeClaim:
+		return "pvc-delete", true
 	default:
 		return "", false
 	}

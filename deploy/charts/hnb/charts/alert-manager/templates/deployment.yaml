@@ -44,6 +44,15 @@ spec:
               {{- else }}
               value: {{ .Values.db.dsn | default $.Values.global.postgresql.dsn | quote }}
               {{- end }}
+            {{- if .Values.alertmanager.existingWebhookTokenSecret }}
+            - name: ALERTMANAGER_WEBHOOK_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.alertmanager.existingWebhookTokenSecret | quote }}
+                  key: {{ .Values.alertmanager.webhookTokenSecretKey | default "token" | quote }}
+            - name: ALERTMANAGER_TENANT_ID
+              value: {{ required "alert-manager.alertmanager.tenantId is required when webhook ingestion is enabled" .Values.alertmanager.tenantId | quote }}
+            {{- end }}
           ports:
             - containerPort: 8080
               name: http

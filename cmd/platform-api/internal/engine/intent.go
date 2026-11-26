@@ -37,6 +37,12 @@ const (
 	IntentApplyNetworkPolicy           IntentKind = "ApplyNetworkPolicy"
 	IntentDeleteNetworkPolicy          IntentKind = "DeleteNetworkPolicy"
 	IntentRollbackNetworkPolicy        IntentKind = "RollbackNetworkPolicy"
+	IntentExpandPersistentVolumeClaim  IntentKind = "ExpandPersistentVolumeClaim"
+	IntentCreateVolumeSnapshot         IntentKind = "CreateVolumeSnapshot"
+	IntentRestoreVolumeSnapshot        IntentKind = "RestoreVolumeSnapshot"
+	IntentClonePersistentVolumeClaim   IntentKind = "ClonePersistentVolumeClaim"
+	IntentDeleteVolumeSnapshot         IntentKind = "DeleteVolumeSnapshot"
+	IntentDeletePersistentVolumeClaim  IntentKind = "DeletePersistentVolumeClaim"
 	IntentApplyGateway                 IntentKind = "ApplyGateway"
 	IntentDeleteGateway                IntentKind = "DeleteGateway"
 	IntentRollbackGateway              IntentKind = "RollbackGateway"
@@ -67,6 +73,12 @@ var intentKindValid = map[IntentKind]bool{
 	IntentApplyNetworkPolicy:           true,
 	IntentDeleteNetworkPolicy:          true,
 	IntentRollbackNetworkPolicy:        true,
+	IntentExpandPersistentVolumeClaim:  true,
+	IntentCreateVolumeSnapshot:         true,
+	IntentRestoreVolumeSnapshot:        true,
+	IntentClonePersistentVolumeClaim:   true,
+	IntentDeleteVolumeSnapshot:         true,
+	IntentDeletePersistentVolumeClaim:  true,
 	IntentApplyGateway:                 true,
 	IntentDeleteGateway:                true,
 	IntentRollbackGateway:              true,
@@ -93,6 +105,8 @@ func requiresReleaseID(kind IntentKind) bool {
 		IntentApplyNetworkPolicy, IntentDeleteNetworkPolicy, IntentRollbackNetworkPolicy,
 		IntentApplyGateway, IntentDeleteGateway, IntentRollbackGateway,
 		IntentApplyHTTPRoute, IntentDeleteHTTPRoute, IntentRollbackHTTPRoute,
+		IntentExpandPersistentVolumeClaim, IntentCreateVolumeSnapshot, IntentRestoreVolumeSnapshot, IntentClonePersistentVolumeClaim,
+		IntentDeleteVolumeSnapshot, IntentDeletePersistentVolumeClaim,
 		IntentImportStorageClassBinding, IntentReconcileStorageClassBinding:
 		return false
 	case IntentInstallStorageDriver, IntentUpgradeStorageDriver, IntentUninstallStorageDriver:
@@ -276,7 +290,19 @@ func IsClusterIntentKind(kind IntentKind) bool {
 		kind == IntentUpgradeRuntimeTarget || kind == IntentDeleteRuntimeTarget ||
 		kind == IntentAddNodesRuntimeTarget || kind == IntentManageNode ||
 		kind == IntentApplyNetworkPolicy || kind == IntentDeleteNetworkPolicy || kind == IntentRollbackNetworkPolicy ||
-		IsGatewayIntentKind(kind)
+		IsGatewayIntentKind(kind) || IsPVCExpansionIntentKind(kind) || IsVolumeSnapshotIntentKind(kind) || IsStorageDeleteIntentKind(kind)
+}
+
+func IsPVCExpansionIntentKind(kind IntentKind) bool {
+	return kind == IntentExpandPersistentVolumeClaim
+}
+
+func IsVolumeSnapshotIntentKind(kind IntentKind) bool {
+	return kind == IntentCreateVolumeSnapshot || kind == IntentRestoreVolumeSnapshot || kind == IntentClonePersistentVolumeClaim || kind == IntentDeleteVolumeSnapshot
+}
+
+func IsStorageDeleteIntentKind(kind IntentKind) bool {
+	return kind == IntentDeleteVolumeSnapshot || kind == IntentDeletePersistentVolumeClaim
 }
 
 func IsGatewayIntentKind(kind IntentKind) bool {
@@ -743,7 +769,8 @@ func validateClusterIntentSpec(intent *RuntimeIntent) error {
 			intent.Spec.CloudCoreEndpoint = normalized
 		}
 	case IntentUpgradeRuntimeTarget, IntentDeleteRuntimeTarget, IntentAddNodesRuntimeTarget, IntentManageNode, IntentApplyNetworkPolicy, IntentDeleteNetworkPolicy, IntentRollbackNetworkPolicy,
-		IntentApplyGateway, IntentDeleteGateway, IntentRollbackGateway, IntentApplyHTTPRoute, IntentDeleteHTTPRoute, IntentRollbackHTTPRoute:
+		IntentApplyGateway, IntentDeleteGateway, IntentRollbackGateway, IntentApplyHTTPRoute, IntentDeleteHTTPRoute, IntentRollbackHTTPRoute,
+		IntentExpandPersistentVolumeClaim, IntentCreateVolumeSnapshot, IntentRestoreVolumeSnapshot, IntentClonePersistentVolumeClaim, IntentDeleteVolumeSnapshot, IntentDeletePersistentVolumeClaim:
 		if _, err := uuid.Parse(intent.Spec.TargetID); err != nil {
 			return &ValidationError{Field: "spec.targetId", Reason: "must be a valid UUID"}
 		}
@@ -789,6 +816,30 @@ func validateClusterIntentSpec(intent *RuntimeIntent) error {
 				return err
 			}
 		}
+		if IsPVCExpansionIntentKind(intent.Kind) {
+			if intent.Spec.TargetKind != "KubernetesTarget" {
+				return &ValidationError{Field: "spec.targetKind", Reason: "PVC expansion requires KubernetesTarget"}
+			}
+			if err := validatePVCExpansion(intent.Spec.Parameters); err != nil {
+				return err
+			}
+		}
+		if IsVolumeSnapshotIntentKind(intent.Kind) && intent.Kind != IntentDeleteVolumeSnapshot {
+			if intent.Spec.TargetKind != "KubernetesTarget" {
+				return &ValidationError{Field: "spec.targetKind", Reason: "volume snapshot operations require KubernetesTarget"}
+			}
+			if err := validateVolumeSnapshotIntent(intent.Kind, intent.Spec.Parameters); err != nil {
+				return err
+			}
+		}
+		if IsStorageDeleteIntentKind(intent.Kind) {
+			if intent.Spec.TargetKind != "KubernetesTarget" {
+				return &ValidationError{Field: "spec.targetKind", Reason: "storage deletion requires KubernetesTarget"}
+			}
+			if err := validateStorageDelete(intent.Kind, intent.Spec.Parameters); err != nil {
+				return err
+			}
+		}
 	}
 	if intent.Spec.CredentialSecretRef != nil && strings.TrimSpace(intent.Spec.CredentialSecretRef.Name) == "" {
 		return &ValidationError{Field: "spec.credentialSecretRef.name", Reason: "required"}
@@ -811,6 +862,120 @@ func gatewayResourceKind(kind IntentKind) string {
 		return "HTTPRoute"
 	}
 	return "Gateway"
+}
+
+func validateStorageDelete(kind IntentKind, parameters map[string]any) error {
+	action := "delete"
+	if value, _ := parameters["action"].(string); value != action {
+		return &ValidationError{Field: "spec.parameters.action", Reason: "must be delete"}
+	}
+	namespace, _ := parameters["namespace"].(string)
+	name, _ := parameters["name"].(string)
+	uid, _ := parameters["expectedUID"].(string)
+	if namespace == "" || len(namespace) > 63 || name == "" || len(name) > 253 || uid == "" || len(uid) > 128 {
+		return &ValidationError{Field: "spec.parameters", Reason: "namespace, name, and expectedUID are required"}
+	}
+	if kind == IntentDeletePersistentVolumeClaim {
+		mode, _ := parameters["mode"].(string)
+		if mode != "retain" && mode != "delete" {
+			return &ValidationError{Field: "spec.parameters.mode", Reason: "must be retain or delete"}
+		}
+		if value, _ := parameters["dataCleanupAuthorized"].(string); value != "" && value != "true" {
+			return &ValidationError{Field: "spec.parameters.dataCleanupAuthorized", Reason: "must be true when present"}
+		}
+	}
+	return nil
+}
+
+func validateVolumeSnapshotIntent(kind IntentKind, parameters map[string]any) error {
+	action := "create"
+	allowed := map[string]bool{"action": true, "namespace": true, "name": true}
+	if kind == IntentDeleteVolumeSnapshot {
+		// delete is handled by validateStorageDelete
+	} else if kind == IntentCreateVolumeSnapshot {
+		allowed["sourcePVC"], allowed["snapshotClassName"], allowed["expectedPVCUID"] = true, true, true
+	} else if kind == IntentRestoreVolumeSnapshot {
+		action = "restore"
+		allowed["snapshotName"], allowed["storageClassName"], allowed["expectedSnapshotUID"], allowed["size"] = true, true, true, true
+	} else {
+		action = "clone"
+		allowed["sourcePVC"], allowed["storageClassName"], allowed["expectedPVCUID"], allowed["size"] = true, true, true, true
+	}
+	if value, _ := parameters["action"].(string); value != action {
+		return &ValidationError{Field: "spec.parameters.action", Reason: "must be " + action}
+	}
+	for key := range parameters {
+		if !allowed[key] {
+			return &ValidationError{Field: "spec.parameters." + key, Reason: "unsupported field"}
+		}
+	}
+	namespace, _ := parameters["namespace"].(string)
+	name, _ := parameters["name"].(string)
+	if namespace == "" || len(namespace) > 63 || name == "" || len(name) > 253 {
+		return &ValidationError{Field: "spec.parameters.namespace", Reason: "namespace and name are required"}
+	}
+	switch kind {
+	case IntentCreateVolumeSnapshot:
+		if source, _ := parameters["sourcePVC"].(string); source == "" || len(source) > 253 {
+			return &ValidationError{Field: "spec.parameters.sourcePVC", Reason: "is required"}
+		}
+		if class, _ := parameters["snapshotClassName"].(string); class == "" || len(class) > 253 {
+			return &ValidationError{Field: "spec.parameters.snapshotClassName", Reason: "is required"}
+		}
+		if uid, _ := parameters["expectedPVCUID"].(string); uid == "" || len(uid) > 128 {
+			return &ValidationError{Field: "spec.parameters.expectedPVCUID", Reason: "is required"}
+		}
+	case IntentRestoreVolumeSnapshot:
+		if snapshot, _ := parameters["snapshotName"].(string); snapshot == "" || len(snapshot) > 253 {
+			return &ValidationError{Field: "spec.parameters.snapshotName", Reason: "is required"}
+		}
+		if uid, _ := parameters["expectedSnapshotUID"].(string); uid == "" || len(uid) > 128 {
+			return &ValidationError{Field: "spec.parameters.expectedSnapshotUID", Reason: "is required"}
+		}
+		fallthrough
+	default:
+		if class, _ := parameters["storageClassName"].(string); class == "" || len(class) > 253 {
+			return &ValidationError{Field: "spec.parameters.storageClassName", Reason: "is required"}
+		}
+		if kind == IntentClonePersistentVolumeClaim {
+			if source, _ := parameters["sourcePVC"].(string); source == "" || len(source) > 253 {
+				return &ValidationError{Field: "spec.parameters.sourcePVC", Reason: "is required"}
+			}
+			if uid, _ := parameters["expectedPVCUID"].(string); uid == "" || len(uid) > 128 {
+				return &ValidationError{Field: "spec.parameters.expectedPVCUID", Reason: "is required"}
+			}
+		}
+	}
+	if size, _ := parameters["size"].(string); size != "" && !regexp.MustCompile(`^[1-9][0-9]*(\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$`).MatchString(strings.TrimSpace(size)) {
+		return &ValidationError{Field: "spec.parameters.size", Reason: "must be a positive Kubernetes quantity"}
+	}
+	return nil
+}
+
+func validatePVCExpansion(parameters map[string]any) error {
+	allowed := map[string]bool{"action": true, "namespace": true, "name": true, "expectedUID": true, "requestedSize": true, "storageClassUID": true}
+	if value, _ := parameters["action"].(string); value != "expand" {
+		return &ValidationError{Field: "spec.parameters.action", Reason: "must be expand"}
+	}
+	for key := range parameters {
+		if !allowed[key] {
+			return &ValidationError{Field: "spec.parameters." + key, Reason: "unsupported field"}
+		}
+	}
+	namespace, _ := parameters["namespace"].(string)
+	name, _ := parameters["name"].(string)
+	uid, _ := parameters["expectedUID"].(string)
+	size, _ := parameters["requestedSize"].(string)
+	if namespace == "" || len(namespace) > 63 || name == "" || len(name) > 253 || uid == "" || len(uid) > 128 {
+		return &ValidationError{Field: "spec.parameters", Reason: "namespace, name, and expectedUID are required"}
+	}
+	if !regexp.MustCompile(`^[1-9][0-9]*(\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$`).MatchString(strings.TrimSpace(size)) {
+		return &ValidationError{Field: "spec.parameters.requestedSize", Reason: "must be a positive Kubernetes quantity"}
+	}
+	if classUID, _ := parameters["storageClassUID"].(string); len(classUID) > 128 {
+		return &ValidationError{Field: "spec.parameters.storageClassUID", Reason: "is too long"}
+	}
+	return nil
 }
 
 func validateGatewayManagement(kind IntentKind, parameters map[string]any) error {

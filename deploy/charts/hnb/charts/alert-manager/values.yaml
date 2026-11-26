@@ -8,6 +8,11 @@ nats:
   # Plane account Secret providing user/password for NATS authentication.
   existingAccountSecret: ""
   existingClientTLSSecret: ""
+alertmanager:
+  # Optional Secret enabling POST /api/v1/alerts/alertmanager.
+  existingWebhookTokenSecret: ""
+  webhookTokenSecretKey: token
+  tenantId: ""
 db:
   existingSecret: ""
   secretKey: dsn

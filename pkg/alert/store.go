@@ -1,7 +1,10 @@
 package alert
 
 import (
+	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,10 +111,105 @@ func (s *AlertDBStore) CreateEvent(event *AlertEvent) error {
 	return err
 }
 
+func (s *AlertDBStore) UpsertEvent(tenantID, fingerprint string, event *AlertEvent) error {
+	labelsJSON, _ := json.Marshal(event.Labels)
+	annotationsJSON, _ := json.Marshal(event.Annotations)
+	return s.db.QueryRow(`
+		INSERT INTO alert_instances (tenant_id, source, severity, fingerprint, state, summary,
+			first_seen_at, last_seen_at, resolved_at, labels, source_ref)
+		VALUES ($1, 'alertmanager', $2, $3, $4, $5, $6, $6, $7, $8, $9)
+		ON CONFLICT (tenant_id, fingerprint) WHERE state != 'resolved'
+		DO UPDATE SET
+			state = CASE WHEN alert_instances.state IN ('acknowledged','silenced') AND EXCLUDED.state = 'firing'
+				THEN alert_instances.state ELSE EXCLUDED.state END,
+			last_seen_at = EXCLUDED.last_seen_at,
+			resolved_at = EXCLUDED.resolved_at,
+			severity = EXCLUDED.severity,
+			summary = EXCLUDED.summary,
+			labels = EXCLUDED.labels,
+			occurrence_count = alert_instances.occurrence_count + CASE WHEN EXCLUDED.state = 'firing' THEN 1 ELSE 0 END
+		RETURNING id`,
+		tenantID, string(event.Severity), fingerprint, string(event.Status), event.Message,
+		event.StartedAt, event.ResolvedAt, labelsJSON, string(annotationsJSON)).Scan(&event.ID)
+}
+
+func (s *AlertDBStore) EnqueueNotificationJobs(ctx context.Context, event *AlertEvent) error {
+	if event.Labels["tenant_id"] == "" || event.Status == StatusSilenced {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT p.id, p.tenant_scope, p.matchers, p.contact_group_id, p.channels, p.recovery_notification
+		FROM notification_policies p JOIN contact_groups cg ON cg.id = p.contact_group_id
+		WHERE cg.tenant_id = $1
+		ORDER BY CASE p.tenant_scope WHEN 'project' THEN 0 WHEN 'tenant' THEN 1 ELSE 2 END, p.created_at`, event.Labels["tenant_id"])
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var policy NotificationPolicy
+	for rows.Next() {
+		var matchersJSON, channelsJSON []byte
+		if err := rows.Scan(&policy.ID, &policy.TenantScope, &matchersJSON, &policy.ContactGroupID, &channelsJSON, &policy.RecoveryNotification); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(matchersJSON, &policy.Matchers); err != nil {
+			continue
+		}
+		if err := json.Unmarshal(channelsJSON, &policy.Channels); err != nil {
+			continue
+		}
+		if policyMatches(policy.Matchers, event.Labels) {
+			break
+		}
+		policy.ID = ""
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if policy.ID == "" || (event.Status == StatusResolved && !policy.RecoveryNotification) {
+		return nil
+	}
+	priority := 50
+	if event.Severity == SeverityCritical {
+		priority = 90
+	} else if event.Severity == SeverityInfo {
+		priority = 20
+	}
+	snapshot, _ := json.Marshal(map[string]any{
+		"policyId": policy.ID, "contactGroupId": policy.ContactGroupID,
+		"channels": policy.Channels, "scope": policy.TenantScope,
+	})
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, channelType := range policy.Channels {
+		var channelID string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM notification_channels WHERE tenant_id=$1 AND type=$2 AND enabled LIMIT 1`,
+			event.Labels["tenant_id"], channelType).Scan(&channelID); err != nil {
+			if err == sql.ErrNoRows {
+				continue
+			}
+			return err
+		}
+		sum := sha256.Sum256([]byte(event.ID + "|" + channelID + "|" + string(event.Status)))
+		key := hex.EncodeToString(sum[:])
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO notification_jobs (alert_id, policy_snapshot, channel_id, idempotency_key, priority, scheduled_at, state)
+			VALUES ($1, $2, $3, $4, $5, now(), 'pending')
+			ON CONFLICT (idempotency_key) DO NOTHING`,
+			event.ID, snapshot, channelID, key, priority); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *AlertDBStore) UpdateEvent(event *AlertEvent) error {
 	_, err := s.db.Exec(`
-		UPDATE alert_instances SET state=$2, resolved_at=$3, acknowledged_by=NULLIF($4,''), updated_at=now() WHERE id=$1`,
-		event.ID, string(event.Status), event.ResolvedAt, event.AcknowledgedBy)
+		UPDATE alert_instances SET state=$2, resolved_at=$3, acknowledged_by=NULLIF($4,''), assignee_id=NULLIF($5,''), updated_at=now() WHERE id=$1`,
+		event.ID, string(event.Status), event.ResolvedAt, event.AcknowledgedBy, event.AssigneeID)
 	return err
 }
 
@@ -123,12 +221,13 @@ func (s *AlertDBStore) GetEvent(id string) (*AlertEvent, error) {
 
 	err := s.db.QueryRow(`
 		SELECT a.id, COALESCE(a.rule_id::text,''), COALESCE(r.name,''), a.severity, a.state,
-		       a.summary, a.labels, COALESCE(a.source_ref,'{}')::bytea, 0, a.first_seen_at,
-		       a.resolved_at, a.acknowledged_by
+		       a.summary, a.labels, COALESCE(a.source_ref,'{}'), 0, a.first_seen_at,
+		       a.resolved_at, a.acknowledged_by, a.assignee_id,
+		       COALESCE(a.resource_ref,''), COALESCE(a.operation_id::text,''), COALESCE(a.runbook_ref,'')
 		FROM alert_instances a LEFT JOIN alert_rules r ON r.id=a.rule_id WHERE a.id = $1`, id).
 		Scan(&event.ID, &event.RuleID, &event.RuleName, &event.Severity, &event.Status,
 			&event.Message, &labelsJSON, &annotationsJSON, &event.Value, &event.StartedAt,
-			&resolvedAt, &acknowledgedBy)
+			&resolvedAt, &acknowledgedBy, &event.AssigneeID, &event.ResourceRef, &event.OperationID, &event.RunbookRef)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +244,8 @@ func (s *AlertDBStore) GetEvent(id string) (*AlertEvent, error) {
 
 func (s *AlertDBStore) ListEvents(severity Severity, status Status, limit int) ([]AlertEvent, error) {
 	query := `SELECT a.id, COALESCE(a.rule_id::text,''), COALESCE(r.name,''), a.severity, a.state,
-		a.summary, a.labels, '{}'::jsonb, 0, a.first_seen_at, a.resolved_at, a.acknowledged_by
+		a.summary, a.labels, '{}'::jsonb, 0, a.first_seen_at, a.resolved_at, a.acknowledged_by,
+		COALESCE(a.assignee_id,''), COALESCE(a.resource_ref,''), COALESCE(a.operation_id::text,''), COALESCE(a.runbook_ref,'')
 		FROM alert_instances a LEFT JOIN alert_rules r ON r.id=a.rule_id WHERE 1=1`
 	args := []any{}
 	argIdx := 1
@@ -156,7 +256,7 @@ func (s *AlertDBStore) ListEvents(severity Severity, status Status, limit int) (
 		argIdx++
 	}
 	if status != "" {
-		query += fmt.Sprintf(" AND status=$%d", argIdx)
+		query += fmt.Sprintf(" AND a.state=$%d", argIdx)
 		args = append(args, string(status))
 		argIdx++
 	}
@@ -180,7 +280,7 @@ func (s *AlertDBStore) ListEvents(severity Severity, status Status, limit int) (
 		var acknowledgedBy sql.NullString
 		if err := rows.Scan(&event.ID, &event.RuleID, &event.RuleName, &event.Severity, &event.Status,
 			&event.Message, &labelsJSON, &annotationsJSON, &event.Value, &event.StartedAt,
-			&resolvedAt, &acknowledgedBy); err != nil {
+			&resolvedAt, &acknowledgedBy, &event.AssigneeID, &event.ResourceRef, &event.OperationID, &event.RunbookRef); err != nil {
 			continue
 		}
 		if resolvedAt.Valid {
@@ -194,6 +294,28 @@ func (s *AlertDBStore) ListEvents(severity Severity, status Status, limit int) (
 		events = append(events, event)
 	}
 	return events, nil
+}
+
+func (s *AlertDBStore) SilenceEvent(ctx context.Context, tenantID, alertID, actor, reason string, now, endsAt time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE alert_instances SET state='silenced', version=version+1, updated_at=$1 WHERE id=$2 AND tenant_id=$3 AND state!='resolved'`, now, alertID, tenantID)
+	if err != nil {
+		return err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return sql.ErrNoRows
+	}
+	matchers, _ := json.Marshal(map[string]string{"alert_id": alertID})
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO silences (tenant_id, matchers, starts_at, ends_at, reason, created_by, status, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, 'active', $3, $3)`, tenantID, matchers, now, endsAt, reason, actor); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *AlertDBStore) CreateNotification(n *Notification) error {

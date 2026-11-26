@@ -80,6 +80,17 @@ func (f fakeAgentTargets) ResolveAgentTarget(_ context.Context, tenantID, target
 	return nil
 }
 
+func (f fakeAgentTargets) ResolveEnrollmentTarget(_ context.Context, tenantID, targetID string) error {
+	targetType, ok := f[tenantID][targetID]
+	if !ok {
+		return ErrAgentTargetNotFound
+	}
+	if targetType != "kubernetes" && targetType != "edge" {
+		return ErrAgentTargetNotKubernetes
+	}
+	return nil
+}
+
 type agentEnrollmentAuditRecorder struct {
 	mu     sync.Mutex
 	events []AgentEnrollmentAuditEvent
@@ -477,5 +488,51 @@ func TestAgentEnrollmentBindsObserverTokenToSession(t *testing.T) {
 	}
 	if renewed.ObserverToken == "" || issuer.calls != 2 {
 		t.Fatalf("renewal did not reissue an observer token: %+v", renewed)
+	}
+}
+
+func TestAgentEnrollmentRejectsEdgeTargetsWithoutDuplicatingAgent(t *testing.T) {
+	handler, _, _, _, _, _, _, actor := newAgentEnrollmentHandlerForTest(t)
+	req := withAgentTrusted(httptest.NewRequest(http.MethodPost, "/api/v1/resources/clusters/edge-a/agent-enrollments", nil), actor)
+	req.SetPathValue("id", "edge-a")
+	rec := httptest.NewRecorder()
+	handler.Create(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("edge target enrollment status = %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestEdgeAgentEnrollmentExchangeUsesEdgeSubjectAndGeneration(t *testing.T) {
+	h, store, sessions, _, _, now, _, _ := newAgentEnrollmentHandlerForTest(t)
+	secret, hash, err := iam.NewEnrollmentSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := iam.EnrollmentCredentialRecord{
+		ID: uuid.NewString(), TokenHash: hash, TenantID: "tenant-a", TargetID: "edge-a", ExpectedSubject: "edge-agent",
+		ExpiresAt: now.Add(10 * time.Minute), CreatedAt: *now, EdgeGroupID: "group-1", EdgeGroupGeneration: 1,
+	}
+	if err := store.CreateEnrollmentCredential(context.Background(), record); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"enrollmentSecret":"` + secret + `","tenantId":"tenant-a","targetId":"edge-a","subject":"edge-agent"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent-enrollments:exchange", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	h.Exchange(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("edge exchange failed: %d %s", rec.Code, rec.Body.String())
+	}
+	found := false
+	for _, session := range sessions.sessions {
+		if session.TargetID != "edge-a" {
+			continue
+		}
+		found = true
+		if session.Subject != "edge-agent" || session.Generation < 1 {
+			t.Fatalf("session = %+v", session)
+		}
+	}
+	if !found {
+		t.Fatal("edge agent session was not created")
 	}
 }

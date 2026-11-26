@@ -2,6 +2,7 @@ package provider
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -44,6 +45,10 @@ func LoadConfig() (Config, error) {
 	cloudCoreEndpoint := os.Getenv("CLOUDCORE_ENDPOINT")
 	if cloudCoreEndpoint == "" {
 		return Config{}, fmt.Errorf("CLOUDCORE_ENDPOINT is required")
+	}
+	parsedEndpoint, err := url.Parse(cloudCoreEndpoint)
+	if err != nil || parsedEndpoint.Scheme != "https" || parsedEndpoint.Host == "" {
+		return Config{}, fmt.Errorf("CLOUDCORE_ENDPOINT must be an https URL")
 	}
 
 	discoveryInterval := 60

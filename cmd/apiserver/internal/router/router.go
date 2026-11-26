@@ -74,8 +74,10 @@ func NewWithCapabilities(db *sql.DB, ts *tunnel.TunnelServer, authMW *middleware
 	sessionH := handler.NewSessionHandlerWithCapabilities(platformAPIURL, caps)
 	settingsH := handler.NewSettingsHandler(db)
 	storageH := handler.NewStorageHandler(handler.NewPostgresStorageStore(db))
+	edgeGroupH := handler.NewEdgeGroupHandler(db)
 	storageDesiredH := handler.NewStorageDesiredHandler(handler.NewPostgresStorageDesiredStore(db))
 	storageAlertH := handler.NewStorageAlertHandler(alert.NewAlertDBStore(db))
+	alertCenterH := handler.NewAlertCenterHandler(alert.NewAlertDBStore(db))
 	storageDesiredH.ConfigureOperations(platformAPIURL, delegationSigner)
 	marketURL := ""
 	if appMarketURL != "" {
@@ -237,6 +239,14 @@ func NewWithCapabilities(db *sql.DB, ts *tunnel.TunnelServer, authMW *middleware
 		"storage.bindings.delete":                 storageDesiredH.DeleteBinding,
 		"storage.bindings.import":                 writeGate(providerGate(storageDesiredH.ImportBindingIntent)),
 		"storage.bindings.reconcile":              writeGate(providerGate(storageDesiredH.ReconcileBindingIntent)),
+		"alerts.list":                             alertCenterH.List,
+		"alerts.get":                              alertCenterH.Get,
+		"alerts.acknowledge":                      alertCenterH.Acknowledge,
+		"edge-groups.create":                      edgeGroupH.Create,
+		"edge-groups.list":                        edgeGroupH.List,
+		"edge-groups.get":                         edgeGroupH.Get,
+		"edge-groups.set-members":                 edgeGroupH.SetMembers,
+		"edge-groups.batch-enroll":                edgeGroupH.BatchEnroll,
 		"storage.retained-volumes.release":        writeGate(providerGate(storageDesiredH.ReleaseRetainedVolumeIntent)),
 		"storage.retained-volumes.sanitize":       writeGate(providerGate(storageDesiredH.SanitizeRetainedVolumeIntent)),
 		"storage.alert-rules.list":                storageAlertH.ListRules,
@@ -394,6 +404,19 @@ func NewWithCapabilities(db *sql.DB, ts *tunnel.TunnelServer, authMW *middleware
 	coreMux.HandleFunc("GET /api/v1/plugin-catalog", coreHandlers["plugin-catalog.list"])
 	coreMux.HandleFunc("POST /api/v1/plugin-catalog/installs", coreHandlers["plugin-catalog.install"])
 	coreMux.HandleFunc("DELETE /api/v1/plugin-catalog/installs/{name}", coreHandlers["plugin-catalog.uninstall"])
+	coreMux.HandleFunc("GET /api/v1/alerts", coreHandlers["alerts.list"])
+	coreMux.HandleFunc("GET /api/v1/alerts/{id}", coreHandlers["alerts.get"])
+	coreMux.HandleFunc("POST /api/v1/alerts/{id}:acknowledge", coreHandlers["alerts.acknowledge"])
+	coreMux.HandleFunc("POST /api/v1/alerts/{id}:claim", coreHandlers["alerts.claim"])
+	coreMux.HandleFunc("POST /api/v1/alerts/{id}:silence", coreHandlers["alerts.silence"])
+	coreMux.HandleFunc("POST /api/v1/alerts/{id}:claim", coreHandlers["alerts.claim"])
+	coreMux.HandleFunc("POST /api/v1/alerts/{id}:silence", coreHandlers["alerts.silence"])
+	coreMux.HandleFunc("POST /api/v1/edge-groups", coreHandlers["edge-groups.create"])
+	coreMux.HandleFunc("GET /api/v1/edge-groups", coreHandlers["edge-groups.list"])
+	coreMux.HandleFunc("GET /api/v1/edge-groups/{id}", coreHandlers["edge-groups.get"])
+	coreMux.HandleFunc("POST /api/v1/edge-groups/{id}/members", coreHandlers["edge-groups.set-members"])
+	coreMux.HandleFunc("POST /api/v1/edge-groups/{id}/agent-enrollments:batch", coreHandlers["edge-groups.batch-enroll"])
+	coreMux.HandleFunc("POST /api/v1/edge-groups/{id}:retire", coreHandlers["edge-groups.retire"])
 	if serviceIdentityH != nil {
 		registerServiceIdentityRoutes(coreMux, coreHandlers)
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -125,6 +126,7 @@ func (h *ProxyHandler) NetworkInventory(w http.ResponseWriter, r *http.Request) 
 	policies := h.fetchClusterResource(r, clusterID, "apis/networking.k8s.io/v1/networkpolicies")
 	inventory := buildNetworkInventory(clusterID, gatewayClasses, gateways, routes, policies)
 	h.enrichCertificateDiagnostics(r, clusterID, &inventory)
+	h.enrichRouteDiagnostics(r, clusterID, &inventory)
 	writeJSONResponse(w, inventory)
 }
 
@@ -323,6 +325,83 @@ func networkDiagnostics(inventory networkInventory) []networkDiagnostic {
 		result = append(result, networkDiagnostic{Code: "NO_NETWORK_POLICY", Severity: "info", Message: "No NetworkPolicy objects were observed in the target."})
 	}
 	return result
+}
+
+func (h *ProxyHandler) enrichRouteDiagnostics(r *http.Request, clusterID string, inventory *networkInventory) {
+	if !inventory.GatewayAPI.Available {
+		return
+	}
+	seen := map[string]bool{}
+	checked := 0
+	for _, route := range inventory.GatewayAPI.HTTPRoutes {
+		for _, backend := range route.BackendRefs {
+			if checked >= 100 || seen[route.Namespace+"/"+backend] {
+				continue
+			}
+			seen[route.Namespace+"/"+backend] = true
+			checked++
+			name, port := backend, ""
+			if index := strings.LastIndex(backend, ":"); index > 0 {
+				name, port = backend[:index], backend[index+1:]
+			}
+			resource := route.Namespace + "/" + route.Name + " -> " + backend
+			service := h.fetchClusterResource(r, clusterID, "api/v1/namespaces/"+route.Namespace+"/services/"+name)
+			endpoints := h.fetchClusterResource(r, clusterID, "api/v1/namespaces/"+route.Namespace+"/endpoints/"+name)
+			inventory.Diagnostics = append(inventory.Diagnostics, backendDiagnostics(service, endpoints, name, port, resource)...)
+		}
+	}
+}
+
+func backendDiagnostics(service, endpoints clusterResourceResult, name, port, resource string) []networkDiagnostic {
+	if service.Err != "" {
+		return []networkDiagnostic{{Code: "BACKEND_SERVICE_MISSING", Severity: "blocked", Resource: resource, Message: "Backend Service does not exist."}}
+	}
+	var payload struct {
+		Spec struct {
+			Ports []struct {
+				Port int `json:"port"`
+			} `json:"ports"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(service.Body, &payload); err != nil {
+		return []networkDiagnostic{{Code: "BACKEND_SERVICE_INVALID", Severity: "warning", Resource: resource, Message: "Backend Service payload is invalid."}}
+	}
+	if port != "" {
+		found := false
+		for _, candidate := range payload.Spec.Ports {
+			if strconv.Itoa(candidate.Port) == port {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return []networkDiagnostic{{Code: "BACKEND_PORT_MISSING", Severity: "warning", Resource: resource, Message: "Backend Service does not expose the referenced port."}}
+		}
+	}
+	if endpoints.Err != "" {
+		return []networkDiagnostic{{Code: "BACKEND_ENDPOINTS_UNAVAILABLE", Severity: "warning", Resource: resource, Message: "Backend Endpoints could not be read."}}
+	}
+	if !endpointsHaveAddresses(endpoints.Body) {
+		return []networkDiagnostic{{Code: "BACKEND_NO_ENDPOINTS", Severity: "warning", Resource: resource, Message: "Backend Service has no ready endpoint addresses."}}
+	}
+	return nil
+}
+
+func endpointsHaveAddresses(body []byte) bool {
+	var payload struct {
+		Subsets []struct {
+			Addresses []json.RawMessage `json:"addresses"`
+		} `json:"subsets"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return false
+	}
+	for _, subset := range payload.Subsets {
+		if len(subset.Addresses) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func mapGatewayListeners(spec map[string]any) []networkGatewayListener {

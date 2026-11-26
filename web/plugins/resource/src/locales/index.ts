@@ -6,6 +6,7 @@ export default definePluginMessages({
     menu: {
       clusters: '容器集群',
       operations: '操作中心',
+      alerts: '告警中心',
       network: '网络',
       storage: '存储',
       gslb: 'GSLB',
@@ -53,6 +54,15 @@ export default definePluginMessages({
         direct: '直连',
         cloudhub: 'CloudHub',
       },
+    },
+    alerts: {
+      title: '告警中心', subtitle: '真实 Alertmanager/运行态告警，不展示 fixture。', refresh: '刷新', empty: '暂无告警',
+      severityLabel: '级别', statusLabel: '状态', any: '全部', rule: '规则', labels: '标签', annotations: '注解',
+      acknowledge: '确认告警', openResource: '打开资源', openOperation: '打开 Operation', openRunbook: '打开 Runbook',
+      error: '告警加载失败',
+      column: { severity: '级别', status: '状态', message: '消息', resource: '资源', started: '开始时间', acknowledgedBy: '确认人' },
+      severity: { critical: '严重', warning: '警告', info: '信息' },
+      status: { firing: '触发中', acknowledged: '已确认', resolved: '已恢复' },
     },
     clusterMgmt: {
       title: '集群管理',
@@ -1189,6 +1199,7 @@ export default definePluginMessages({
     menu: {
       clusters: 'Clusters',
       operations: 'Operation Center',
+      alerts: 'Alert Center',
       network: 'Network',
       storage: 'Storage',
       gslb: 'GSLB',
@@ -1236,6 +1247,15 @@ export default definePluginMessages({
         direct: 'Direct',
         cloudhub: 'CloudHub',
       },
+    },
+    alerts: {
+      title: 'Alert Center', subtitle: 'Real Alertmanager/runtime alerts, no fixture data.', refresh: 'Refresh', empty: 'No alerts',
+      severityLabel: 'Severity', statusLabel: 'Status', any: 'All', rule: 'Rule', labels: 'Labels', annotations: 'Annotations',
+      acknowledge: 'Acknowledge', openResource: 'Open resource', openOperation: 'Open Operation', openRunbook: 'Open Runbook',
+      error: 'Failed to load alerts',
+      column: { severity: 'Severity', status: 'Status', message: 'Message', resource: 'Resource', started: 'Started', acknowledgedBy: 'Acknowledged by' },
+      severity: { critical: 'Critical', warning: 'Warning', info: 'Info' },
+      status: { firing: 'Firing', acknowledged: 'Acknowledged', resolved: 'Resolved' },
     },
     clusterMgmt: {
       title: 'Cluster Management',

@@ -285,3 +285,11 @@ func assertStatusError(t *testing.T, err error, code ErrorCode, retryable bool) 
 		t.Fatalf("error = %v, code = %s, retryable = %t", err, gotCode, gotRetryable)
 	}
 }
+
+func TestConfigRejectsPlaintextCloudCoreEndpoint(t *testing.T) {
+	t.Setenv("ALLOWED_NAMESPACES", "hnb-e2e")
+	t.Setenv("CLOUDCORE_ENDPOINT", "http://cloudcore:10002")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("plaintext CloudCore endpoint was accepted")
+	}
+}

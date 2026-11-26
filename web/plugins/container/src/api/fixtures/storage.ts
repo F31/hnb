@@ -24,6 +24,7 @@ export const persistentVolumeClaimsFixture: PersistentVolumeClaim[] = Array.from
   const number = index + 1
   return {
     name: number === 1 ? 'mysql-data' : `pvc-application-${String(number).padStart(2, '0')}`,
+    uid: `fixture-pvc-${number}`,
     namespace: 'default',
     status: number % 5 === 0 ? 'Pending' : 'Bound',
     capacity: `${number % 3 === 0 ? 50 : 20}Gi`,

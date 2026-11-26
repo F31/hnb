@@ -95,3 +95,20 @@ func testCertificate(hostname string, notBefore, notAfter time.Time) ([]byte, []
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), nil
 }
+
+func TestBackendDiagnosticsDetectsMissingServicePortAndEndpoints(t *testing.T) {
+	service := clusterResourceResult{StatusCode: 200, Body: []byte(`{"spec":{"ports":[{"port":80}]}}`)}
+	endpoints := clusterResourceResult{StatusCode: 200, Body: []byte(`{"subsets":[{"addresses":[{"ip":"10.0.0.1"}]}]}`)}
+	if diagnostics := backendDiagnostics(service, endpoints, "web", "80", "default/route -> web:80"); len(diagnostics) != 0 {
+		t.Fatalf("diagnostics = %+v", diagnostics)
+	}
+	if diagnostics := backendDiagnostics(clusterResourceResult{Err: "not found"}, endpoints, "web", "80", "default/route -> web:80"); diagnostics[0].Code != "BACKEND_SERVICE_MISSING" {
+		t.Fatalf("diagnostics = %+v", diagnostics)
+	}
+	if diagnostics := backendDiagnostics(service, endpoints, "web", "443", "default/route -> web:443"); diagnostics[0].Code != "BACKEND_PORT_MISSING" {
+		t.Fatalf("diagnostics = %+v", diagnostics)
+	}
+	if diagnostics := backendDiagnostics(service, clusterResourceResult{StatusCode: 200, Body: []byte(`{"subsets":[]}`)}, "web", "80", "default/route -> web:80"); diagnostics[0].Code != "BACKEND_NO_ENDPOINTS" {
+		t.Fatalf("diagnostics = %+v", diagnostics)
+	}
+}

@@ -92,7 +92,7 @@ func TestStorageMetricsUsesTenantTargetProjectionAndMarksExpiredRowsStale(t *tes
 	recorder := httptest.NewRecorder()
 	NewStorageHandler(store).TargetMetrics(recorder, req)
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"providerId":"provider-a"`) ||
-		strings.Count(recorder.Body.String(), `"freshness":"Stale"`) != 6 {
+		strings.Count(recorder.Body.String(), `"freshness":"Stale"`) != 8 {
 		t.Fatalf("unexpected metrics response: status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 }
@@ -185,5 +185,24 @@ func TestStorageOverviewDoesNotLeakStoreErrors(t *testing.T) {
 	if recorder.Code != http.StatusInternalServerError || strings.Contains(recorder.Body.String(), "password") ||
 		!strings.Contains(recorder.Body.String(), `"code":"STORAGE_PROJECTION_READ_FAILED"`) {
 		t.Fatalf("unexpected response: status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestStorageHealthSummaryNeverTreatsUnknownAsHealthy(t *testing.T) {
+	healthy := map[string]any{"kind": "health", "status": "Known", "applicability": "Applicable", "freshness": "Fresh", "source": "kube_state_metrics", "value": float64(1)}
+	unknown := map[string]any{"kind": "health", "status": "NotReported", "applicability": "Applicable", "freshness": "Fresh", "source": "kube_state_metrics"}
+	summary := summarizeStorageMetrics([]storageMetricObservation{{ResourceKind: "CSINode", ResourceUID: "node-a", Metrics: []map[string]any{healthy, unknown}}})
+	if summary.HealthState != "Unknown" || summary.SMARTState != "Unknown" {
+		t.Fatalf("summary = %+v", summary)
+	}
+	summary = summarizeStorageMetrics([]storageMetricObservation{{ResourceKind: "CSINode", ResourceUID: "node-a", Metrics: []map[string]any{
+		{"kind": "health", "status": "Known", "applicability": "Applicable", "freshness": "Fresh", "source": "smartctl_exporter", "value": float64(0)},
+		{"kind": "capacity", "status": "NotReported", "applicability": "Applicable", "freshness": "Fresh", "source": "topolvm"},
+	}}})
+	if summary.HealthState != "Degraded" || summary.SMARTState != "Degraded" || summary.CapacityState != "Unknown" {
+		t.Fatalf("summary = %+v", summary)
+	}
+	if len(summary.DegradedResources) != 1 {
+		t.Fatalf("degraded resources = %+v", summary.DegradedResources)
 	}
 }

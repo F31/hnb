@@ -72,6 +72,7 @@ func main() {
 		events, _ := manager.ListEvents("", "", 100)
 		json.NewEncoder(w).Encode(events)
 	})
+	mux.HandleFunc("POST /api/v1/alerts/alertmanager", ingestAlertmanager(manager, cfg.AlertmanagerToken, cfg.AlertmanagerTenantID))
 	mux.HandleFunc("POST /api/v1/alerts/events/{id}/acknowledge", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		userID := r.URL.Query().Get("user_id")
@@ -96,6 +97,7 @@ func main() {
 	}()
 
 	go reconciler.Start(ctx)
+	go newNotificationDispatcher(db, cfg.NotificationInterval).Run(ctx)
 
 	log.Printf("alert-manager listening on %s", cfg.ListenAddr)
 	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {

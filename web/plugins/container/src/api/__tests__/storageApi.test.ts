@@ -75,3 +75,39 @@ describe('storageApi Kubernetes mappers', () => {
     expect(remove).toHaveBeenCalledWith('/api/v1/proxy/cluster-a/api/v1/persistentvolumes/pv-a')
   })
 })
+
+describe('PVC expansion intent', () => {
+  it('reads PVC UID and target version before submitting an expansion intent', async () => {
+    const get = vi.fn()
+      .mockResolvedValueOnce({ metadata: { uid: 'pvc-uid' } })
+      .mockResolvedValueOnce({ expectedVersion: 9 })
+    const post = vi.fn().mockResolvedValue({ operationId: 'op-1', status: 'pending_approval' })
+    setContainerStorageClient(mockClient({ get, post }))
+    const receipt = await storageApi.expandPersistentVolumeClaim('cluster-a', 'default', 'data', '20Gi')
+    expect(receipt.operationId).toBe('op-1')
+    expect(post).toHaveBeenCalledWith('/api/v1/runtime-intents', expect.objectContaining({
+      kind: 'ExpandPersistentVolumeClaim',
+      spec: expect.objectContaining({
+        targetId: 'cluster-a', expectedVersion: 9,
+        parameters: expect.objectContaining({ action: 'expand', namespace: 'default', name: 'data', expectedUID: 'pvc-uid', requestedSize: '20Gi' }),
+      }),
+    }), expect.anything())
+  })
+})
+
+describe('VolumeSnapshot lifecycle', () => {
+  it('maps snapshots and submits create with source PVC UID', async () => {
+    const get = vi.fn()
+      .mockResolvedValueOnce({ items: [{ metadata: { name: 'daily', namespace: 'default', uid: 'snap-uid', creationTimestamp: '2026-11-24T00:00:00Z' }, spec: { source: { persistentVolumeClaimName: 'data' }, volumeSnapshotClassName: 'csi-snap' }, status: { readyToUse: true, restoreSize: '20Gi' } }] })
+      .mockResolvedValueOnce({ metadata: { uid: 'pvc-uid' } })
+      .mockResolvedValueOnce({ expectedVersion: 4 })
+    const post = vi.fn().mockResolvedValue({ operationId: 'op-snap', status: 'pending_approval' })
+    setContainerStorageClient(mockClient({ get, post }))
+    await expect(storageApi.listVolumeSnapshots('cluster-a')).resolves.toMatchObject([{ name: 'daily', sourcePVC: 'data', ready: true, restoreSize: '20Gi' }])
+    await storageApi.createVolumeSnapshotIntent('cluster-a', 'default', 'daily', 'data', 'csi-snap')
+    expect(post).toHaveBeenCalledWith('/api/v1/runtime-intents', expect.objectContaining({
+      kind: 'CreateVolumeSnapshot',
+      spec: expect.objectContaining({ parameters: expect.objectContaining({ expectedPVCUID: 'pvc-uid', sourcePVC: 'data' }) }),
+    }), expect.anything())
+  })
+})

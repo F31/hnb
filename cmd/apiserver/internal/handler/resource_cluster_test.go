@@ -538,3 +538,51 @@ func TestValidateBFFGatewayIntent(t *testing.T) {
 		t.Fatal("empty listener set was accepted")
 	}
 }
+
+func TestValidateBFFPVCExpansion(t *testing.T) {
+	envelope := bffIntentEnvelope{Kind: "ExpandPersistentVolumeClaim", Spec: bffIntentSpec{TargetID: "018f6c2a-4a64-7b58-9cc3-9f70462f36c2", TargetKind: "KubernetesTarget", ExpectedVersion: 1, Parameters: map[string]any{"action": "expand", "namespace": "default", "name": "data", "expectedUID": "uid-1", "requestedSize": "20Gi"}}}
+	if err := validateBFFClusterIntent(envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope.Spec.Parameters["requestedSize"] = "0Gi"
+	if err := validateBFFClusterIntent(envelope); err == nil {
+		t.Fatal("zero expansion size was accepted")
+	}
+}
+
+func TestValidateBFFVolumeSnapshot(t *testing.T) {
+	envelope := bffIntentEnvelope{Kind: "CreateVolumeSnapshot", Spec: bffIntentSpec{TargetID: "018f6c2a-4a64-7b58-9cc3-9f70462f36c2", TargetKind: "KubernetesTarget", ExpectedVersion: 1, Parameters: map[string]any{"action": "create", "namespace": "default", "name": "daily", "sourcePVC": "data", "snapshotClassName": "csi-snap", "expectedPVCUID": "uid-1"}}}
+	if err := validateBFFClusterIntent(envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope.Kind = "RestoreVolumeSnapshot"
+	envelope.Spec.Parameters = map[string]any{"action": "restore", "namespace": "default", "name": "restored", "snapshotName": "daily", "storageClassName": "hnb-topolvm", "expectedSnapshotUID": "snap-uid", "size": "20Gi"}
+	if err := validateBFFClusterIntent(envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope.Kind = "ClonePersistentVolumeClaim"
+	envelope.Spec.Parameters = map[string]any{"action": "clone", "namespace": "default", "name": "clone", "sourcePVC": "data", "storageClassName": "hnb-topolvm", "expectedPVCUID": "uid-1", "size": "5Gi"}
+	if err := validateBFFClusterIntent(envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope.Spec.Parameters["size"] = "0Gi"
+	if err := validateBFFClusterIntent(envelope); err == nil {
+		t.Fatal("zero clone size was accepted")
+	}
+}
+
+func TestValidateBFFStorageDelete(t *testing.T) {
+	envelope := bffIntentEnvelope{Kind: "DeleteVolumeSnapshot", Spec: bffIntentSpec{TargetID: "018f6c2a-4a64-7b58-9cc3-9f70462f36c2", TargetKind: "KubernetesTarget", ExpectedVersion: 1, Parameters: map[string]any{"action": "delete", "namespace": "default", "name": "daily", "expectedUID": "snap-uid"}}}
+	if err := validateBFFClusterIntent(envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope.Kind = "DeletePersistentVolumeClaim"
+	envelope.Spec.Parameters = map[string]any{"action": "delete", "namespace": "default", "name": "data", "expectedUID": "pvc-uid", "mode": "retain"}
+	if err := validateBFFClusterIntent(envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope.Spec.Parameters["mode"] = "shred"
+	if err := validateBFFClusterIntent(envelope); err == nil {
+		t.Fatal("invalid PVC retention mode was accepted")
+	}
+}

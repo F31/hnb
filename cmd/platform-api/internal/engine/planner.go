@@ -391,7 +391,7 @@ func lifecycleSteps(intent *RuntimeIntent, tenantID string, decision Compatibili
 		kind = "edge"
 		inputSchema = "https://schemas.hnb.cloud/runtime-target/v1/edge-lifecycle-step-input.schema.json"
 	}
-	operation := map[string]string{"create": "provision-and-register", "import": "register", "upgrade": "upgrade", "unmanage": "unregister", "node-add": "add-nodes", "node-manage": "node-manage", "network-policy": "network-policy", "gateway": "gateway"}[decision.Action]
+	operation := map[string]string{"create": "provision-and-register", "import": "register", "upgrade": "upgrade", "unmanage": "unregister", "node-add": "add-nodes", "node-manage": "node-manage", "network-policy": "network-policy", "gateway": "gateway", "pvc-expand": "pvc-expand", "snapshot-create": "snapshot-create", "snapshot-restore": "snapshot-restore", "pvc-clone": "pvc-clone", "snapshot-delete": "snapshot-delete", "pvc-delete": "pvc-delete"}[decision.Action]
 	compensation := &CompensationPolicy{Type: "none", OwnershipScope: "none"}
 	if decision.Action == "create" {
 		compensation = &CompensationPolicy{Type: "unregister", OwnershipScope: "operation-owned-only"}

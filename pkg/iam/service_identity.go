@@ -67,18 +67,20 @@ type ServiceCredentialStatus struct {
 // EnrollmentCredentialRecord is a hashed, single-use bootstrap credential. The
 // plaintext token is returned once to the caller and never persisted.
 type EnrollmentCredentialRecord struct {
-	ID                 string
-	TokenHash          string
-	TenantID           string
-	TargetID           string
-	ExpectedSubject    string
-	IssuedBySubjectID  string
-	ExpiresAt          time.Time
-	ConsumedAt         *time.Time
-	ConsumedBySubject  string
-	RevokedAt          *time.Time
-	RevokedBySubjectID string
-	CreatedAt          time.Time
+	ID                  string
+	TokenHash           string
+	TenantID            string
+	TargetID            string
+	ExpectedSubject     string
+	IssuedBySubjectID   string
+	ExpiresAt           time.Time
+	ConsumedAt          *time.Time
+	ConsumedBySubject   string
+	RevokedAt           *time.Time
+	RevokedBySubjectID  string
+	EdgeGroupID         string
+	EdgeGroupGeneration int64
+	CreatedAt           time.Time
 }
 
 // ServiceIdentityStore is the owning-plane persistence boundary for service
@@ -321,10 +323,12 @@ func (s *ServiceIdentityDBStore) RevokeServiceCredential(ctx context.Context, te
 func (s *ServiceIdentityDBStore) CreateEnrollmentCredential(ctx context.Context, record EnrollmentCredentialRecord) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO service_enrollment_credentials (
-			id, token_hash, tenant_id, target_id, expected_subject, issued_by_subject_id, expires_at, created_at
-		) VALUES ($1, $2, $3, $4, $5, NULLIF($6, '')::uuid, $7, $8)`,
+			id, token_hash, tenant_id, target_id, expected_subject, issued_by_subject_id, expires_at, created_at,
+			edge_group_id, edge_group_generation
+		) VALUES ($1, $2, $3, $4, $5, NULLIF($6, '')::uuid, $7, $8,
+		          NULLIF($9, '')::uuid, NULLIF($10, 0))`,
 		record.ID, record.TokenHash, record.TenantID, record.TargetID, record.ExpectedSubject,
-		record.IssuedBySubjectID, record.ExpiresAt, record.CreatedAt)
+		record.IssuedBySubjectID, record.ExpiresAt, record.CreatedAt, record.EdgeGroupID, record.EdgeGroupGeneration)
 	return err
 }
 
@@ -341,12 +345,14 @@ func (s *ServiceIdentityDBStore) ConsumeEnrollmentCredential(ctx context.Context
 		SET consumed_at = $5, consumed_by_subject = $6
 		WHERE token_hash = $1 AND tenant_id = $2 AND target_id = $3 AND expected_subject = $4
 		  AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > $5
+		  AND (edge_group_id IS NULL OR EXISTS (
+		      SELECT 1 FROM edge_groups g WHERE g.id = edge_group_id AND g.tenant_id = tenant_id AND g.generation = edge_group_generation))
 		RETURNING id::text, token_hash, tenant_id, target_id, expected_subject,
 		          COALESCE(issued_by_subject_id::text, ''), expires_at, consumed_at,
-		          COALESCE(consumed_by_subject, ''), revoked_at, created_at`,
+		          COALESCE(consumed_by_subject, ''), revoked_at, COALESCE(edge_group_id::text, ''), COALESCE(edge_group_generation, 0), created_at`,
 		tokenHash, tenantID, targetID, expectedSubject, now, consumedBySubject).
 		Scan(&record.ID, &record.TokenHash, &record.TenantID, &record.TargetID, &record.ExpectedSubject,
-			&issuedBy, &record.ExpiresAt, &consumedAt, &record.ConsumedBySubject, &revokedAt, &record.CreatedAt)
+			&issuedBy, &record.ExpiresAt, &consumedAt, &record.ConsumedBySubject, &revokedAt, &record.EdgeGroupID, &record.EdgeGroupGeneration, &record.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrEnrollmentUnavailable
 	}
