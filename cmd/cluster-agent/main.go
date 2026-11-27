@@ -387,6 +387,7 @@ var kubeProxyAllowlist = map[string]map[string]struct{}{
 	"gateway.networking.k8s.io/gatewayclasses":       {http.MethodGet: {}},
 	"gateway.networking.k8s.io/gateways":             {http.MethodGet: {}},
 	"gateway.networking.k8s.io/httproutes":           {http.MethodGet: {}},
+	"gateway.networking.k8s.io/referencegrants":      {http.MethodGet: {}},
 	"storage.k8s.io/storageclasses":                  {http.MethodGet: {}},
 	"storage.k8s.io/csidrivers":                      {http.MethodGet: {}},
 	"storage.k8s.io/csinodes":                        {http.MethodGet: {}},

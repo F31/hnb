@@ -1,0 +1,27 @@
+groups:
+  - name: hnb-platform-readiness
+    rules:
+      - alert: HNBComponentNotReady
+        expr: hnb_component_ready == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: HNB platform component {{ $labels.component }} is not ready
+          runbook_url: /runbooks/production-lifecycle
+      - alert: HNBCertificateExpiringSoon
+        expr: hnb_tls_certificate_expiry_timestamp_seconds - time() < 30 * 24 * 3600
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: HNB TLS certificate {{ $labels.secret }} expires within 30 days
+          runbook_url: /runbooks/slo-capacity-certificate
+      - alert: HNBCertificateExpired
+        expr: hnb_tls_certificate_expiry_timestamp_seconds <= time()
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: HNB TLS certificate {{ $labels.secret }} has expired
+          runbook_url: /runbooks/slo-capacity-certificate

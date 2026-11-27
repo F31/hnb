@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { HNBButton, HNBTable, StatusBadge } from '@hnb/ui-kit'
 import type { HNBTableColumn } from '@hnb/ui-kit'
 import ClusterDrawer from '../cluster-management/components/ClusterDrawer.vue'
-import { acknowledgeAlert, claimAlert, listAlerts, silenceAlert, type AlertEvent } from './alertApi'
+import { acknowledgeAlert, claimAlert, listAlertDeliveries, listAlerts, silenceAlert, type AlertDelivery, type AlertEvent } from './alertApi'
 
 const { t } = useI18n()
 const alerts = ref<AlertEvent[]>([])
@@ -17,6 +17,9 @@ const drawerOpen = ref(false)
 const busy = ref(false)
 const silenceMinutes = ref(60)
 const silenceReason = ref('')
+const deliveries = ref<AlertDelivery[]>([])
+const deliveriesLoading = ref(false)
+const deliveriesError = ref('')
 
 async function load(): Promise<void> {
   loading.value = true
@@ -37,9 +40,19 @@ function semantic(event: AlertEvent): 'success' | 'error' | 'warning' | 'default
   return 'default'
 }
 
-function open(event: AlertEvent): void {
+async function open(event: AlertEvent): Promise<void> {
   selected.value = event
   drawerOpen.value = true
+  deliveries.value = []
+  deliveriesError.value = ''
+  deliveriesLoading.value = true
+  try {
+    deliveries.value = await listAlertDeliveries(event.id)
+  } catch (err) {
+    deliveriesError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    deliveriesLoading.value = false
+  }
 }
 
 async function claim(): Promise<void> {
@@ -147,6 +160,17 @@ onMounted(load)
         <table class="key-value"><tr v-for="[key, value] in linksRows(selected.labels)" :key="key"><td>{{ key }}</td><td>{{ value }}</td></tr></table>
         <h4>{{ t('resource.alerts.annotations') }}</h4>
         <table class="key-value"><tr v-for="[key, value] in linksRows(selected.annotations)" :key="key"><td>{{ key }}</td><td>{{ value }}</td></tr></table>
+        <h4>{{ t('resource.alerts.deliveries') }}</h4>
+        <p v-if="deliveriesLoading">{{ t('common.loading', 'Loading') }}</p>
+        <p v-else-if="deliveriesError" class="alert-error">{{ deliveriesError }}</p>
+        <p v-else-if="!deliveries.length">{{ t('resource.alerts.deliveryEmpty') }}</p>
+        <table v-else class="key-value">
+          <thead><tr><th>#</th><th>{{ t('resource.alerts.deliveryDestination') }}</th><th>{{ t('resource.alerts.column.status') }}</th><th>{{ t('resource.alerts.deliveryAttempts') }}</th><th>{{ t('resource.alerts.deliveryError') }}</th></tr></thead>
+          <tr v-for="delivery in deliveries" :key="delivery.id">
+            <td>{{ delivery.channelType }}</td><td>{{ delivery.destinationMasked }}</td>
+            <td>{{ t(`resource.alerts.deliveryState.${delivery.state}`) }}</td><td>{{ delivery.attemptCount }}</td><td>{{ delivery.lastErrorClass || '--' }}</td>
+          </tr>
+        </table>
         <div v-if="selected.status === 'firing'" class="silence-form">
           <label>{{ t('resource.alerts.silenceDuration') }}<input v-model.number="silenceMinutes" type="number" min="1" max="10080"></label>
           <label>{{ t('resource.alerts.silenceReason') }}<input v-model.trim="silenceReason" type="text"></label>

@@ -81,3 +81,49 @@ func TestEdgeGroupRetireFencesGenerationAndKeepsMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestEdgeGroupUpdatePolicyRejectsInvalidValues(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/edge-groups/group-1", strings.NewReader(`{"offlineGraceSeconds":90000,"cachePolicy":"purge"}`))
+	req.SetPathValue("id", "group-1")
+	req = req.WithContext(iam.WithTrustedContext(req.Context(), iam.TrustedContext{SubjectID: "subject-a", TenantID: "tenant-a"}))
+	rec := httptest.NewRecorder()
+	NewEdgeGroupHandler(db).UpdatePolicy(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEdgeGroupUpdatePolicyPersistsWithoutChangingGeneration(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectExec(`UPDATE edge_groups SET offline_grace_seconds`).
+		WithArgs(600, "purge", sqlmock.AnyArg(), "group-1", "tenant-a").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT id, tenant_id, name, generation, offline_grace_seconds, cache_policy, retired_at, created_at, updated_at FROM edge_groups`).
+		WithArgs("group-1", "tenant-a").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "name", "generation", "offline_grace_seconds", "cache_policy", "retired_at", "created_at", "updated_at"}).
+			AddRow("group-1", "tenant-a", "edge-west", 2, 600, "purge", nil, time.Now(), time.Now()))
+	mock.ExpectQuery(`SELECT target_id FROM edge_group_members`).WithArgs("group-1").
+		WillReturnRows(sqlmock.NewRows([]string{"target_id"}))
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/edge-groups/group-1", strings.NewReader(`{"offlineGraceSeconds":600,"cachePolicy":"purge"}`))
+	req.SetPathValue("id", "group-1")
+	req = req.WithContext(iam.WithTrustedContext(req.Context(), iam.TrustedContext{SubjectID: "subject-a", TenantID: "tenant-a"}))
+	rec := httptest.NewRecorder()
+	NewEdgeGroupHandler(db).UpdatePolicy(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"cachePolicy":"purge"`) || !strings.Contains(rec.Body.String(), `"generation":2`) {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

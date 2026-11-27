@@ -49,3 +49,19 @@ export function claimAlert(id: string): Promise<{ data?: AlertEvent }> {
 export function silenceAlert(id: string, durationMinutes: number, reason: string): Promise<{ data?: AlertEvent }> {
   return client().post(`/api/v1/alerts/${encodeURIComponent(id)}:silence`, { durationMinutes, reason })
 }
+
+export interface AlertDelivery {
+  id: string
+  channelType: string
+  destinationMasked: string
+  state: string
+  attemptCount: number
+  lastErrorClass?: string
+  createdAt: string
+  deliveredAt?: string
+}
+
+export async function listAlertDeliveries(id: string): Promise<AlertDelivery[]> {
+  const response = await client().get<{ data?: AlertDelivery[] }>(`/api/v1/alerts/${encodeURIComponent(id)}/deliveries`)
+  return response.data ?? []
+}

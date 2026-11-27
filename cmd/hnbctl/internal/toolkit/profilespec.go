@@ -94,6 +94,7 @@ type ResourceProfile struct {
 type ProfileSpec struct {
 	Name         Profile                    `json:"name"`
 	Level        ProfileLevel               `json:"level"`
+	Topology     string                     `json:"topology,omitempty"`
 	Capabilities []string                   `json:"capabilities"`
 	Components   map[string]int             `json:"components"`
 	HA           HAProfile                  `json:"ha"`
@@ -186,7 +187,12 @@ func ProfileShapeData() map[Profile]ProfileSpec {
 		lite.Components[c] = 3
 	}
 	lite.HA = HAProfile{IndependentDomains: 3, Quorum: 2}
+	lite.Topology = "separated"
 	lite.Backings = BackingInClusterHA
+	// Fused3 is the topology-qualified HA shape: every control-plane node is
+	// also a workload host. It is intentionally not in ProfileLevels.
+	fused := lite
+	fused.Name, fused.Topology = ProfileFused3, "fused3"
 	// in-cluster HA keeps the bundled PG/NATS footprint (replicated); the size
 	// per instance is inherited from the Minimal overlay.
 	lite.Storage = map[string]StorageProfile{"postgresql": {SizeGi: 2}, "nats": {SizeGi: 1}}
@@ -220,6 +226,7 @@ func ProfileShapeData() map[Profile]ProfileSpec {
 	return map[Profile]ProfileSpec{
 		ProfileMinimal:    minimal,
 		ProfileLiteHA:     lite,
+		ProfileFused3:     fused,
 		ProfileStandardHA: standard,
 		ProfileEnterprise: pro,
 	}

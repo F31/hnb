@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,5 +117,50 @@ func TestCollectRejectsUnknownRunDir(t *testing.T) {
 	}
 	if _, err := os.Stat(output); err == nil {
 		t.Fatal("collect wrote an archive despite an invalid run dir")
+	}
+}
+
+func TestCollectFetchesRedactedTenantDiagnostics(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/diagnostics/summary" || r.Header.Get("Authorization") != "Bearer fixture-api-token" {
+			t.Fatalf("unexpected diagnostics request: %s auth=%q", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"schemaVersion":"diagnostics-facts/v1","tenantId":"tenant-a","outboxPending":5,"token":"must-not-leave","privateKey":"must-not-leave"}}`))
+	}))
+	defer server.Close()
+	platformClientOverride = server.Client()
+	t.Cleanup(func() { platformClientOverride = nil })
+	output := filepath.Join(t.TempDir(), "diagnostics.tar.gz")
+	code, out, errOut := runCLI(t, "collect", "--output", output, "--console-url", server.URL, "--console-token-file", writeTokenFile(t))
+	if code != ExitSuccess {
+		t.Fatalf("collect failed: %d %s %s", code, out, errOut)
+	}
+	entries := readArchive(t, output)
+	facts, ok := entries["diagnostics/platform-facts.json"]
+	if !ok || !strings.Contains(facts, `"outboxPending": 5`) {
+		t.Fatalf("diagnostics facts missing: %v", entries)
+	}
+	if strings.Contains(facts, "must-not-leave") || strings.Contains(facts, "fixture-api-token") {
+		t.Fatalf("diagnostics facts leaked secret-shaped data: %s", facts)
+	}
+}
+
+func TestCollectRejectsLooseConsoleTokenFile(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	defer server.Close()
+	platformClientOverride = server.Client()
+	t.Cleanup(func() { platformClientOverride = nil })
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("fixture-api-token"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(t.TempDir(), "diagnostics.tar.gz")
+	code, _, errOut := runCLI(t, "collect", "--output", output, "--console-url", server.URL, "--console-token-file", token)
+	if code == ExitSuccess || !strings.Contains(errOut, "0600") {
+		t.Fatalf("loose token file accepted: %d %s", code, errOut)
+	}
+	if _, err := os.Stat(output); err == nil {
+		t.Fatal("collect wrote an archive despite a loose token file")
 	}
 }

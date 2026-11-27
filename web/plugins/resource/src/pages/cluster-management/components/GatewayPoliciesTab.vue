@@ -9,15 +9,20 @@ import { useRouter } from 'vue-router'
 import { HNBTable, StatusBadge } from '@hnb/ui-kit'
 import type { HNBTableColumn } from '@hnb/ui-kit'
 import { listClusters } from '../api/clusterApi'
-import { getNetworkInventory } from '../api/networkApi'
+import { deleteNetworkProvider, getNetworkInventory, listNetworkProviders, upsertNetworkProvider } from '../api/networkApi'
 import { applyGatewayIntent, applyHTTPRouteIntent, deleteGatewayIntent, rollbackGatewayIntent } from '../api/gatewayIntentApi'
-import type { NetworkDiagnostic, NetworkGateway, NetworkGatewayClass, NetworkHTTPRoute, NetworkInventory, NetworkPolicySummary } from '../types/network'
+import type { NetworkDiagnostic, NetworkGateway, NetworkGatewayClass, NetworkHTTPRoute, NetworkInventory, NetworkPolicySummary, NetworkProviderBinding } from '../types/network'
 
 const { t } = useI18n()
 const router = useRouter()
 const clusters = ref<Array<{ clusterId: string; displayName: string; name?: string }>>([])
 const clusterId = ref('')
 const inventory = ref<NetworkInventory | null>(null)
+const providerBindings = ref<NetworkProviderBinding[]>([])
+const providerError = ref('')
+const providerBusy = ref(false)
+const providerForm = ref({ provider: 'cilium', version: 'v1.20.1' })
+const providerVersions: Record<string, string> = { calico: 'v3.32.1', cilium: 'v1.20.1', 'kube-ovn': 'v1.16.2' }
 const loading = ref(true)
 const error = ref('')
 const busy = ref(false)
@@ -33,8 +38,15 @@ async function load(): Promise<void> {
   if (!clusterId.value) return
   loading.value = true
   error.value = ''
+  providerError.value = ''
   try {
     inventory.value = await getNetworkInventory(clusterId.value)
+    try {
+      providerBindings.value = await listNetworkProviders(clusterId.value)
+    } catch (err) {
+      providerBindings.value = []
+      providerError.value = err instanceof Error ? err.message : String(err)
+    }
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
     inventory.value = null
@@ -104,6 +116,55 @@ const routeColumns = computed<HNBTableColumn<NetworkHTTPRoute>[]>(() => [
   { key: 'accepted', title: t('resource.clusterMgmt.network.inventory.colAccepted'), render: (row) => badge(row.accepted && row.resolvedRefs) },
   { key: 'actions', title: t('resource.clusterMgmt.network.inventory.colActions'), render: (row) => rowActions('HTTPRoute', row) },
 ])
+
+function phaseBadge(phase: NetworkProviderBinding['phase']) {
+  const semantic = phase === 'ready' ? 'success' : phase === 'degraded' ? 'error' : phase === 'uninstalling' ? 'default' : 'warning'
+  return h(StatusBadge, { label: t(`resource.clusterMgmt.network.inventory.provider.phase.${phase}`), semantic })
+}
+
+const providerColumns = computed<HNBTableColumn<NetworkProviderBinding>[]>(() => [
+  { key: 'provider', title: t('resource.clusterMgmt.network.inventory.provider.provider'), render: (row) => row.provider },
+  { key: 'version', title: t('resource.clusterMgmt.network.inventory.provider.version'), render: (row) => row.version || '--' },
+  { key: 'phase', title: t('resource.clusterMgmt.network.inventory.provider.phaseLabel'), render: (row) => phaseBadge(row.phase) },
+  { key: 'error', title: 'Error', render: (row) => row.last_error || '--' },
+  { key: 'actions', title: t('resource.clusterMgmt.network.inventory.provider.colActions'), render: (row) => row.phase === 'uninstalling'
+      ? '--'
+      : h('button', { type: 'button', class: 'row-action danger', onClick: () => removeProvider(row.provider) }, t('resource.clusterMgmt.network.inventory.provider.uninstall')) },
+])
+
+function selectProvider(): void {
+  providerForm.value.version = providerVersions[providerForm.value.provider] ?? ''
+}
+
+async function submitProvider(): Promise<void> {
+  if (!clusterId.value || !providerForm.value.provider || !providerForm.value.version.trim()) return
+  providerBusy.value = true
+  providerError.value = ''
+  try {
+    await upsertNetworkProvider(clusterId.value, providerForm.value.provider, providerForm.value.version.trim())
+    notice.value = t('resource.clusterMgmt.network.inventory.provider.installed')
+    await load()
+  } catch (err) {
+    providerError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    providerBusy.value = false
+  }
+}
+
+async function removeProvider(provider: string): Promise<void> {
+  if (!clusterId.value || !window.confirm(`${t('resource.clusterMgmt.network.inventory.provider.uninstall')} ${provider}?`)) return
+  providerBusy.value = true
+  providerError.value = ''
+  try {
+    await deleteNetworkProvider(clusterId.value, provider)
+    notice.value = t('resource.clusterMgmt.network.inventory.provider.uninstalled')
+    await load()
+  } catch (err) {
+    providerError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    providerBusy.value = false
+  }
+}
 
 const policyColumns = computed<HNBTableColumn<NetworkPolicySummary>[]>(() => [
   { key: 'name', title: t('resource.clusterMgmt.network.inventory.colName'), render: (row) => `${row.namespace}/${row.name}` },
@@ -250,6 +311,23 @@ onMounted(initialize)
         </div>
       </div>
 
+      <section class="inventory-block">
+        <div class="inventory-heading">
+          <h3>{{ t('resource.clusterMgmt.network.inventory.provider.title') }}</h3>
+        </div>
+        <form class="provider-form" @submit.prevent="submitProvider">
+          <label>{{ t('resource.clusterMgmt.network.inventory.provider.provider') }}
+            <select v-model="providerForm.provider" @change="selectProvider">
+              <option value="cilium">Cilium</option><option value="calico">Calico</option><option value="kube-ovn">Kube-OVN</option>
+            </select>
+          </label>
+          <label>{{ t('resource.clusterMgmt.network.inventory.provider.version') }}<input v-model.trim="providerForm.version" required placeholder="v1.20.1" /></label>
+          <button type="submit" class="primary-button" :disabled="providerBusy || !clusterId">{{ t('resource.clusterMgmt.network.inventory.provider.install') }}</button>
+        </form>
+        <p v-if="providerError" class="panel-status error" role="alert">{{ providerError }}</p>
+        <HNBTable :columns="providerColumns" :data="providerBindings" :empty-title="t('resource.clusterMgmt.network.inventory.provider.empty')" />
+      </section>
+
       <form v-if="formKind === 'gateway'" class="intent-form" @submit.prevent="submitGateway">
         <h3>{{ t('resource.clusterMgmt.network.inventory.action.newGateway') }}</h3>
         <label>{{ t('resource.clusterMgmt.network.inventory.form.name') }}<input v-model.trim="gatewayForm.name" required /></label>
@@ -327,6 +405,7 @@ onMounted(initialize)
 
 <style scoped>
 .gateway-policies { display: flex; flex-direction: column; gap: 16px; }
+.provider-form { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
 .inventory-toolbar { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
 .inventory-toolbar label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--hnb-color-text-secondary, #5b6675); }
 .inventory-toolbar select { min-width: 220px; padding: 6px 10px; border: 1px solid var(--hnb-color-border, #e2e7ef); border-radius: 4px; background: var(--hnb-color-bg-surface, #fff); }

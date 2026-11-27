@@ -116,6 +116,39 @@ func (h *EdgeGroupHandler) Get(w http.ResponseWriter, r *http.Request) {
 	writeEdgeGroupJSON(w, http.StatusOK, map[string]any{"data": group})
 }
 
+func (h *EdgeGroupHandler) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
+	trusted, ok := iam.TrustedContextFrom(r.Context())
+	if !ok {
+		responseError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication is required.")
+		return
+	}
+	var input struct {
+		OfflineGraceSeconds int    `json:"offlineGraceSeconds"`
+		CachePolicy         string `json:"cachePolicy"`
+	}
+	if !decodeEdgeGroupBody(w, r, &input) || input.OfflineGraceSeconds < 0 || input.OfflineGraceSeconds > 86400 || (input.CachePolicy != "retain" && input.CachePolicy != "purge") {
+		responseError(w, http.StatusBadRequest, "INVALID_EDGE_GROUP", "offlineGraceSeconds must be 0-86400 and cachePolicy must be retain or purge.")
+		return
+	}
+	result, err := h.db.ExecContext(r.Context(), `
+		UPDATE edge_groups SET offline_grace_seconds=$1, cache_policy=$2, updated_at=$3
+		WHERE id=$4 AND tenant_id=$5 AND retired_at IS NULL`, input.OfflineGraceSeconds, input.CachePolicy, h.now(), r.PathValue("id"), trusted.TenantID)
+	if err != nil {
+		responseError(w, http.StatusInternalServerError, "EDGE_GROUP_WRITE_FAILED", "EdgeGroup policy could not be updated.")
+		return
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		responseError(w, http.StatusNotFound, "EDGE_GROUP_NOT_FOUND", "EdgeGroup was not found or is retired.")
+		return
+	}
+	group, err := h.group(r, trusted.TenantID, r.PathValue("id"))
+	if err != nil {
+		responseError(w, http.StatusInternalServerError, "EDGE_GROUP_READ_FAILED", "EdgeGroup could not be read.")
+		return
+	}
+	writeEdgeGroupJSON(w, http.StatusOK, map[string]any{"data": group})
+}
+
 func (h *EdgeGroupHandler) SetMembers(w http.ResponseWriter, r *http.Request) {
 	trusted, ok := iam.TrustedContextFrom(r.Context())
 	if !ok {
@@ -219,7 +252,11 @@ func (h *EdgeGroupHandler) BatchEnroll(w http.ResponseWriter, r *http.Request) {
 		}
 		enrollments = append(enrollments, map[string]any{"targetId": targetID, "enrollmentId": recordID, "enrollmentSecret": secret, "expiresAt": expiresAt.Format(time.RFC3339), "generation": group.Generation})
 	}
-	writeEdgeGroupJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"groupId": group.ID, "generation": group.Generation, "enrollments": enrollments}})
+	writeEdgeGroupJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
+		"groupId": group.ID, "generation": group.Generation,
+		"offlineGraceSeconds": group.OfflineGraceSeconds, "cachePolicy": group.CachePolicy,
+		"enrollments": enrollments,
+	}})
 }
 
 func (h *EdgeGroupHandler) Retire(w http.ResponseWriter, r *http.Request) {

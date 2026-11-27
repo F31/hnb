@@ -13,6 +13,9 @@ Before any change:
 1. Capture the active release lock digest, migration baseline, profile, backing,
    target IDs, and current Operation IDs.
 2. Run `scripts/production/preflight-liteha.sh` and keep the full output.
+   For Fused-3, set `HNB_TOPOLOGY=fused3` and label every fusion host
+   `hnb.io/workload-host=true`; a control-plane NoSchedule taint or same-zone
+   hosts remains a blocker.
 3. Verify the target lock with `hnbctl validate -f <config> --lock <lock>`.
 4. Confirm a tested backup exists for every affected database plane.
 5. Record the rollback lock and data compatibility decision before starting.
@@ -98,6 +101,9 @@ directly.
    `CONNECTED`, and `FRESH`.
 5. Verify PVC/VolumeAttachment recovery, Gateway endpoints, and Operation
    completion before uncordoning or deleting old node evidence.
+6. Target retirement/decommission revokes pending enrollment credentials and
+   active agent sessions in the same terminal operation transaction; audit
+   rows are retained. Verify enrollment fails on the retired target.
 
 Current limit: this remains a code-reviewed path, not a completed 3-zone node
 replacement drill.

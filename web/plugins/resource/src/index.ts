@@ -19,6 +19,7 @@ import TenantAllocationPage from './pages/cluster-management/TenantAllocationPag
 import PluginInstancesPage from './pages/cluster-management/PluginInstancesPage.vue'
 import SecurityConfigurationPage from './pages/cluster-management/SecurityConfigurationPage.vue'
 import PluginMarketPage from './pages/cluster-management/PluginMarketPage.vue'
+import DeploymentTopologyPage from './pages/cluster-management/DeploymentTopologyPage.vue'
 import BackupRestorePage from './pages/cluster-management/BackupRestorePage.vue'
 import ClusterPlaceholder from './pages/cluster-management/ClusterPlaceholder.vue'
 import ClusterRegisterWizard from './pages/cluster-management/components/ClusterRegisterWizard.vue'
@@ -64,6 +65,7 @@ const plugin: HNBPlugin = definePlugin({
   components: {
     ResourceLayout,
     ClusterList: clusterMgmtEnabled ? ClusterList : ClusterPlaceholder,
+    DeploymentTopologyPage: clusterMgmtEnabled ? DeploymentTopologyPage : ClusterPlaceholder,
     ClusterDetailRedirect: clusterMgmtEnabled ? ClusterDetailRedirect : ClusterPlaceholder,
     ClusterOverviewPage: clusterMgmtEnabled ? ClusterOverviewPage : ClusterPlaceholder,
     ClusterMonitoringPage: clusterMgmtEnabled && clusterMonitoringEnabled ? ClusterMonitoringPage : ClusterPlaceholder,
@@ -105,6 +107,7 @@ const plugin: HNBPlugin = definePlugin({
     return {
       routes: [
         { path: '/resource', componentKey: 'ResourceLayout', pluginId: 'resource' },
+        { path: '/resource/topology', componentKey: 'DeploymentTopologyPage', pluginId: 'resource', permission: 'cluster:list' },
         { path: '/resource/clusters', componentKey: 'ClusterList', pluginId: 'resource', permission: 'cluster:list' },
         { path: '/resource/clusters/:clusterId', componentKey: 'ClusterDetailRedirect', pluginId: 'resource', permission: 'cluster:read' },
         { path: '/resource/clusters/:clusterId/overview', componentKey: 'ClusterOverviewPage', pluginId: 'resource', permission: 'cluster:read' },
@@ -134,6 +137,7 @@ const plugin: HNBPlugin = definePlugin({
         { path: '/resource/backup-restore', componentKey: 'BackupRestorePage', pluginId: 'resource', permission: 'cluster:read' },
       ],
       menuItems: [
+        { title: t('menu.topology'), path: '/resource/topology', icon: 'topology', permission: 'cluster:list' },
         { title: t('menu.clusters'), path: '/resource/clusters', icon: 'cluster', permission: 'cluster:list' },
         { title: t('menu.operations'), path: '/resource/operations', icon: 'operation', permission: 'operation:list' },
         { title: t('menu.alerts'), path: '/resource/alerts', icon: 'alert', permission: 'alert:list' },

@@ -240,3 +240,25 @@ func mustMarshal(t *testing.T, value any) string {
 	}
 	return string(data)
 }
+
+func TestKubernetesProfileMapsStorageLifecycleSteps(t *testing.T) {
+	profile, err := ProfileForProviderID("runtime-target.lifecycle.kubernetes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for step, action := range map[string]string{
+		"runtime_target.kubernetes.pvc-create":       "pvc-create",
+		"runtime_target.kubernetes.pv-create":        "pv-create",
+		"runtime_target.kubernetes.pv-delete":        "pv-delete",
+		"runtime_target.kubernetes.pvc-expand":       "pvc-expand",
+		"runtime_target.kubernetes.snapshot-create":  "snapshot-create",
+		"runtime_target.kubernetes.snapshot-restore": "snapshot-restore",
+		"runtime_target.kubernetes.pvc-clone":        "pvc-clone",
+		"runtime_target.kubernetes.snapshot-delete":  "snapshot-delete",
+		"runtime_target.kubernetes.pvc-delete":       "pvc-delete",
+	} {
+		if profile.StepActions[step] != action {
+			t.Errorf("step %s = %q, want %q", step, profile.StepActions[step], action)
+		}
+	}
+}

@@ -377,6 +377,56 @@ func lifecycleSteps(intent *RuntimeIntent, tenantID string, decision Compatibili
 		}
 		inputs["parameters"] = parameters
 	}
+	if decision.Action == "pvc-create" || decision.Action == "pv-create" {
+		parameters := map[string]any{}
+		for key, value := range intent.Spec.Parameters {
+			parameters[key] = value
+		}
+		if decision.Action == "pvc-create" {
+			parameters["storageClassName"] = intent.Spec.StorageClassName
+			parameters["storageClassUID"] = intent.Spec.StorageClassUID
+		}
+		if len(intent.Spec.ResourceLabels) > 0 {
+			labels := map[string]any{}
+			for key, value := range intent.Spec.ResourceLabels {
+				labels[key] = value
+			}
+			parameters["labels"] = labels
+		}
+		if len(intent.Spec.ResourceAnnotations) > 0 {
+			annotations := map[string]any{}
+			for key, value := range intent.Spec.ResourceAnnotations {
+				annotations[key] = value
+			}
+			parameters["annotations"] = annotations
+		}
+		inputs["parameters"] = parameters
+	}
+	if decision.Action == "storage-class" {
+		action := "apply"
+		if intent.Kind == IntentDeleteStorageClass {
+			action = "delete"
+		}
+		parameters := map[string]any{
+			"storageClassAction": action,
+			"name":               intent.Spec.StorageClassName,
+			"storageClassUid":    intent.Spec.StorageClassUID,
+		}
+		if action == "apply" {
+			parameters["provisioner"] = intent.Spec.StorageProvisioner
+			parameters["reclaimPolicy"] = intent.Spec.StorageReclaimPolicy
+			parameters["volumeBindingMode"] = intent.Spec.StorageVolumeBindingMode
+			parameters["allowVolumeExpansion"] = intent.Spec.StorageAllowVolumeExpansion
+			if len(intent.Spec.StorageClassParameters) > 0 {
+				classParameters := map[string]any{}
+				for key, value := range intent.Spec.StorageClassParameters {
+					classParameters[key] = value
+				}
+				parameters["storageClassParameters"] = classParameters
+			}
+		}
+		inputs["parameters"] = parameters
+	}
 	desiredVersion := intent.Spec.DesiredVersion
 	if desiredVersion == "" {
 		desiredVersion = intent.Spec.KubernetesVersion
@@ -391,7 +441,7 @@ func lifecycleSteps(intent *RuntimeIntent, tenantID string, decision Compatibili
 		kind = "edge"
 		inputSchema = "https://schemas.hnb.cloud/runtime-target/v1/edge-lifecycle-step-input.schema.json"
 	}
-	operation := map[string]string{"create": "provision-and-register", "import": "register", "upgrade": "upgrade", "unmanage": "unregister", "node-add": "add-nodes", "node-manage": "node-manage", "network-policy": "network-policy", "gateway": "gateway", "pvc-expand": "pvc-expand", "snapshot-create": "snapshot-create", "snapshot-restore": "snapshot-restore", "pvc-clone": "pvc-clone", "snapshot-delete": "snapshot-delete", "pvc-delete": "pvc-delete"}[decision.Action]
+	operation := map[string]string{"create": "provision-and-register", "import": "register", "upgrade": "upgrade", "unmanage": "unregister", "node-add": "add-nodes", "node-manage": "node-manage", "network-policy": "network-policy", "storage-class": "storage-class", "gateway": "gateway", "pvc-create": "pvc-create", "pv-create": "pv-create", "pv-delete": "pv-delete", "pvc-expand": "pvc-expand", "snapshot-create": "snapshot-create", "snapshot-restore": "snapshot-restore", "pvc-clone": "pvc-clone", "snapshot-delete": "snapshot-delete", "pvc-delete": "pvc-delete"}[decision.Action]
 	compensation := &CompensationPolicy{Type: "none", OwnershipScope: "none"}
 	if decision.Action == "create" {
 		compensation = &CompensationPolicy{Type: "unregister", OwnershipScope: "operation-owned-only"}

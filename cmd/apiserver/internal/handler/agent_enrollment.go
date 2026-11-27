@@ -50,7 +50,7 @@ func NewSQLAgentTargetResolver(db *sql.DB) *SQLAgentTargetResolver {
 func (r *SQLAgentTargetResolver) ResolveAgentTarget(ctx context.Context, tenantID, targetID string) error {
 	var targetType string
 	err := r.db.QueryRowContext(ctx, `
-		SELECT target_type FROM runtime_targets WHERE id = $1 AND tenant_id = $2`, targetID, tenantID).Scan(&targetType)
+		SELECT target_type FROM runtime_targets WHERE id = $1 AND tenant_id = $2 AND is_active AND status <> 'decommissioned'`, targetID, tenantID).Scan(&targetType)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrAgentTargetNotFound
 	}
@@ -66,7 +66,7 @@ func (r *SQLAgentTargetResolver) ResolveAgentTarget(ctx context.Context, tenantI
 func (r *SQLAgentTargetResolver) ResolveEnrollmentTarget(ctx context.Context, tenantID, targetID string) error {
 	var targetType string
 	err := r.db.QueryRowContext(ctx, `
-		SELECT target_type FROM runtime_targets WHERE id = $1 AND tenant_id = $2`, targetID, tenantID).Scan(&targetType)
+		SELECT target_type FROM runtime_targets WHERE id = $1 AND tenant_id = $2 AND is_active AND status <> 'decommissioned'`, targetID, tenantID).Scan(&targetType)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrAgentTargetNotFound
 	}

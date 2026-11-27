@@ -21,13 +21,19 @@ func TestProfileLevelLadderIsOrdered(t *testing.T) {
 
 func profileForLevel(t *testing.T, level ProfileLevel) Profile {
 	t.Helper()
-	for p, spec := range ProfileShapeData() {
-		if spec.Level == level {
-			return p
-		}
+	switch level {
+	case LevelMinimal:
+		return ProfileMinimal
+	case LevelLite:
+		return ProfileLiteHA
+	case LevelStandard:
+		return ProfileStandardHA
+	case LevelPro:
+		return ProfileEnterprise
+	default:
+		t.Fatalf("no profile for level %d", level)
+		return ""
 	}
-	t.Fatalf("no profile for level %d", level)
-	return ""
 }
 
 func TestHigherShapeIsNotSupersetOfLowerInReverse(t *testing.T) {
@@ -198,6 +204,7 @@ func TestHAOverlayReplicasMatchShape(t *testing.T) {
 		checks  map[string]int
 	}{
 		{"lite-ha.yaml", ProfileLiteHA, map[string]int{"apiserver": 3, "operation-worker": 3, "platform-api": 3, "tunnel-server": 3, "cluster-router": 3, "portal": 3}},
+		{"fused-3.yaml", ProfileFused3, map[string]int{"apiserver": 3, "operation-worker": 3, "platform-api": 3, "tunnel-server": 3, "cluster-router": 3, "portal": 3}},
 		{"standard-ha.yaml", ProfileStandardHA, map[string]int{"apiserver": 3, "plugin-worker": 3}},
 		{"enterprise.yaml", ProfileEnterprise, map[string]int{"apiserver": 5, "operation-worker": 5, "platform-api": 5, "plugin-worker": 5}},
 	}
@@ -223,6 +230,7 @@ func TestOverlayBackingsMatchShape(t *testing.T) {
 	}{
 		{"minimal.yaml", ProfileMinimal},
 		{"lite-ha.yaml", ProfileLiteHA},
+		{"fused-3.yaml", ProfileFused3},
 		{"standard-ha.yaml", ProfileStandardHA},
 		{"enterprise.yaml", ProfileEnterprise},
 	}
@@ -240,5 +248,19 @@ func TestOverlayBackingsMatchShape(t *testing.T) {
 		if want := shapes[c.profile].Backings; backing != want {
 			t.Fatalf("%s backing %q != shape %q", c.overlay, backing, want)
 		}
+	}
+}
+
+func TestFused3ShapeIsTopologyVariantOfLiteHA(t *testing.T) {
+	shapes := ProfileShapeData()
+	fused, lite := shapes[ProfileFused3], shapes[ProfileLiteHA]
+	if fused.Topology != "fused3" || lite.Topology != "separated" {
+		t.Fatalf("topology = %q/%q", fused.Topology, lite.Topology)
+	}
+	if problems := fused.SupersetOf(lite); len(problems) != 0 {
+		t.Fatalf("Fused3 must be a capability superset of LiteHA: %v", problems)
+	}
+	if fused.Digest() == lite.Digest() {
+		t.Fatal("Fused3 and LiteHA must have distinct digests")
 	}
 }

@@ -16,6 +16,7 @@ const storageApi = vi.hoisted(() => ({
   listStorageClasses: vi.fn(),
   listVolumeSnapshots: vi.fn(),
   listVolumeSnapshotClasses: vi.fn(),
+  getStorageTargetHealth: vi.fn(),
 }))
 
 vi.mock('../../../api/containerApi', async (importOriginal) => ({
@@ -61,6 +62,7 @@ describe('Container Storage query context', () => {
     storageApi.listPersistentVolumeClaims.mockResolvedValue([])
     storageApi.listVolumeSnapshots.mockResolvedValue([])
     storageApi.listVolumeSnapshotClasses.mockResolvedValue([])
+    storageApi.getStorageTargetHealth.mockResolvedValue({ healthState: 'Unknown', capacityState: 'Unknown', smartState: 'Unknown', signals: [], degradedResources: [] })
     storageApi.listStorageClasses.mockResolvedValue([
       { name: 'sc-fast', provisioner: 'csi.test', reclaimPolicy: 'Retain', allowVolumeExpansion: true, poolPolicy: '', createdAt: '', parameters: {}, labels: {} },
       { name: 'sc-slow', provisioner: 'csi.test', reclaimPolicy: 'Retain', allowVolumeExpansion: false, poolPolicy: '', createdAt: '', parameters: {}, labels: {} },
@@ -96,6 +98,7 @@ describe('Container Storage query context', () => {
   it('toggles StorageClass details in a read-only drawer', async () => {
     storageApi.listVolumeSnapshots.mockResolvedValue([])
     storageApi.listVolumeSnapshotClasses.mockResolvedValue([])
+    storageApi.getStorageTargetHealth.mockResolvedValue({ healthState: 'Unknown', capacityState: 'Unknown', smartState: 'Unknown', signals: [], degradedResources: [] })
     storageApi.listStorageClasses.mockResolvedValue([
       { name: 'sc-fast', provisioner: 'csi.test', reclaimPolicy: 'Retain', allowVolumeExpansion: true, poolPolicy: '', createdAt: '', parameters: { server: 'nfs.test' }, labels: { tier: 'fast' } },
     ])
@@ -135,5 +138,19 @@ describe('Container Storage query context', () => {
     expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe('Persistent Volume Claims')
     expect((wrapper.get('.compact-field select').element as HTMLSelectElement).value).toBe('cluster-a')
     expect((wrapper.findAll('.compact-field select')[1].element as HTMLSelectElement).value).toBe('team-a')
+  })
+})
+
+describe('Container Storage health summary', () => {
+  it('shows degraded storage signals and never treats Unknown as Healthy', async () => {
+    storageApi.getStorageTargetHealth.mockResolvedValue({
+      healthState: 'Degraded', capacityState: 'Unknown', smartState: 'Degraded',
+      signals: [], degradedResources: ['NodeDisk/disk-1'],
+    })
+    const wrapper = await mountStorage('/container/storage?cluster=cluster-a')
+    expect(wrapper.get('.storage-health').text()).toContain('Degraded')
+    expect(wrapper.get('.storage-health').text()).toContain('Unknown')
+    expect(wrapper.get('.storage-health').text()).toContain('NodeDisk/disk-1')
+    expect(wrapper.get('.storage-health').text()).not.toContain('Healthy')
   })
 })

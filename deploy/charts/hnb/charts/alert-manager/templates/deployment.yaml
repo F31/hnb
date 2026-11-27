@@ -14,6 +14,10 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: {{ .Chart.Name }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
     spec:
       securityContext:
         runAsNonRoot: true
@@ -44,18 +48,89 @@ spec:
               {{- else }}
               value: {{ .Values.db.dsn | default $.Values.global.postgresql.dsn | quote }}
               {{- end }}
+            {{- if or .Values.alertmanager.existingWebhookTokenSecret .Values.alertmanager.apiUrl }}
+            - name: ALERTMANAGER_TENANT_ID
+              value: {{ required "alert-manager.alertmanager.tenantId is required when Alertmanager integration is enabled" .Values.alertmanager.tenantId | quote }}
+            {{- end }}
             {{- if .Values.alertmanager.existingWebhookTokenSecret }}
             - name: ALERTMANAGER_WEBHOOK_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.alertmanager.existingWebhookTokenSecret | quote }}
                   key: {{ .Values.alertmanager.webhookTokenSecretKey | default "token" | quote }}
-            - name: ALERTMANAGER_TENANT_ID
-              value: {{ required "alert-manager.alertmanager.tenantId is required when webhook ingestion is enabled" .Values.alertmanager.tenantId | quote }}
+            {{- end }}
+            {{- if .Values.alertmanager.drillTokenSecret }}
+            - name: ALERT_DRILL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.alertmanager.drillTokenSecret | quote }}
+                  key: {{ .Values.alertmanager.drillTokenSecretKey | default "token" | quote }}
+            {{- end }}
+            {{- with .Values.alertmanager.apiUrl }}
+            - name: ALERTMANAGER_API_URL
+              value: {{ . | quote }}
+            - name: SILENCE_SYNC_INTERVAL
+              value: {{ $.Values.alertmanager.silenceSyncInterval | default "1m" | quote }}
+            {{- if $.Values.alertmanager.existingAuthSecret }}
+            - name: ALERTMANAGER_API_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.alertmanager.existingAuthSecret | quote }}
+                  key: {{ $.Values.alertmanager.apiUsernameKey | default "apiUsername" | quote }}
+            - name: ALERTMANAGER_API_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.alertmanager.existingAuthSecret | quote }}
+                  key: {{ $.Values.alertmanager.apiPasswordKey | default "apiPassword" | quote }}
+            {{- end }}
+            {{- end }}
+            - name: OPS_ALERT_INTERVAL
+              value: {{ .Values.opsAlerts.interval | default "1m" | quote }}
+            {{- with .Values.opsAlerts.harborHealthUrl }}
+            - name: HARBOR_HEALTH_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.email.smtpAddr }}
+            - name: SMTP_ADDR
+              value: {{ . | quote }}
+            - name: SMTP_FROM
+              value: {{ required "alert-manager.email.from is required when smtpAddr is set" $.Values.email.from | quote }}
+            - name: SMTP_TLS_MODE
+              value: {{ $.Values.email.tlsMode | default "starttls" | quote }}
+            {{- if $.Values.email.existingSecret }}
+            - name: SMTP_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.email.existingSecret | quote }}
+                  key: {{ $.Values.email.usernameKey | default "username" | quote }}
+            - name: SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.email.existingSecret | quote }}
+                  key: {{ $.Values.email.passwordKey | default "password" | quote }}
+            {{- end }}
             {{- end }}
           ports:
             - containerPort: 8080
               name: http
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:

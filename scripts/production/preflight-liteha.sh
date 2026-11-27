@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Read-only preflight for the production LiteHA + in-cluster-ha + air-gap profile.
-# It does not install, mutate, or certify anything. Any FAIL is a production blocker.
+# Read-only preflight for the production LiteHA/Fused-3 + in-cluster-ha + air-gap
+# profile. It does not install, mutate, or certify anything. Any FAIL is a blocker.
+# Fused-3 requires HNB_TOPOLOGY=fused3 and hnb.io/workload-host=true on every
+# control-plane node; the old worker grep cannot count fused nodes.
 set -u -o pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -9,6 +11,8 @@ HARBOR_URL="${HARBOR_URL:-}"
 HNB_AIRGAP_BUNDLE="${HNB_AIRGAP_BUNDLE:-}"
 HNB_AIRGAP_LOCK="${HNB_AIRGAP_LOCK:-}"
 HNB_AIRGAP_CACHE="${HNB_AIRGAP_CACHE:-}"
+HNB_TOPOLOGY="${HNB_TOPOLOGY:-separated}"
+HNB_PREFLIGHT_TOPOLOGY_ONLY="${HNB_PREFLIGHT_TOPOLOGY_ONLY:-0}"
 failures=0
 warnings=0
 
@@ -30,20 +34,49 @@ if ! kubectl version >/dev/null 2>&1; then
 fi
 
 context="$(kubectl config current-context 2>/dev/null || true)"
-printf 'HNB LiteHA production preflight\ncontext=%s\n\n' "$context"
+case "$HNB_TOPOLOGY" in
+  separated|fused3) : ;;
+  *)
+    fail "HNB_TOPOLOGY must be separated or fused3"
+    printf '\nsummary: failures=%d warnings=%d\nresult: BLOCKED (invalid topology)\n' "$failures" "$warnings"
+    exit 1
+    ;;
+esac
+printf 'HNB LiteHA production preflight\ncontext=%s\ntopology=%s\n\n' "$context" "$HNB_TOPOLOGY"
 
-# 1. Topology: 3 control planes, workers, and real failure domains.
+# 1. Topology: separated LiteHA or Fused-3. Fused nodes must be explicitly
+# labeled as workload hosts; the old worker grep excludes every control-plane
+# line and therefore returns zero for a fused topology.
 control_planes="$(kubectl get nodes --no-headers 2>/dev/null | grep -cE 'control-plane|master' || true)"
 workers="$(kubectl get nodes --no-headers 2>/dev/null | grep -vcE 'control-plane|master' || true)"
 if [ "${control_planes:-0}" -ge 3 ]; then
   pass "control-plane nodes: $control_planes"
 else
-  fail "control-plane nodes: $control_planes (LiteHA requires >=3)"
+  fail "control-plane nodes: $control_planes (LiteHA/Fused-3 requires >=3)"
 fi
-if [ "${workers:-0}" -ge 3 ]; then
-  pass "worker nodes: $workers"
+if [ "$HNB_TOPOLOGY" = "fused3" ]; then
+  workload_hosts="$(kubectl get nodes -o go-template='{{range .items}}{{if eq (index .metadata.labels "hnb.io/workload-host") "true"}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' 2>/dev/null | sed '/^$/d' | wc -l | tr -d ' ')"
+  fused_hosts="$(kubectl get nodes -o go-template='{{range .items}}{{if and (index .metadata.labels "node-role.kubernetes.io/control-plane") (eq (index .metadata.labels "hnb.io/workload-host") "true")}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' 2>/dev/null | sed '/^$/d' | wc -l | tr -d ' ')"
+  if [ "${fused_hosts:-0}" -ge 3 ] && [ "${fused_hosts:-0}" -eq "${control_planes:-0}" ] && [ "${workload_hosts:-0}" -eq "${fused_hosts:-0}" ]; then
+    pass "fused workload hosts: $fused_hosts (control-plane + hnb.io/workload-host=true)"
+  else
+    fail "fused workload hosts: ${fused_hosts:-0} (requires >=3 and every control-plane node labeled hnb.io/workload-host=true; workload_hosts=${workload_hosts:-0})"
+  fi
+  if [ "${workers:-0}" -gt 0 ]; then
+    warn "dedicated worker nodes also present: $workers (topology is mixed, not pure Fused-3)"
+  fi
+  cp_taints="$(kubectl get nodes -o go-template='{{range .items}}{{if index .metadata.labels "node-role.kubernetes.io/control-plane"}}{{range .spec.taints}}{{if eq .key "node-role.kubernetes.io/control-plane"}}{{.effect}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}' 2>/dev/null | sed '/^$/d' | sort -u | tr '\n' ' ')"
+  if [ -z "$cp_taints" ]; then
+    pass "control-plane taint: none (fused workloads can schedule)"
+  else
+    fail "control-plane taint present: $cp_taints (remove it or prove full tolerations before Fused-3)"
+  fi
 else
-  fail "worker nodes: $workers (LiteHA production reference requires >=3)"
+  if [ "${workers:-0}" -ge 3 ]; then
+    pass "worker nodes: $workers"
+  else
+    fail "worker nodes: $workers (LiteHA production reference requires >=3)"
+  fi
 fi
 os_images="$(kubectl get nodes -o go-template='{{range .items}}{{.status.nodeInfo.osImage}}{{"\n"}}{{end}}' 2>/dev/null | sed '/^$/d' | sort -u)"
 if [ -n "$os_images" ] && [ "$(printf '%s\n' "$os_images" | wc -l | tr -d ' ')" -eq 1 ] && printf '%s' "$os_images" | grep -q '^Ubuntu 24.04'; then
@@ -62,7 +95,16 @@ zone_count="$(printf '%s\n' "$zones" | sed '/^$/d' | wc -l | tr -d ' ')"
 if [ "${zone_count:-0}" -ge 3 ]; then
   pass "failure domains (zones): $zone_count"
 else
-  fail "failure domains (zones): $zone_count (3 hosts in one zone do not satisfy LiteHA)"
+  fail "failure domains (zones): $zone_count (LiteHA/Fused-3 production requires >=3 failure domains)"
+fi
+if [ "$HNB_PREFLIGHT_TOPOLOGY_ONLY" = "1" ]; then
+  printf '\nsummary: failures=%d warnings=%d\n' "$failures" "$warnings"
+  if [ "$failures" -gt 0 ]; then
+    printf 'result: BLOCKED (topology only)\n'
+    exit 1
+  fi
+  printf 'result: TOPOLOGY PASS\n'
+  exit 0
 fi
 
 # 2. Backing: CNPG and JetStream must be replicated and ready.

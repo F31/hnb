@@ -586,3 +586,67 @@ func TestValidateBFFStorageDelete(t *testing.T) {
 		t.Fatal("invalid PVC retention mode was accepted")
 	}
 }
+
+func TestBFFStorageClassIntentValidation(t *testing.T) {
+	targetID := "018f6c2a-4a64-7b58-9cc3-9f70462f36c2"
+	apply := bffIntentEnvelope{Kind: "ApplyStorageClass", Spec: bffIntentSpec{
+		TargetID: targetID, TargetKind: "KubernetesTarget", ExpectedVersion: 3,
+		StorageClassName: "hnb-fast", StorageProvisioner: "topolvm.io",
+		StorageReclaimPolicy: "Retain", StorageVolumeBindingMode: "WaitForFirstConsumer",
+		StorageAllowVolumeExpansion: true, StorageClassParameters: map[string]string{"fsType": "xfs"},
+	}}
+	if err := validateBFFClusterIntent(apply); err != nil {
+		t.Fatalf("valid apply rejected: %v", err)
+	}
+	deleteIntent := bffIntentEnvelope{Kind: "DeleteStorageClass", Spec: bffIntentSpec{
+		TargetID: targetID, TargetKind: "KubernetesTarget", ExpectedVersion: 3,
+		StorageClassName: "hnb-fast", StorageProvisioner: "topolvm.io",
+	}}
+	if err := validateBFFClusterIntent(deleteIntent); err == nil {
+		t.Fatal("delete with apply fields was accepted")
+	}
+}
+
+func TestBFFPVCCreationIntentValidation(t *testing.T) {
+	targetID := "018f6c2a-4a64-7b58-9cc3-9f70462f36c2"
+	envelope := bffIntentEnvelope{Kind: "CreatePersistentVolumeClaim", Spec: bffIntentSpec{
+		TargetID: targetID, TargetKind: "KubernetesTarget", ExpectedVersion: 3,
+		StorageClassName: "hnb-fast", StorageClassUID: "sc-uid",
+		ResourceLabels: map[string]string{"app": "db"}, ResourceAnnotations: map[string]string{"hnb.io/alias": "database"},
+		Parameters: map[string]any{"namespace": "default", "name": "data", "accessMode": "ReadWriteOnce", "requestedSize": "10Gi"},
+	}}
+	if err := validateBFFClusterIntent(envelope); err != nil {
+		t.Fatalf("valid PVC create rejected: %v", err)
+	}
+	envelope.Spec.Parameters["accessMode"] = "InvalidMode"
+	if err := validateBFFClusterIntent(envelope); err == nil {
+		t.Fatal("invalid access mode accepted")
+	}
+}
+
+func TestBFFPersistentVolumeIntentValidation(t *testing.T) {
+	targetID := "018f6c2a-4a64-7b58-9cc3-9f70462f36c2"
+	create := bffIntentEnvelope{Kind: "CreatePersistentVolume", Spec: bffIntentSpec{
+		TargetID: targetID, TargetKind: "KubernetesTarget", ExpectedVersion: 3,
+		ResourceLabels: map[string]string{"app": "db"}, ResourceAnnotations: map[string]string{"hnb.io/alias": "database"},
+		Parameters: map[string]any{"action": "create", "name": "pv-data", "capacity": "10Gi", "accessMode": "ReadWriteOnce", "nfsServer": "nfs.example.test", "nfsPath": "/exports/data"},
+	}}
+	if err := validateBFFClusterIntent(create); err != nil {
+		t.Fatalf("valid PV create rejected: %v", err)
+	}
+	create.Spec.Parameters["nfsPath"] = "../escape"
+	if err := validateBFFClusterIntent(create); err == nil {
+		t.Fatal("parent traversal NFS path accepted")
+	}
+	deleteEnvelope := bffIntentEnvelope{Kind: "DeletePersistentVolume", Spec: bffIntentSpec{
+		TargetID: targetID, TargetKind: "KubernetesTarget", ExpectedVersion: 3,
+		Parameters: map[string]any{"action": "delete", "name": "pv-data", "expectedUID": "pv-uid", "dataRetentionAcknowledged": "true"},
+	}}
+	if err := validateBFFClusterIntent(deleteEnvelope); err != nil {
+		t.Fatalf("valid PV delete rejected: %v", err)
+	}
+	deleteEnvelope.Spec.Parameters["dataRetentionAcknowledged"] = "false"
+	if err := validateBFFClusterIntent(deleteEnvelope); err == nil {
+		t.Fatal("PV delete without data retention acknowledgement accepted")
+	}
+}

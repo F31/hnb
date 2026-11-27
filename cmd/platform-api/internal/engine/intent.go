@@ -43,6 +43,11 @@ const (
 	IntentClonePersistentVolumeClaim   IntentKind = "ClonePersistentVolumeClaim"
 	IntentDeleteVolumeSnapshot         IntentKind = "DeleteVolumeSnapshot"
 	IntentDeletePersistentVolumeClaim  IntentKind = "DeletePersistentVolumeClaim"
+	IntentApplyStorageClass            IntentKind = "ApplyStorageClass"
+	IntentCreatePersistentVolumeClaim  IntentKind = "CreatePersistentVolumeClaim"
+	IntentCreatePersistentVolume       IntentKind = "CreatePersistentVolume"
+	IntentDeletePersistentVolume       IntentKind = "DeletePersistentVolume"
+	IntentDeleteStorageClass           IntentKind = "DeleteStorageClass"
 	IntentApplyGateway                 IntentKind = "ApplyGateway"
 	IntentDeleteGateway                IntentKind = "DeleteGateway"
 	IntentRollbackGateway              IntentKind = "RollbackGateway"
@@ -79,6 +84,11 @@ var intentKindValid = map[IntentKind]bool{
 	IntentClonePersistentVolumeClaim:   true,
 	IntentDeleteVolumeSnapshot:         true,
 	IntentDeletePersistentVolumeClaim:  true,
+	IntentApplyStorageClass:            true,
+	IntentCreatePersistentVolumeClaim:  true,
+	IntentCreatePersistentVolume:       true,
+	IntentDeletePersistentVolume:       true,
+	IntentDeleteStorageClass:           true,
 	IntentApplyGateway:                 true,
 	IntentDeleteGateway:                true,
 	IntentRollbackGateway:              true,
@@ -103,6 +113,8 @@ func requiresReleaseID(kind IntentKind) bool {
 		IntentUpgradeRuntimeTarget, IntentDeleteRuntimeTarget,
 		IntentAddNodesRuntimeTarget, IntentManageNode,
 		IntentApplyNetworkPolicy, IntentDeleteNetworkPolicy, IntentRollbackNetworkPolicy,
+		IntentApplyStorageClass, IntentDeleteStorageClass, IntentCreatePersistentVolumeClaim,
+		IntentCreatePersistentVolume, IntentDeletePersistentVolume,
 		IntentApplyGateway, IntentDeleteGateway, IntentRollbackGateway,
 		IntentApplyHTTPRoute, IntentDeleteHTTPRoute, IntentRollbackHTTPRoute,
 		IntentExpandPersistentVolumeClaim, IntentCreateVolumeSnapshot, IntentRestoreVolumeSnapshot, IntentClonePersistentVolumeClaim,
@@ -208,6 +220,13 @@ type IntentSpec struct {
 	StorageClassName            string                     `json:"storageClassName,omitempty"`
 	StorageClassUID             string                     `json:"storageClassUid,omitempty"`
 	StorageClassResourceVersion string                     `json:"storageClassResourceVersion,omitempty"`
+	StorageProvisioner          string                     `json:"storageProvisioner,omitempty"`
+	StorageReclaimPolicy        string                     `json:"storageReclaimPolicy,omitempty"`
+	StorageVolumeBindingMode    string                     `json:"storageVolumeBindingMode,omitempty"`
+	StorageAllowVolumeExpansion bool                       `json:"storageAllowVolumeExpansion,omitempty"`
+	StorageClassParameters      map[string]string          `json:"storageClassParameters,omitempty"`
+	ResourceLabels              map[string]string          `json:"resourceLabels,omitempty"`
+	ResourceAnnotations         map[string]string          `json:"resourceAnnotations,omitempty"`
 	InstallationID              string                     `json:"installationId,omitempty"`
 	PackageID                   string                     `json:"packageId,omitempty"`
 	PackageVersion              string                     `json:"packageVersion,omitempty"`
@@ -290,7 +309,12 @@ func IsClusterIntentKind(kind IntentKind) bool {
 		kind == IntentUpgradeRuntimeTarget || kind == IntentDeleteRuntimeTarget ||
 		kind == IntentAddNodesRuntimeTarget || kind == IntentManageNode ||
 		kind == IntentApplyNetworkPolicy || kind == IntentDeleteNetworkPolicy || kind == IntentRollbackNetworkPolicy ||
-		IsGatewayIntentKind(kind) || IsPVCExpansionIntentKind(kind) || IsVolumeSnapshotIntentKind(kind) || IsStorageDeleteIntentKind(kind)
+		kind == IntentCreatePersistentVolumeClaim || kind == IntentCreatePersistentVolume ||
+		IsStorageClassIntentKind(kind) || IsGatewayIntentKind(kind) || IsPVCExpansionIntentKind(kind) || IsVolumeSnapshotIntentKind(kind) || IsStorageDeleteIntentKind(kind)
+}
+
+func IsStorageClassIntentKind(kind IntentKind) bool {
+	return kind == IntentApplyStorageClass || kind == IntentDeleteStorageClass
 }
 
 func IsPVCExpansionIntentKind(kind IntentKind) bool {
@@ -302,7 +326,7 @@ func IsVolumeSnapshotIntentKind(kind IntentKind) bool {
 }
 
 func IsStorageDeleteIntentKind(kind IntentKind) bool {
-	return kind == IntentDeleteVolumeSnapshot || kind == IntentDeletePersistentVolumeClaim
+	return kind == IntentDeleteVolumeSnapshot || kind == IntentDeletePersistentVolumeClaim || kind == IntentDeletePersistentVolume
 }
 
 func IsGatewayIntentKind(kind IntentKind) bool {
@@ -387,6 +411,9 @@ func ParseRuntimeIntent(body []byte) (*RuntimeIntent, error) {
 			"targetId": true, "targetKind": true, "expectedVersion": true, "desiredVersion": true,
 			"bindingId": true, "bindingVersion": true, "offeringId": true, "offeringVersion": true,
 			"storageClassName": true, "storageClassUid": true, "storageClassResourceVersion": true,
+			"storageProvisioner": true, "storageReclaimPolicy": true, "storageVolumeBindingMode": true,
+			"storageAllowVolumeExpansion": true, "storageClassParameters": true,
+			"resourceLabels": true, "resourceAnnotations": true,
 			"installationId": true, "packageId": true, "packageVersion": true, "currentVersion": true,
 			"displayName": true, "kubernetesVersion": true, "cloudCoreEndpoint": true,
 			"credentialSecretRef": true, "nodeGroupMappings": true,
@@ -510,7 +537,8 @@ func (i *RuntimeIntent) ComputeIntentDigest() string {
 		OfferingID: i.Spec.OfferingID, OfferingVersion: i.Spec.OfferingVersion,
 		StorageClassName: i.Spec.StorageClassName, StorageClassUID: i.Spec.StorageClassUID,
 		StorageClassVersion: i.Spec.StorageClassResourceVersion,
-		InstallationID:      i.Spec.InstallationID, PackageID: i.Spec.PackageID,
+		ResourceLabels:      i.Spec.ResourceLabels, ResourceAnnotations: i.Spec.ResourceAnnotations,
+		InstallationID: i.Spec.InstallationID, PackageID: i.Spec.PackageID,
 		PackageVersion: i.Spec.PackageVersion, CurrentVersion: i.Spec.CurrentVersion,
 		DesiredVersion: i.Spec.DesiredVersion, DisplayName: i.Spec.DisplayName,
 		KubernetesVersion: i.Spec.KubernetesVersion, CloudCoreEndpoint: i.Spec.CloudCoreEndpoint,
@@ -769,6 +797,8 @@ func validateClusterIntentSpec(intent *RuntimeIntent) error {
 			intent.Spec.CloudCoreEndpoint = normalized
 		}
 	case IntentUpgradeRuntimeTarget, IntentDeleteRuntimeTarget, IntentAddNodesRuntimeTarget, IntentManageNode, IntentApplyNetworkPolicy, IntentDeleteNetworkPolicy, IntentRollbackNetworkPolicy,
+		IntentApplyStorageClass, IntentDeleteStorageClass, IntentCreatePersistentVolumeClaim,
+		IntentCreatePersistentVolume, IntentDeletePersistentVolume,
 		IntentApplyGateway, IntentDeleteGateway, IntentRollbackGateway, IntentApplyHTTPRoute, IntentDeleteHTTPRoute, IntentRollbackHTTPRoute,
 		IntentExpandPersistentVolumeClaim, IntentCreateVolumeSnapshot, IntentRestoreVolumeSnapshot, IntentClonePersistentVolumeClaim, IntentDeleteVolumeSnapshot, IntentDeletePersistentVolumeClaim:
 		if _, err := uuid.Parse(intent.Spec.TargetID); err != nil {
@@ -816,6 +846,30 @@ func validateClusterIntentSpec(intent *RuntimeIntent) error {
 				return err
 			}
 		}
+		if IsStorageClassIntentKind(intent.Kind) {
+			if intent.Spec.TargetKind != "KubernetesTarget" {
+				return &ValidationError{Field: "spec.targetKind", Reason: "StorageClass lifecycle requires KubernetesTarget"}
+			}
+			if err := validateStorageClassManagement(intent); err != nil {
+				return err
+			}
+		}
+		if intent.Kind == IntentCreatePersistentVolumeClaim {
+			if intent.Spec.TargetKind != "KubernetesTarget" {
+				return &ValidationError{Field: "spec.targetKind", Reason: "PVC creation requires KubernetesTarget"}
+			}
+			if err := validatePVCCreation(intent); err != nil {
+				return err
+			}
+		}
+		if intent.Kind == IntentCreatePersistentVolume {
+			if intent.Spec.TargetKind != "KubernetesTarget" {
+				return &ValidationError{Field: "spec.targetKind", Reason: "PV creation requires KubernetesTarget"}
+			}
+			if err := validatePVCreation(intent); err != nil {
+				return err
+			}
+		}
 		if IsPVCExpansionIntentKind(intent.Kind) {
 			if intent.Spec.TargetKind != "KubernetesTarget" {
 				return &ValidationError{Field: "spec.targetKind", Reason: "PVC expansion requires KubernetesTarget"}
@@ -847,6 +901,133 @@ func validateClusterIntentSpec(intent *RuntimeIntent) error {
 	return nil
 }
 
+func validateStorageClassManagement(intent *RuntimeIntent) error {
+	name := strings.TrimSpace(intent.Spec.StorageClassName)
+	if name == "" || len(name) > 253 || strings.ContainsAny(name, "\x00\r\n\t ") {
+		return &ValidationError{Field: "spec.storageClassName", Reason: "must be a bounded DNS-1123 name"}
+	}
+	if intent.Kind == IntentDeleteStorageClass {
+		if intent.Spec.StorageProvisioner != "" || intent.Spec.StorageReclaimPolicy != "" || intent.Spec.StorageVolumeBindingMode != "" || intent.Spec.StorageAllowVolumeExpansion || len(intent.Spec.StorageClassParameters) > 0 {
+			return &ValidationError{Field: "spec", Reason: "delete accepts only StorageClass name and UID"}
+		}
+	}
+	if intent.Kind == IntentApplyStorageClass {
+		provisioner := strings.TrimSpace(intent.Spec.StorageProvisioner)
+		if provisioner == "" || len(provisioner) > 256 || strings.ContainsAny(provisioner, "\x00\r\n") {
+			return &ValidationError{Field: "spec.storageProvisioner", Reason: "required and must be bounded"}
+		}
+		if intent.Spec.StorageReclaimPolicy != "" && intent.Spec.StorageReclaimPolicy != "Delete" && intent.Spec.StorageReclaimPolicy != "Retain" {
+			return &ValidationError{Field: "spec.storageReclaimPolicy", Reason: "must be Delete or Retain"}
+		}
+		if intent.Spec.StorageVolumeBindingMode != "" && intent.Spec.StorageVolumeBindingMode != "Immediate" && intent.Spec.StorageVolumeBindingMode != "WaitForFirstConsumer" {
+			return &ValidationError{Field: "spec.storageVolumeBindingMode", Reason: "must be Immediate or WaitForFirstConsumer"}
+		}
+		if len(intent.Spec.StorageClassParameters) > 64 {
+			return &ValidationError{Field: "spec.storageClassParameters", Reason: "max 64 entries"}
+		}
+		for key, value := range intent.Spec.StorageClassParameters {
+			if strings.TrimSpace(key) == "" || len(key) > 128 || len(value) > 4096 || strings.ContainsAny(value, "\x00\r\n") {
+				return &ValidationError{Field: "spec.storageClassParameters." + key, Reason: "must be bounded"}
+			}
+		}
+	}
+	return nil
+}
+
+func validatePVCCreation(intent *RuntimeIntent) error {
+	namespace, _ := intent.Spec.Parameters["namespace"].(string)
+	name, _ := intent.Spec.Parameters["name"].(string)
+	accessMode, _ := intent.Spec.Parameters["accessMode"].(string)
+	requestedSize, _ := intent.Spec.Parameters["requestedSize"].(string)
+	if namespace == "" || len(namespace) > 63 || name == "" || len(name) > 253 || requestedSize == "" || len(requestedSize) > 64 {
+		return &ValidationError{Field: "spec.parameters", Reason: "namespace, name, accessMode, and requestedSize are required"}
+	}
+	switch accessMode {
+	case "ReadWriteOnce", "ReadOnlyMany", "ReadWriteMany", "ReadWriteOncePod":
+	default:
+		return &ValidationError{Field: "spec.parameters.accessMode", Reason: "unsupported access mode"}
+	}
+	if len(intent.Spec.Parameters) != 4 {
+		return &ValidationError{Field: "spec.parameters", Reason: "only namespace, name, accessMode, and requestedSize are accepted"}
+	}
+	if intent.Spec.StorageClassName == "" || len(intent.Spec.StorageClassName) > 253 {
+		return &ValidationError{Field: "spec.storageClassName", Reason: "required"}
+	}
+	if err := validateResourceMetadata(intent.Spec.ResourceLabels, false); err != nil {
+		return &ValidationError{Field: "spec.resourceLabels", Reason: err.Error()}
+	}
+	if err := validateResourceMetadata(intent.Spec.ResourceAnnotations, true); err != nil {
+		return &ValidationError{Field: "spec.resourceAnnotations", Reason: err.Error()}
+	}
+	return nil
+}
+
+func validatePVCreation(intent *RuntimeIntent) error {
+	name, _ := intent.Spec.Parameters["name"].(string)
+	capacity, _ := intent.Spec.Parameters["capacity"].(string)
+	accessMode, _ := intent.Spec.Parameters["accessMode"].(string)
+	nfsServer, _ := intent.Spec.Parameters["nfsServer"].(string)
+	nfsPath, _ := intent.Spec.Parameters["nfsPath"].(string)
+	if name == "" || len(name) > 253 || capacity == "" || len(capacity) > 64 || nfsServer == "" || len(nfsServer) > 253 || strings.ContainsAny(nfsServer, " \t\r\n") || nfsPath == "" || len(nfsPath) > 1024 {
+		return &ValidationError{Field: "spec.parameters", Reason: "name, capacity, accessMode, nfsServer, and nfsPath are required"}
+	}
+	if !strings.HasPrefix(nfsPath, "/") || strings.Contains(nfsPath, "..") {
+		return &ValidationError{Field: "spec.parameters.nfsPath", Reason: "must be absolute without parent traversal"}
+	}
+	if len(intent.Spec.Parameters) != 6 {
+		return &ValidationError{Field: "spec.parameters", Reason: "only action, name, capacity, accessMode, nfsServer, and nfsPath are accepted"}
+	}
+	switch accessMode {
+	case "ReadWriteOnce", "ReadOnlyMany", "ReadWriteMany", "ReadWriteOncePod":
+	default:
+		return &ValidationError{Field: "spec.parameters.accessMode", Reason: "unsupported access mode"}
+	}
+	if err := validateResourceMetadata(intent.Spec.ResourceLabels, false); err != nil {
+		return &ValidationError{Field: "spec.resourceLabels", Reason: err.Error()}
+	}
+	if err := validateResourceMetadata(intent.Spec.ResourceAnnotations, true); err != nil {
+		return &ValidationError{Field: "spec.resourceAnnotations", Reason: err.Error()}
+	}
+	return nil
+}
+
+func validatePersistentVolumeDelete(parameters map[string]any) error {
+	if value, _ := parameters["action"].(string); value != "delete" {
+		return &ValidationError{Field: "spec.parameters.action", Reason: "must be delete"}
+	}
+	name, _ := parameters["name"].(string)
+	uid, _ := parameters["expectedUID"].(string)
+	ack, _ := parameters["dataRetentionAcknowledged"].(string)
+	if name == "" || len(name) > 253 || uid == "" || len(uid) > 128 {
+		return &ValidationError{Field: "spec.parameters", Reason: "name and expectedUID are required"}
+	}
+	if ack != "true" {
+		return &ValidationError{Field: "spec.parameters.dataRetentionAcknowledged", Reason: "must be true"}
+	}
+	if len(parameters) != 4 {
+		return &ValidationError{Field: "spec.parameters", Reason: "only action, name, expectedUID, and dataRetentionAcknowledged are accepted"}
+	}
+	return nil
+}
+
+func validateResourceMetadata(values map[string]string, rejectHNB bool) error {
+	if len(values) > 64 {
+		return errors.New("max 64 entries")
+	}
+	for key, value := range values {
+		if strings.TrimSpace(key) == "" || len(key) > 128 || len(value) > 4096 || strings.ContainsAny(value, "\x00\r\n") {
+			return errors.New("keys and values must be bounded")
+		}
+		if rejectHNB {
+			switch key {
+			case "hnb.io/managed-by", "hnb.io/target-id", "hnb.io/tenant-id", "hnb.io/operation-id", "hnb.io/idempotency-key", "hnb.io/action":
+				return errors.New("HNB ownership annotations cannot be overridden")
+			}
+		}
+	}
+	return nil
+}
+
 func gatewayAction(kind IntentKind) string {
 	if kind == IntentDeleteGateway || kind == IntentDeleteHTTPRoute {
 		return "delete"
@@ -865,6 +1046,9 @@ func gatewayResourceKind(kind IntentKind) string {
 }
 
 func validateStorageDelete(kind IntentKind, parameters map[string]any) error {
+	if kind == IntentDeletePersistentVolume {
+		return validatePersistentVolumeDelete(parameters)
+	}
 	action := "delete"
 	if value, _ := parameters["action"].(string); value != action {
 		return &ValidationError{Field: "spec.parameters.action", Reason: "must be delete"}

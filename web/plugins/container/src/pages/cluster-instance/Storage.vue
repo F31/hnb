@@ -22,11 +22,14 @@ import {
   listPersistentVolumeClaims,
   listPersistentVolumes,
   listStorageClasses,
+  getStorageTargetHealth,
   updateStorageLabels,
   type PersistentVolume,
   type PersistentVolumeClaim,
   type StorageAccessMode,
   type StorageClassInfo,
+  type StorageHealthState,
+  type StorageTargetHealthSummary,
   type StorageResourceKind,
   type VolumeSnapshot,
   type VolumeSnapshotClassInfo,
@@ -63,6 +66,8 @@ const snapshotClasses = ref<VolumeSnapshotClassInfo[]>([])
 const loading = ref(false)
 const loadError = ref('')
 const notice = ref('')
+const healthSummary = ref<StorageTargetHealthSummary | null>(null)
+const healthError = ref('')
 
 const page = ref(1)
 const pageSize = ref(10)
@@ -195,6 +200,17 @@ async function loadNamespaceOptions(): Promise<void> {
   }
 }
 
+async function loadStorageHealth(): Promise<void> {
+  healthError.value = ''
+  healthSummary.value = null
+  if (!selectedCluster.value) return
+  try {
+    healthSummary.value = await getStorageTargetHealth(selectedCluster.value)
+  } catch (err) {
+    healthError.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
 async function loadStorage(): Promise<void> {
   if (!selectedCluster.value) return
   loading.value = true
@@ -207,6 +223,7 @@ async function loadStorage(): Promise<void> {
       listVolumeSnapshots(selectedCluster.value),
       listVolumeSnapshotClasses(selectedCluster.value),
     ])
+    await loadStorageHealth()
     persistentVolumes.value = pvs
     persistentVolumeClaims.value = pvcs
     storageClasses.value = classes
@@ -357,11 +374,26 @@ async function submitCreate(): Promise<void> {
     } else {
       resource = buildFormResource()
     }
-    if (createKind.value === 'pv') await createPersistentVolume(selectedCluster.value, resource)
-    else if (createKind.value === 'pvc') {
+    if (createKind.value === 'pv') {
+      const receipt = await createPersistentVolume(selectedCluster.value, resource)
+      createVisible.value = false
+      showNotice(t('container.storage.message.pvCreateSubmitted', { id: receipt.operationId }))
+      await loadStorage()
+      return
+    } else if (createKind.value === 'pvc') {
       const namespace = String(resource.metadata?.namespace || form.value.namespace || 'default')
       await createPersistentVolumeClaim(selectedCluster.value, namespace, resource)
-    } else await createStorageClass(selectedCluster.value, resource)
+      createVisible.value = false
+      showNotice(t('container.storage.message.pvcCreateSubmitted'))
+      await loadStorage()
+      return
+    } else {
+      await createStorageClass(selectedCluster.value, resource)
+      createVisible.value = false
+      showNotice(t('container.storage.message.storageClassSubmitted'))
+      await loadStorage()
+      return
+    }
     createVisible.value = false
     showNotice(t('container.storage.message.created'))
     await loadStorage()
@@ -487,10 +519,15 @@ async function confirmOperation(): Promise<void> {
   confirmBusy.value = true
   confirmError.value = ''
   try {
-    if (confirmTarget.value.kind === 'pv') await deletePersistentVolume(selectedCluster.value, confirmTarget.value.name)
-    else await deleteStorageClass(selectedCluster.value, confirmTarget.value.name)
-    confirmVisible.value = false
-    showNotice(t('container.storage.message.deleted'))
+    if (confirmTarget.value.kind === 'pv') {
+      const receipt = await deletePersistentVolume(selectedCluster.value, confirmTarget.value.name)
+      confirmVisible.value = false
+      showNotice(t('container.storage.message.pvDeleteSubmitted', { id: receipt.operationId }))
+    } else {
+      await deleteStorageClass(selectedCluster.value, confirmTarget.value.name)
+      confirmVisible.value = false
+      showNotice(t('container.storage.message.storageClassSubmitted'))
+    }
     await loadStorage()
   } catch (error) {
     confirmError.value = error instanceof Error ? error.message : String(error)
@@ -660,7 +697,22 @@ async function submitExpand(): Promise<void> {
 }
 
 const confirmTitle = computed(() => t('container.storage.confirm.deleteTitle'))
-const confirmMessage = computed(() => t('container.storage.confirm.deleteMessage', { name: confirmTarget.value?.name ?? '' }))
+const confirmMessage = computed(() => t(
+  confirmTarget.value?.kind === 'pv' ? 'container.storage.confirm.deletePVMessage' : 'container.storage.confirm.deleteMessage',
+  { name: confirmTarget.value?.name ?? '' },
+))
+
+function healthText(state: StorageHealthState | undefined): string {
+  const key = state === 'Healthy' || state === 'Degraded' || state === 'NotApplicable' ? state : 'Unknown'
+  return t(`container.storage.healthState.${key}`)
+}
+
+function healthTone(state: StorageHealthState | undefined): string {
+  if (state === 'Healthy') return 'success'
+  if (state === 'Degraded') return 'error'
+  if (state === 'NotApplicable') return 'neutral'
+  return 'warning'
+}
 
 function statusText(status: string): string {
   return ['Bound', 'Released', 'Available', 'Pending', 'Failed'].includes(status) ? t(`container.storage.status.${status}`) : status
@@ -728,9 +780,31 @@ function formatDate(value: string): string {
       {{ t('container.storage.offeringContext', { offering: requestedOffering }) }}
     </p>
 
+
+    <section v-if="!loading && selectedCluster" class="storage-health" :aria-label="t('container.storage.health.title')">
+      <div class="storage-health-card">
+        <span>{{ t('container.storage.health.health') }}</span>
+        <strong :class="`health-${healthTone(healthSummary?.healthState)}`">{{ healthText(healthSummary?.healthState) }}</strong>
+      </div>
+      <div class="storage-health-card">
+        <span>{{ t('container.storage.health.capacity') }}</span>
+        <strong :class="`health-${healthTone(healthSummary?.capacityState)}`">{{ healthText(healthSummary?.capacityState) }}</strong>
+      </div>
+      <div class="storage-health-card">
+        <span>{{ t('container.storage.health.smart') }}</span>
+        <strong :class="`health-${healthTone(healthSummary?.smartState)}`">{{ healthText(healthSummary?.smartState) }}</strong>
+      </div>
+      <div v-if="healthSummary?.degradedResources.length" class="storage-health-degraded">
+        <span>{{ t('container.storage.health.degraded') }}</span>
+        <code>{{ healthSummary.degradedResources.join(', ') }}</code>
+      </div>
+      <p v-if="healthError" class="storage-health-unavailable">{{ t('container.storage.health.unavailable') }}</p>
+    </section>
+
     <p v-if="notice" class="storage-notice" role="status">{{ notice }}</p>
     <p v-if="loadError" class="storage-error" role="alert">{{ loadError }}</p>
     <p v-if="loading" class="storage-loading" role="status">{{ t('container.storage.loading') }}</p>
+
 
     <div v-else class="storage-table-wrap">
       <table v-if="activeTab === 'pv'" class="storage-table">
@@ -1055,6 +1129,18 @@ function formatDate(value: string): string {
 .add-label { align-self: flex-start; padding: 6px 10px; }
 .yaml-editor { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid var(--hnb-color-border); border-radius: var(--hnb-radius-sm); background: #0b1020; color: #d9e2f2; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; }
 .yaml-editor--readonly { min-height: calc(100vh - 150px); resize: none; }
+.storage-health { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px; padding: 12px; border: 1px solid var(--hnb-color-border); border-radius: var(--hnb-radius-md); background: var(--hnb-color-bg-elevated); }
+.storage-health-card { display: flex; flex-direction: column; gap: 4px; min-width: 120px; padding: 8px 12px; border-left: 3px solid var(--hnb-color-border); }
+.storage-health-card span { color: var(--hnb-color-text-secondary); font-size: 12px; }
+.storage-health-card strong { font-size: 15px; }
+.health-success { color: var(--hnb-color-status-success); }
+.health-warning { color: var(--hnb-color-status-warning); }
+.health-error { color: var(--hnb-color-status-danger); }
+.health-neutral { color: var(--hnb-color-text-tertiary); }
+.storage-health-degraded { display: flex; flex-direction: column; gap: 4px; min-width: 200px; padding: 8px 12px; border-left: 3px solid var(--hnb-color-status-danger); }
+.storage-health-degraded span { color: var(--hnb-color-text-secondary); font-size: 12px; }
+.storage-health-degraded code { overflow-wrap: anywhere; font-size: 12px; }
+.storage-health-unavailable { flex-basis: 100%; margin: 0; color: var(--hnb-color-status-warning); font-size: 12px; }
 @media (max-width: 900px) {
   .storage-toolbar { align-items: stretch; flex-direction: column; }
   .storage-filters { justify-content: flex-start; }

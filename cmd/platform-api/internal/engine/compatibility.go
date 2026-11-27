@@ -18,6 +18,8 @@ const (
 //go:embed runtime-target-compatibility-matrix.json
 var defaultCompatibilityMatrixJSON []byte
 
+var requiredCompatibilityActions = []string{"create", "import", "upgrade", "unmanage", "node-add", "node-manage", "network-policy", "storage-class", "gateway", "pvc-create", "pv-create", "pv-delete", "pvc-expand", "snapshot-create", "snapshot-restore", "pvc-clone", "snapshot-delete", "pvc-delete"}
+
 type compatibilityMatrixDocument struct {
 	SchemaVersion           string                   `json:"schemaVersion"`
 	MatrixVersion           string                   `json:"matrixVersion"`
@@ -109,7 +111,7 @@ func NewCompatibilityMatrix(data []byte, now func() time.Time) (*CompatibilityMa
 		document.EffectiveAt.IsZero() || !document.ExpiresAt.After(document.EffectiveAt) || len(document.Rows) != 2 {
 		return nil, errors.New("compatibility matrix metadata is invalid")
 	}
-	wantedActions := []string{"create", "import", "upgrade", "unmanage", "node-add", "node-manage", "network-policy", "gateway", "pvc-expand", "snapshot-create", "snapshot-restore", "pvc-clone", "snapshot-delete", "pvc-delete"}
+	wantedActions := requiredCompatibilityActions
 	seen := make(map[string]struct{}, len(document.Rows))
 	for _, row := range document.Rows {
 		if (row.TargetKind != "KubernetesTarget" && row.TargetKind != "EdgeRuntimeTarget") || row.ProviderID == "" ||
@@ -170,7 +172,7 @@ func (m *CompatibilityMatrix) Decisions() []CompatibilityDecision {
 	}
 	decisions := make([]CompatibilityDecision, 0, len(m.document.Rows)*4)
 	for _, row := range m.document.Rows {
-		for _, action := range []string{"create", "import", "upgrade", "unmanage", "node-add", "node-manage"} {
+		for _, action := range requiredCompatibilityActions {
 			decisions = append(decisions, CompatibilityDecision{
 				MatrixVersion: m.document.MatrixVersion, ProviderProtocolVersion: m.document.ProviderProtocolVersion,
 				TargetKind: row.TargetKind, Action: action, Status: row.Actions[action], ProviderID: row.ProviderID,
@@ -197,6 +199,14 @@ func lifecycleAction(kind IntentKind) (string, bool) {
 		return "node-manage", true
 	case IntentApplyNetworkPolicy, IntentDeleteNetworkPolicy, IntentRollbackNetworkPolicy:
 		return "network-policy", true
+	case IntentApplyStorageClass, IntentDeleteStorageClass:
+		return "storage-class", true
+	case IntentCreatePersistentVolumeClaim:
+		return "pvc-create", true
+	case IntentCreatePersistentVolume:
+		return "pv-create", true
+	case IntentDeletePersistentVolume:
+		return "pv-delete", true
 	case IntentApplyGateway, IntentDeleteGateway, IntentRollbackGateway, IntentApplyHTTPRoute, IntentDeleteHTTPRoute, IntentRollbackHTTPRoute:
 		return "gateway", true
 	case IntentExpandPersistentVolumeClaim:

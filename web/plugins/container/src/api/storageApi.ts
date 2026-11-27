@@ -161,13 +161,54 @@ export async function listStorageClasses(clusterId: string): Promise<StorageClas
   return (data.items ?? []).map(mapStorageClass)
 }
 
-export async function createPersistentVolume(clusterId: string, resource: unknown): Promise<void> {
+
+export type StorageHealthState = 'Healthy' | 'Degraded' | 'Unknown' | 'NotApplicable'
+
+export interface StorageTargetHealthSummary {
+  healthState: StorageHealthState
+  capacityState: StorageHealthState
+  smartState: StorageHealthState
+  signals: Array<{ resourceKind: string; resourceUid: string; metricKind: string; state: string; source?: string; freshness?: string; reason?: string }>
+  degradedResources: string[]
+}
+
+const unknownStorageHealth: StorageTargetHealthSummary = {
+  healthState: 'Unknown', capacityState: 'Unknown', smartState: 'Unknown', signals: [], degradedResources: [],
+}
+
+export async function getStorageTargetHealth(clusterId: string): Promise<StorageTargetHealthSummary> {
+  if (USE_FIXTURES) return unknownStorageHealth
+  const data = await client().get<{ healthSummary?: StorageTargetHealthSummary }>(`/api/v1/storage/targets/${encodeURIComponent(clusterId)}/metrics`)
+  return data.healthSummary ?? unknownStorageHealth
+}
+
+export async function createPersistentVolume(clusterId: string, resource: unknown): Promise<PVCExpansionReceipt> {
   if (USE_FIXTURES) {
     const { persistentVolumesFixture } = await import('./fixtures/storage')
     persistentVolumesFixture.unshift({ ...mapPersistentVolume(resource), status: 'Available', createdAt: new Date().toISOString() })
-    return
+    return { operationId: `fixture-pv-create-${Date.now().toString(36)}`, status: 'pending_approval' }
   }
-  await client().post(proxyUrl(clusterId, 'api/v1/persistentvolumes'), resource)
+  const item = record(resource)
+  const metadata = record(item.metadata)
+  const spec = record(item.spec)
+  const nfs = record(spec.nfs)
+  const name = String(metadata.name ?? '').trim()
+  const capacity = String(record(spec.capacity).storage ?? '').trim()
+  const accessModes = Array.isArray(spec.accessModes) ? spec.accessModes.map(String) : []
+  const nfsServer = String(nfs.server ?? '').trim()
+  const nfsPath = String(nfs.path ?? '').trim()
+  if (!name || !capacity || !nfsServer || !nfsPath || accessModes.length !== 1) throw new Error('PV creation requires name, capacity, one access mode, and an NFS source')
+  if (nfs.readOnly === true) throw new Error('Read-only NFS PersistentVolumes are not supported by the lifecycle intent')
+  const reclaimPolicy = String(spec.persistentVolumeReclaimPolicy ?? 'Retain')
+  if (reclaimPolicy !== 'Retain') throw new Error('PersistentVolumes can only be created with Retain reclaim policy')
+  const labels = stringRecord(metadata.labels)
+  const annotations = stringRecord(metadata.annotations)
+  return submitStorageIntent(clusterId, 'CreatePersistentVolume', {
+    action: 'create', name, capacity, accessMode: accessModes[0], nfsServer, nfsPath,
+  }, {
+    ...(Object.keys(labels).length ? { resourceLabels: labels } : {}),
+    ...(Object.keys(annotations).length ? { resourceAnnotations: annotations } : {}),
+  })
 }
 
 export async function createPersistentVolumeClaim(clusterId: string, namespace: string, resource: unknown): Promise<void> {
@@ -177,7 +218,43 @@ export async function createPersistentVolumeClaim(clusterId: string, namespace: 
     persistentVolumeClaimsFixture.unshift({ ...item, namespace, status: 'Pending', createdAt: new Date().toISOString() })
     return
   }
-  await client().post(proxyUrl(clusterId, `api/v1/namespaces/${encodeURIComponent(namespace)}/persistentvolumeclaims`), resource)
+  const item = record(resource)
+  const metadata = record(item.metadata)
+  const spec = record(item.spec)
+  const storageClassName = String(spec.storageClassName ?? '')
+  const name = String(metadata.name ?? '')
+  const accessModes = Array.isArray(spec.accessModes) ? spec.accessModes.map(String) : []
+  const accessMode = accessModes[0] ?? ''
+  const requests = record(record(spec.resources).requests)
+  const requestedSize = String(requests.storage ?? '')
+  if (!name || !storageClassName || !accessMode || !requestedSize) throw new Error('PVC create request is incomplete')
+  const classInfo = await client().get<{ metadata?: { uid?: string } }>(proxyUrl(clusterId, `apis/storage.k8s.io/v1/storageclasses/${encodeURIComponent(storageClassName)}`))
+  const storageClassUID = classInfo.metadata?.uid ?? ''
+  if (!storageClassUID) throw new Error('StorageClass UID is unavailable')
+  const cluster = await client().get<{ expectedVersion?: number }>(`/api/v1/resources/clusters/${encodeURIComponent(clusterId)}`)
+  if (!cluster.expectedVersion || cluster.expectedVersion < 1) throw new Error('target projection version is unavailable')
+  const labels = stringRecord(metadata.labels)
+  const annotations = stringRecord(metadata.annotations)
+  const correlation = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `pvc-create-${Date.now().toString(36)}`
+  await client().post('/api/v1/runtime-intents', {
+    apiVersion: 'hnb.io/v1', kind: 'CreatePersistentVolumeClaim',
+    metadata: { idempotencyKey: `createpersistentvolumeclaim-${correlation.slice(0, 24)}`, correlationId: correlation },
+    spec: {
+      targetId: clusterId, targetKind: 'KubernetesTarget', expectedVersion: cluster.expectedVersion,
+      storageClassName, storageClassUid: storageClassUID,
+      resourceLabels: labels, resourceAnnotations: annotations,
+      parameters: { namespace, name, accessMode, requestedSize },
+    },
+  }, { headers: { 'X-Correlation-ID': correlation, 'X-Trace-Id': correlation } })
+}
+
+function stringRecord(value: unknown): Record<string, string> {
+  const raw = record(value)
+  const result: Record<string, string> = {}
+  for (const [key, item] of Object.entries(raw)) {
+    if (typeof item === 'string') result[key] = item
+  }
+  return result
 }
 
 export async function createStorageClass(clusterId: string, resource: unknown): Promise<void> {
@@ -186,17 +263,35 @@ export async function createStorageClass(clusterId: string, resource: unknown): 
     storageClassesFixture.unshift({ ...mapStorageClass(resource), createdAt: new Date().toISOString() })
     return
   }
-  await client().post(proxyUrl(clusterId, 'apis/storage.k8s.io/v1/storageclasses'), resource)
+  const item = record(resource)
+  const metadata = record(item.metadata)
+  const name = String(metadata.name ?? '').trim()
+  const parameters = record(item.parameters)
+  const classParameters: Record<string, string> = {}
+  for (const [key, value] of Object.entries(parameters)) {
+    if (typeof value === 'string') classParameters[key] = value
+  }
+  await submitStorageClassIntent(clusterId, 'ApplyStorageClass', {
+    storageClassName: name,
+    storageProvisioner: String(item.provisioner ?? ''),
+    storageReclaimPolicy: String(item.reclaimPolicy ?? ''),
+    storageVolumeBindingMode: String(item.volumeBindingMode ?? ''),
+    storageAllowVolumeExpansion: Boolean(item.allowVolumeExpansion),
+    storageClassParameters: classParameters,
+  })
 }
 
-export async function deletePersistentVolume(clusterId: string, name: string): Promise<void> {
+export async function deletePersistentVolume(clusterId: string, name: string): Promise<PVCExpansionReceipt> {
   if (USE_FIXTURES) {
     const { persistentVolumesFixture } = await import('./fixtures/storage')
     const index = persistentVolumesFixture.findIndex((item) => item.name === name)
     if (index >= 0) persistentVolumesFixture.splice(index, 1)
-    return
+    return { operationId: `fixture-pv-delete-${Date.now().toString(36)}`, status: 'pending_approval' }
   }
-  await client().delete(proxyUrl(clusterId, `api/v1/persistentvolumes/${encodeURIComponent(name)}`))
+  const uid = await resourceUID(clusterId, `api/v1/persistentvolumes/${encodeURIComponent(name)}`)
+  return submitStorageIntent(clusterId, 'DeletePersistentVolume', {
+    action: 'delete', name, expectedUID: uid, dataRetentionAcknowledged: 'true',
+  })
 }
 
 export async function deletePersistentVolumeClaim(clusterId: string, namespace: string, name: string): Promise<void> {
@@ -216,7 +311,21 @@ export async function deleteStorageClass(clusterId: string, name: string): Promi
     if (index >= 0) storageClassesFixture.splice(index, 1)
     return
   }
-  await client().delete(proxyUrl(clusterId, `apis/storage.k8s.io/v1/storageclasses/${encodeURIComponent(name)}`))
+  const existing = await client().get<{ metadata?: { uid?: string } }>(proxyUrl(clusterId, `apis/storage.k8s.io/v1/storageclasses/${encodeURIComponent(name)}`))
+  const uid = existing.metadata?.uid ?? ''
+  if (!uid) throw new Error('StorageClass UID is unavailable')
+  await submitStorageClassIntent(clusterId, 'DeleteStorageClass', { storageClassName: name, storageClassUid: uid })
+}
+
+async function submitStorageClassIntent(clusterId: string, kind: 'ApplyStorageClass' | 'DeleteStorageClass', spec: Record<string, unknown>): Promise<void> {
+  const cluster = await client().get<{ expectedVersion?: number }>(`/api/v1/resources/clusters/${encodeURIComponent(clusterId)}`)
+  if (!cluster.expectedVersion || cluster.expectedVersion < 1) throw new Error('target projection version is unavailable')
+  const correlation = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `storage-class-${Date.now().toString(36)}`
+  await client().post('/api/v1/runtime-intents', {
+    apiVersion: 'hnb.io/v1', kind,
+    metadata: { idempotencyKey: `${kind.toLowerCase()}-${correlation.slice(0, 24)}`, correlationId: correlation },
+    spec: { targetId: clusterId, targetKind: 'KubernetesTarget', expectedVersion: cluster.expectedVersion, ...spec },
+  }, { headers: { 'X-Correlation-ID': correlation, 'X-Trace-Id': correlation } })
 }
 
 export type StorageResourceKind = 'pv' | 'pvc' | 'storageClass'
@@ -318,7 +427,7 @@ function storageIntentReceipt(response: { operationId?: string; status?: string;
   return { operationId: receipt.operationId, status: receipt.status ?? 'operationCommitted', intentId: receipt.intentId }
 }
 
-async function submitStorageIntent(clusterId: string, kind: string, parameters: Record<string, unknown>): Promise<PVCExpansionReceipt> {
+async function submitStorageIntent(clusterId: string, kind: string, parameters: Record<string, unknown>, metadata?: { resourceLabels?: Record<string, string>; resourceAnnotations?: Record<string, string> }): Promise<PVCExpansionReceipt> {
   if (USE_FIXTURES) throw new Error('storage lifecycle intents are unavailable in fixture mode')
   const cluster = await client().get<{ expectedVersion?: number }>(`/api/v1/resources/clusters/${encodeURIComponent(clusterId)}`)
   if (!cluster.expectedVersion || cluster.expectedVersion < 1) throw new Error('target projection version is unavailable')
@@ -327,7 +436,7 @@ async function submitStorageIntent(clusterId: string, kind: string, parameters: 
     apiVersion: 'hnb.io/v1',
     kind,
     metadata: { idempotencyKey: `${kind.toLowerCase()}-${correlation.slice(0, 24)}`, correlationId: correlation },
-    spec: { targetId: clusterId, targetKind: 'KubernetesTarget', expectedVersion: cluster.expectedVersion, parameters },
+    spec: { targetId: clusterId, targetKind: 'KubernetesTarget', expectedVersion: cluster.expectedVersion, parameters, ...metadata },
   }, { headers: { 'X-Correlation-ID': correlation, 'X-Trace-Id': correlation } })
   return storageIntentReceipt(response)
 }

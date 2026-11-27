@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
@@ -26,9 +27,10 @@ const (
 )
 
 var (
-	gatewayClassGVR = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gatewayclasses"}
-	gatewayGVR      = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gateways"}
-	httpRouteGVR    = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "httproutes"}
+	gatewayClassGVR   = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gatewayclasses"}
+	gatewayGVR        = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gateways"}
+	httpRouteGVR      = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "httproutes"}
+	referenceGrantGVR = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1beta1", Resource: "referencegrants"}
 )
 
 func (m *KubernetesManager) dynamicClient(execution ExecutionContext) (dynamic.Interface, error) {
@@ -340,14 +342,20 @@ func desiredHTTPRoute(execution ExecutionContext, input LifecycleInput, namespac
 			if strings.TrimSpace(serviceName) == "" || len(serviceName) > 253 {
 				return nil, invalid("httproute backend service name is required")
 			}
-			if ns, _ := backend["namespace"].(string); ns != "" && ns != namespace {
-				return nil, invalid("cross-namespace backendRef is not supported")
+			ns, _ := backend["namespace"].(string)
+			if ns != "" && ns != namespace {
+				if issues := validation.IsDNS1123Label(ns); len(issues) != 0 {
+					return nil, invalid("httproute backend namespace is invalid")
+				}
 			}
 			port, ok := numericParameter(backend["port"])
 			if !ok || port < 1 || port > 65535 {
 				return nil, invalid("httproute backend port must be between 1 and 65535")
 			}
 			entry := map[string]any{"name": serviceName, "port": int64(port)}
+			if ns != "" && ns != namespace {
+				entry["namespace"] = ns
+			}
 			if weight, ok := numericParameter(backend["weight"]); ok {
 				if weight < 0 || weight > 1_000_000 {
 					return nil, invalid("httproute backend weight is invalid")
@@ -422,17 +430,65 @@ func validateHTTPRouteRefs(ctx context.Context, typed kubernetes.Interface, dyn 
 		for _, rawBackend := range backends {
 			backend, _ := rawBackend.(map[string]any)
 			name, _ := backend["name"].(string)
-			service, err := typed.CoreV1().Services(namespace).Get(ctx, name, metav1.GetOptions{})
+			backendNamespace, _ := backend["namespace"].(string)
+			if backendNamespace == "" {
+				backendNamespace = namespace
+			}
+			if backendNamespace != namespace {
+				if err := validateReferenceGrant(ctx, dyn, namespace, backendNamespace, name); err != nil {
+					return err
+				}
+			}
+			service, err := typed.CoreV1().Services(backendNamespace).Get(ctx, name, metav1.GetOptions{})
 			if err != nil {
 				return targetError("get httproute backend service", err)
 			}
 			port, _ := numericParameter(backend["port"])
 			if !serviceHasPort(service, int32(port)) {
-				return fail(409, ErrorResourceConflict, false, "backend service %q does not expose port %d", name, int64(port))
+				return fail(409, ErrorResourceConflict, false, "backend service %q does not expose port %d", backendNamespace+"/"+name, int64(port))
 			}
 		}
 	}
 	return nil
+}
+
+func validateReferenceGrant(ctx context.Context, dyn dynamic.Interface, fromNamespace, toNamespace, serviceName string) error {
+	grants, err := dyn.Resource(referenceGrantGVR).Namespace(toNamespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return targetError("list ReferenceGrants", err)
+	}
+	for _, grant := range grants.Items {
+		from, _, _ := unstructured.NestedSlice(grant.Object, "spec", "from")
+		to, _, _ := unstructured.NestedSlice(grant.Object, "spec", "to")
+		if referenceGrantAllows(from, to, fromNamespace, serviceName) {
+			return nil
+		}
+	}
+	return fail(409, ErrorResourceConflict, false, "cross-namespace backend %s/%s requires a ReferenceGrant from %s", toNamespace, serviceName, fromNamespace)
+}
+
+func referenceGrantAllows(from, to []any, fromNamespace, serviceName string) bool {
+	matchedFrom := false
+	for _, raw := range from {
+		entry, _ := raw.(map[string]any)
+		if entry["group"] != "gateway.networking.k8s.io" || entry["kind"] != "HTTPRoute" || entry["namespace"] != fromNamespace {
+			continue
+		}
+		matchedFrom = true
+		break
+	}
+	if !matchedFrom {
+		return false
+	}
+	for _, raw := range to {
+		entry, _ := raw.(map[string]any)
+		group, _ := entry["group"].(string)
+		name, _ := entry["name"].(string)
+		if group == "" && entry["kind"] == "Service" && entry["namespace"] == nil && (name == "" || name == serviceName) {
+			return true
+		}
+	}
+	return false
 }
 
 func serviceHasPort(service *corev1.Service, port int32) bool {

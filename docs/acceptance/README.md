@@ -7,6 +7,20 @@
 [`统一底座与四档组装契约`](../deployment/profile-composition-contract.md)、
 [`阶段计划/预算/证据校验`](product-readiness-manifests.md)。这些建设记录不提升既有认证。
 
+2026-11-27 新增：[`Console information architecture`](../deployment/console-information-architecture.md)
+（五组一级菜单、部署拓扑/运维中心/平台管理迁移、旧路由保留；DB migration 113 + deployment topology page tests）。
+
+2026-11-27 新增：[`Fused-3 topology preflight code slice`](reports/20261127-fused3-topology-preflight.md)
+（`HNB_TOPOLOGY=fused3`、`hnb.io/workload-host=true`、taint/zone 检查和 7 个离线 topology 测试；
+真实 3 台融合节点、节点故障和 3 AZ 证据未执行，Fused3 仍 blocked）。
+
+2026-11-27 新增：[`G5 diagnostics collect code slice`](reports/20261127-g5-diagnostics-collect.md)
+（租户诊断 facts、脱敏 collect、0600 console token 和负向测试通过；真实环境采集/故障演练未执行）。
+
+2026-11-27 新增：[`G4 storage/network code slice`](reports/20261127-g4-storage-network-code-slice.md)
+（PVC/PV typed lifecycle、Storage health UI、DNS/ReferenceGrant/CA trust 诊断代码与单测通过；
+无真实集群 E2E，retained-volume sanitize、CNI 和 provider manifest 上线仍待完成）。
+
 2026-11-15 新增：[`G3 node manage Intent/BFF code slice`](reports/20261115-g3-node-manage-intent.md)
 （`ManageNode` intent + `node-manage` planner/BFF/IAM/provider 已接；cordon/uncordon 单元与集成代码测试通过；
 未部署 live Operation/Portal，drain/upgrade/remove/replace 未实现）。

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	_ "github.com/lib/pq"
 	gnats "github.com/nats-io/nats.go"
@@ -59,11 +60,13 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	registerReadinessMetrics()
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	})
+	mux.HandleFunc("GET /readyz", readinessHandler(db, nc.IsConnected))
 	mux.HandleFunc("GET /api/v1/alerts/rules", func(w http.ResponseWriter, r *http.Request) {
 		rules, _ := manager.ListRules()
 		json.NewEncoder(w).Encode(rules)
@@ -73,6 +76,7 @@ func main() {
 		json.NewEncoder(w).Encode(events)
 	})
 	mux.HandleFunc("POST /api/v1/alerts/alertmanager", ingestAlertmanager(manager, cfg.AlertmanagerToken, cfg.AlertmanagerTenantID))
+	mux.HandleFunc("POST /api/v1/alerts/drill", alertDrillHandler(manager, cfg.AlertDrillToken))
 	mux.HandleFunc("POST /api/v1/alerts/events/{id}/acknowledge", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		userID := r.URL.Query().Get("user_id")
@@ -97,8 +101,17 @@ func main() {
 	}()
 
 	go reconciler.Start(ctx)
-	go newNotificationDispatcher(db, cfg.NotificationInterval).Run(ctx)
+	var email emailSender
+	if cfg.SMTPAddr != "" {
+		email = newSMTPEmailSender(cfg.SMTPAddr, cfg.SMTPUsername, cfg.SMTPPassword, cfg.SMTPTLSMode)
+	}
+	go newNotificationDispatcher(db, cfg.NotificationInterval, email, cfg.SMTPFrom).Run(ctx)
 	go newSLOSnapshotter(db, cfg.SLOSnapshotInterval).Run(ctx)
+	go newSilenceSyncer(db, cfg.AlertmanagerAPIURL, cfg.AlertmanagerTenantID, cfg.AlertmanagerAPIUser, cfg.AlertmanagerAPIPass, cfg.SilenceSyncInterval).Run(ctx)
+	go runReadinessMetrics(ctx, db, nc.IsConnected, 15*time.Second)
+	go alert.NewOpsEvaluator(db, manager, cfg.OpsAlertInterval).
+		WithNATSStatus(nc.IsConnected).
+		WithHarborHealth(cfg.HarborHealthURL).Run(ctx)
 
 	log.Printf("alert-manager listening on %s", cfg.ListenAddr)
 	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {

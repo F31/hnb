@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -8,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"testing"
 	"time"
@@ -111,4 +113,115 @@ func TestBackendDiagnosticsDetectsMissingServicePortAndEndpoints(t *testing.T) {
 	if diagnostics := backendDiagnostics(service, clusterResourceResult{StatusCode: 200, Body: []byte(`{"subsets":[]}`)}, "web", "80", "default/route -> web:80"); diagnostics[0].Code != "BACKEND_NO_ENDPOINTS" {
 		t.Fatalf("diagnostics = %+v", diagnostics)
 	}
+}
+
+func TestNetworkDNSDiagnosticsUseLiveResolution(t *testing.T) {
+	classes := clusterResourceResult{StatusCode: 200, Body: []byte(`{"items":[]}`)}
+	gateways := clusterResourceResult{StatusCode: 200, Body: []byte(`{"items":[{"metadata":{"name":"gw","namespace":"app"},"spec":{"listeners":[{"name":"https","hostname":"portal.example.test","protocol":"HTTPS","port":443}]}}]}`)}
+	routes := clusterResourceResult{StatusCode: 200, Body: []byte(`{"items":[{"metadata":{"name":"route","namespace":"app"},"spec":{"hostnames":["api.example.test","*.wild.example.test"]}}]}`)}
+	inventory := buildNetworkInventory("cluster-a", classes, gateways, routes, clusterResourceResult{StatusCode: 200, Body: []byte(`{"items":[]}`)})
+	old := lookupHostname
+	t.Cleanup(func() { lookupHostname = old })
+	lookedUp := []string{}
+	lookupHostname = func(_ context.Context, host string) ([]string, error) {
+		lookedUp = append(lookedUp, host)
+		if host == "api.example.test" {
+			return nil, fmt.Errorf("no such host")
+		}
+		return []string{"10.0.0.1"}, nil
+	}
+	enrichDNSDiagnostics(&inventory)
+	if len(lookedUp) != 2 || lookedUp[0] != "portal.example.test" || lookedUp[1] != "api.example.test" {
+		t.Fatalf("lookups = %v", lookedUp)
+	}
+	dns := []networkDiagnostic{}
+	for _, diagnostic := range inventory.Diagnostics {
+		if diagnostic.Code == "DNS_NOT_RESOLVED" {
+			dns = append(dns, diagnostic)
+		}
+	}
+	if len(dns) != 1 || dns[0].Resource != "app/route -> api.example.test" {
+		t.Fatalf("dns diagnostics = %+v", inventory.Diagnostics)
+	}
+}
+
+func TestNetworkCrossNamespaceBackendUsesReferenceGrant(t *testing.T) {
+	classes := clusterResourceResult{StatusCode: 200, Body: []byte(`{"items":[]}`)}
+	gateways := clusterResourceResult{StatusCode: 200, Body: []byte(`{"items":[]}`)}
+	routes := clusterResourceResult{StatusCode: 200, Body: []byte(`{"items":[{"metadata":{"name":"route","namespace":"app"},"spec":{"rules":[{"backendRefs":[{"namespace":"backend","name":"web","port":80}]}]}}]}`)}
+	inventory := buildNetworkInventory("cluster-a", classes, gateways, routes, clusterResourceResult{StatusCode: 200, Body: []byte(`{"items":[]}`)})
+	if len(inventory.GatewayAPI.HTTPRoutes) != 1 || inventory.GatewayAPI.HTTPRoutes[0].BackendRefs[0] != "backend/web:80" {
+		t.Fatalf("backend refs = %+v", inventory.GatewayAPI.HTTPRoutes)
+	}
+	if diagnostics := referenceGrantDiagnostics(clusterResourceResult{StatusCode: 200, Body: []byte(`{"items":[]}`)}, "app", "backend", "web", "app/route -> backend/web:80"); len(diagnostics) != 1 || diagnostics[0].Code != "REFERENCE_GRANT_MISSING" {
+		t.Fatalf("missing grant diagnostics = %+v", diagnostics)
+	}
+	grant := clusterResourceResult{StatusCode: 200, Body: []byte(`{"items":[{"metadata":{"name":"allow-web","namespace":"backend"},"spec":{"from":[{"group":"gateway.networking.k8s.io","kind":"HTTPRoute","namespace":"app"}],"to":[{"group":"","kind":"Service","name":"web"}]}}]}`)}
+	if diagnostics := referenceGrantDiagnostics(grant, "app", "backend", "web", "app/route -> backend/web:80"); len(diagnostics) != 0 {
+		t.Fatalf("grant diagnostics = %+v", diagnostics)
+	}
+}
+
+func TestInspectTLSSecretValidatesExplicitCATrust(t *testing.T) {
+	leaf, key, ca, err := testCATrustedCertificate("portal.example.test", time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"type":"kubernetes.io/tls","data":{"tls.crt":"` + base64.StdEncoding.EncodeToString(leaf) + `","tls.key":"` + base64.StdEncoding.EncodeToString(key) + `","ca.crt":"` + base64.StdEncoding.EncodeToString(ca) + `"}}`
+	certificate, diagnostics := inspectTLSSecret(clusterResourceResult{StatusCode: 200, Body: []byte(body)}, "portal-tls", "portal.example.test", "app/gw/https")
+	if certificate.TrustStatus != "trusted" || len(diagnostics) != 0 {
+		t.Fatalf("certificate=%+v diagnostics=%+v", certificate, diagnostics)
+	}
+
+	_, _, otherCA, err := testCATrustedCertificate("other-ca", time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	untrusted := `{"type":"kubernetes.io/tls","data":{"tls.crt":"` + base64.StdEncoding.EncodeToString(leaf) + `","tls.key":"` + base64.StdEncoding.EncodeToString(key) + `","ca.crt":"` + base64.StdEncoding.EncodeToString(otherCA) + `"}}`
+	certificate, diagnostics = inspectTLSSecret(clusterResourceResult{StatusCode: 200, Body: []byte(untrusted)}, "portal-tls", "portal.example.test", "app/gw/https")
+	if certificate.TrustStatus != "untrusted" || len(diagnostics) != 1 || diagnostics[0].Code != "CERTIFICATE_UNTRUSTED" {
+		t.Fatalf("certificate=%+v diagnostics=%+v", certificate, diagnostics)
+	}
+
+	invalidCA := `{"type":"kubernetes.io/tls","data":{"tls.crt":"` + base64.StdEncoding.EncodeToString(leaf) + `","tls.key":"` + base64.StdEncoding.EncodeToString(key) + `","ca.crt":"bm90LWEtY2VydA=="}}`
+	certificate, diagnostics = inspectTLSSecret(clusterResourceResult{StatusCode: 200, Body: []byte(invalidCA)}, "portal-tls", "portal.example.test", "app/gw/https")
+	if certificate.TrustStatus != "invalid" || len(diagnostics) != 1 || diagnostics[0].Code != "CERTIFICATE_CA_INVALID" {
+		t.Fatalf("certificate=%+v diagnostics=%+v", certificate, diagnostics)
+	}
+}
+
+func testCATrustedCertificate(hostname string, notBefore, notAfter time.Time) ([]byte, []byte, []byte, error) {
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	caTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(10), Subject: pkix.Name{CommonName: "hnb-test-ca"},
+		NotBefore: notBefore, NotAfter: notAfter, IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	leafTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(11), Subject: pkix.Name{CommonName: hostname}, DNSNames: []string{hostname},
+		NotBefore: notBefore, NotAfter: notAfter, KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, caTemplate, &leafKey.PublicKey, caKey)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(leafKey)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), nil
 }

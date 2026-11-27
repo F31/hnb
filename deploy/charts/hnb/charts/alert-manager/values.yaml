@@ -13,6 +13,28 @@ alertmanager:
   existingWebhookTokenSecret: ""
   webhookTokenSecretKey: token
   tenantId: ""
+  # Optional Secret enabling controlled POST /api/v1/alerts/drill.
+  drillTokenSecret: ""
+  drillTokenSecretKey: token
+  # Optional Alertmanager API for local silence synchronization.
+  apiUrl: ""
+  existingAuthSecret: ""
+  apiUsernameKey: apiUsername
+  apiPasswordKey: apiPassword
+  silenceSyncInterval: 1m
+opsAlerts:
+  # Optional Harbor health endpoint, e.g. https://harbor.example/api/v2.0/health
+  harborHealthUrl: ""
+  interval: 1m
+email:
+  # Empty smtpAddr disables email delivery; email jobs stay pending.
+  smtpAddr: ""
+  from: ""
+  tlsMode: starttls
+  # Optional Secret containing SMTP credentials.
+  existingSecret: ""
+  usernameKey: username
+  passwordKey: password
 db:
   existingSecret: ""
   secretKey: dsn

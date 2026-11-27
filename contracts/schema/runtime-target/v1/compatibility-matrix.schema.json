@@ -72,7 +72,19 @@
               "upgrade",
               "unmanage",
               "node-add",
-              "node-manage"
+              "node-manage",
+              "network-policy",
+              "storage-class",
+              "gateway",
+              "pvc-create",
+              "pv-create",
+              "pv-delete",
+              "pvc-expand",
+              "snapshot-create",
+              "snapshot-restore",
+              "pvc-clone",
+              "snapshot-delete",
+              "pvc-delete"
             ],
             "properties": {
               "create": {
@@ -106,6 +118,78 @@
                 ]
               },
               "node-manage": {
+                "enum": [
+                  "REQUIRED",
+                  "UNSUPPORTED"
+                ]
+              },
+              "storage-class": {
+                "enum": [
+                  "REQUIRED",
+                  "UNSUPPORTED"
+                ]
+              },
+              "pvc-create": {
+                "enum": [
+                  "REQUIRED",
+                  "UNSUPPORTED"
+                ]
+              },
+              "network-policy": {
+                "enum": [
+                  "REQUIRED",
+                  "UNSUPPORTED"
+                ]
+              },
+              "gateway": {
+                "enum": [
+                  "REQUIRED",
+                  "UNSUPPORTED"
+                ]
+              },
+              "pv-create": {
+                "enum": [
+                  "REQUIRED",
+                  "UNSUPPORTED"
+                ]
+              },
+              "pv-delete": {
+                "enum": [
+                  "REQUIRED",
+                  "UNSUPPORTED"
+                ]
+              },
+              "pvc-expand": {
+                "enum": [
+                  "REQUIRED",
+                  "UNSUPPORTED"
+                ]
+              },
+              "snapshot-create": {
+                "enum": [
+                  "REQUIRED",
+                  "UNSUPPORTED"
+                ]
+              },
+              "snapshot-restore": {
+                "enum": [
+                  "REQUIRED",
+                  "UNSUPPORTED"
+                ]
+              },
+              "pvc-clone": {
+                "enum": [
+                  "REQUIRED",
+                  "UNSUPPORTED"
+                ]
+              },
+              "snapshot-delete": {
+                "enum": [
+                  "REQUIRED",
+                  "UNSUPPORTED"
+                ]
+              },
+              "pvc-delete": {
                 "enum": [
                   "REQUIRED",
                   "UNSUPPORTED"

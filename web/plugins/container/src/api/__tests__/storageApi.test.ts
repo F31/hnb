@@ -3,6 +3,7 @@ import * as storageApi from '../storageApi'
 
 const {
   deletePersistentVolume,
+  getStorageTargetHealth,
   listPersistentVolumes,
   mapPersistentVolume,
   mapPersistentVolumeClaim,
@@ -63,16 +64,27 @@ describe('storageApi Kubernetes mappers', () => {
     })).toMatchObject({ name: 'sc-nfs', provisioner: 'nfs.csi.k8s.io', allowVolumeExpansion: true, poolPolicy: 'ec-4+2' })
   })
 
-  it('preserves PersistentVolume list and delete proxy behavior', async () => {
-    const get = vi.fn().mockResolvedValue({ items: [{ metadata: { name: 'pv-a' }, status: { phase: 'Available' } }] })
-    const remove = vi.fn().mockResolvedValue(undefined)
-    setContainerStorageClient(mockClient({ get, delete: remove }))
+  it('lists PersistentVolumes and submits typed PV deletion', async () => {
+    const get = vi.fn()
+      .mockResolvedValueOnce({ items: [{ metadata: { name: 'pv-a' }, status: { phase: 'Available' } }] })
+      .mockResolvedValueOnce({ metadata: { uid: 'pv-uid' } })
+      .mockResolvedValueOnce({ expectedVersion: 7 })
+    const post = vi.fn().mockResolvedValue({ operationId: 'op-pv-delete', status: 'pending_approval' })
+    setContainerStorageClient(mockClient({ get, post }))
 
     await expect(listPersistentVolumes('cluster-a')).resolves.toMatchObject([{ name: 'pv-a', status: 'Available' }])
     expect(get).toHaveBeenCalledWith('/api/v1/proxy/cluster-a/api/v1/persistentvolumes')
 
-    await deletePersistentVolume('cluster-a', 'pv-a')
-    expect(remove).toHaveBeenCalledWith('/api/v1/proxy/cluster-a/api/v1/persistentvolumes/pv-a')
+    await expect(deletePersistentVolume('cluster-a', 'pv-a')).resolves.toMatchObject({ operationId: 'op-pv-delete' })
+    expect(get).toHaveBeenCalledWith('/api/v1/proxy/cluster-a/api/v1/persistentvolumes/pv-a')
+    expect(get).toHaveBeenCalledWith('/api/v1/resources/clusters/cluster-a')
+    expect(post).toHaveBeenCalledWith('/api/v1/runtime-intents', expect.objectContaining({
+      kind: 'DeletePersistentVolume',
+      spec: expect.objectContaining({
+        targetId: 'cluster-a', expectedVersion: 7,
+        parameters: { action: 'delete', name: 'pv-a', expectedUID: 'pv-uid', dataRetentionAcknowledged: 'true' },
+      }),
+    }), expect.anything())
   })
 })
 
@@ -108,6 +120,92 @@ describe('VolumeSnapshot lifecycle', () => {
     expect(post).toHaveBeenCalledWith('/api/v1/runtime-intents', expect.objectContaining({
       kind: 'CreateVolumeSnapshot',
       spec: expect.objectContaining({ parameters: expect.objectContaining({ expectedPVCUID: 'pvc-uid', sourcePVC: 'data' }) }),
+    }), expect.anything())
+  })
+})
+
+describe('StorageClass lifecycle intents', () => {
+  it('submits apply/delete through typed runtime intents', async () => {
+    const get = vi.fn()
+      .mockResolvedValueOnce({ expectedVersion: 7 })
+      .mockResolvedValueOnce({ metadata: { uid: 'sc-uid' } })
+      .mockResolvedValueOnce({ expectedVersion: 7 })
+    const post = vi.fn().mockResolvedValue({ operationId: 'op-sc', status: 'pending_approval' })
+    setContainerStorageClient(mockClient({ get, post }))
+    await storageApi.createStorageClass('cluster-a', {
+      metadata: { name: 'hnb-fast' }, provisioner: 'topolvm.io', reclaimPolicy: 'Retain',
+      volumeBindingMode: 'WaitForFirstConsumer', allowVolumeExpansion: true, parameters: { fsType: 'xfs' },
+    })
+    expect(post).toHaveBeenCalledWith('/api/v1/runtime-intents', expect.objectContaining({
+      kind: 'ApplyStorageClass',
+      spec: expect.objectContaining({
+        targetId: 'cluster-a', expectedVersion: 7, storageClassName: 'hnb-fast', storageProvisioner: 'topolvm.io',
+        storageReclaimPolicy: 'Retain', storageVolumeBindingMode: 'WaitForFirstConsumer', storageAllowVolumeExpansion: true,
+        storageClassParameters: { fsType: 'xfs' },
+      }),
+    }), expect.anything())
+
+    await storageApi.deleteStorageClass('cluster-a', 'hnb-fast')
+    expect(get).toHaveBeenCalledWith('/api/v1/proxy/cluster-a/apis/storage.k8s.io/v1/storageclasses/hnb-fast')
+    expect(post).toHaveBeenLastCalledWith('/api/v1/runtime-intents', expect.objectContaining({
+      kind: 'DeleteStorageClass',
+      spec: expect.objectContaining({ storageClassName: 'hnb-fast', storageClassUid: 'sc-uid', expectedVersion: 7 }),
+    }), expect.anything())
+  })
+})
+
+describe('PVC creation intent', () => {
+  it('submits typed PVC creation and preserves labels/annotations', async () => {
+    const get = vi.fn()
+      .mockResolvedValueOnce({ metadata: { uid: 'sc-uid' } })
+      .mockResolvedValueOnce({ expectedVersion: 6 })
+    const post = vi.fn().mockResolvedValue({ operationId: 'op-pvc', status: 'pending_approval' })
+    setContainerStorageClient(mockClient({ get, post }))
+    await storageApi.createPersistentVolumeClaim('cluster-a', 'default', {
+      metadata: { name: 'data', labels: { app: 'db' }, annotations: { 'hnb.io/alias': 'database' } },
+      spec: { storageClassName: 'hnb-fast', accessModes: ['ReadWriteOnce'], resources: { requests: { storage: '10Gi' } } },
+    })
+    expect(post).toHaveBeenCalledWith('/api/v1/runtime-intents', expect.objectContaining({
+      kind: 'CreatePersistentVolumeClaim',
+      spec: expect.objectContaining({
+        targetId: 'cluster-a', expectedVersion: 6, storageClassName: 'hnb-fast', storageClassUid: 'sc-uid',
+        resourceLabels: { app: 'db' }, resourceAnnotations: { 'hnb.io/alias': 'database' },
+        parameters: { namespace: 'default', name: 'data', accessMode: 'ReadWriteOnce', requestedSize: '10Gi' },
+      }),
+    }), expect.anything())
+  })
+})
+
+describe('Storage target health', () => {
+  it('reads the real target metrics health summary', async () => {
+    const get = vi.fn().mockResolvedValue({
+      healthSummary: { healthState: 'Degraded', capacityState: 'Known', smartState: 'Unknown', signals: [], degradedResources: ['NodeDisk/disk-1'] },
+    })
+    setContainerStorageClient(mockClient({ get }))
+    await expect(getStorageTargetHealth('cluster-a')).resolves.toMatchObject({ healthState: 'Degraded', smartState: 'Unknown' })
+    expect(get).toHaveBeenCalledWith('/api/v1/storage/targets/cluster-a/metrics')
+  })
+})
+
+describe('PV creation intent', () => {
+  it('submits typed NFS PV creation with ownership-safe metadata', async () => {
+    const get = vi.fn().mockResolvedValue({ expectedVersion: 7 })
+    const post = vi.fn().mockResolvedValue({ operationId: 'op-pv-create', status: 'pending_approval' })
+    setContainerStorageClient(mockClient({ get, post }))
+    await storageApi.createPersistentVolume('cluster-a', {
+      metadata: { name: 'pv-data', labels: { app: 'db' }, annotations: { 'hnb.io/alias': 'database' } },
+      spec: {
+        capacity: { storage: '10Gi' }, accessModes: ['ReadWriteOnce'], persistentVolumeReclaimPolicy: 'Retain',
+        nfs: { server: 'nfs.example.test', path: '/exports/data' },
+      },
+    })
+    expect(post).toHaveBeenCalledWith('/api/v1/runtime-intents', expect.objectContaining({
+      kind: 'CreatePersistentVolume',
+      spec: expect.objectContaining({
+        targetId: 'cluster-a', expectedVersion: 7,
+        resourceLabels: { app: 'db' }, resourceAnnotations: { 'hnb.io/alias': 'database' },
+        parameters: { action: 'create', name: 'pv-data', capacity: '10Gi', accessMode: 'ReadWriteOnce', nfsServer: 'nfs.example.test', nfsPath: '/exports/data' },
+      }),
     }), expect.anything())
   })
 })

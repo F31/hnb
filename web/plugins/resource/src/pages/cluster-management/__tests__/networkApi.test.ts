@@ -50,3 +50,26 @@ describe('networkApi 生产路径（无 fixture 标志）', () => {
     await expect(mod.rejectSubnetRequest({} as never)).rejects.toThrow(/Unavailable/)
   })
 })
+
+describe('CNI provider bindings', () => {
+  it('lists and mutates provider_bindings without fabricating state', async () => {
+    const clusterApi = await import('../api/clusterApi')
+    const calls: string[] = []
+    clusterApi.setClusterApiClient({
+      get: async (path: string) => { calls.push(`GET ${path}`); return { data: { items: [{ id: 'b1', provider: 'cilium', version: 'v1.20.1', phase: 'installing' }] } } },
+      post: async (path: string, body: unknown) => { calls.push(`POST ${path} ${JSON.stringify(body)}`); return { data: { id: 'b1', provider: 'cilium', version: 'v1.20.1', phase: 'pending' } } },
+      delete: async (path: string) => { calls.push(`DELETE ${path}`) },
+    } as never)
+    const mod = await import('../api/networkApi')
+    const items = await mod.listNetworkProviders('c1')
+    expect(items[0]).toMatchObject({ provider: 'cilium', phase: 'installing' })
+    const binding = await mod.upsertNetworkProvider('c1', 'cilium', 'v1.20.1')
+    expect(binding.phase).toBe('pending')
+    await mod.deleteNetworkProvider('c1', 'cilium')
+    expect(calls).toEqual([
+      'GET /api/v1/resources/clusters/c1/network-providers',
+      'POST /api/v1/resources/clusters/c1/network-providers {"provider":"cilium","version":"v1.20.1"}',
+      'DELETE /api/v1/resources/clusters/c1/network-providers/cilium',
+    ])
+  })
+})

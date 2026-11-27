@@ -2,7 +2,7 @@
  * 资源-网络管控 service adapter。
  * 页面只依赖 typed 函数；开发 fixture（含子网/申请的内存变更），生产空态。
  */
-import type { ContainerSubnet, IpUsageStat, NetworkInventory, SubnetRequest } from '../types/network'
+import type { ContainerSubnet, IpUsageStat, NetworkInventory, NetworkProviderBinding, SubnetRequest } from '../types/network'
 import { getClusterApiClient } from './clusterApi'
 import { ipUsageStatsFixture, subnetRequestsFixture, subnetsFixture } from './fixtures/network'
 import { pluginT } from './pluginI18n'
@@ -120,4 +120,22 @@ export async function getNetworkInventory(clusterId: string): Promise<NetworkInv
     },
     diagnostics: res.diagnostics ?? [],
   }
+}
+
+export async function listNetworkProviders(clusterId: string): Promise<NetworkProviderBinding[]> {
+  const payload = await getClusterApiClient().get<{ items: NetworkProviderBinding[]; data?: { items: NetworkProviderBinding[] } }>(
+    `/api/v1/resources/clusters/${encodeURIComponent(clusterId)}/network-providers`,
+  )
+  return (payload.data ?? payload).items ?? []
+}
+
+export async function upsertNetworkProvider(clusterId: string, provider: string, version: string): Promise<NetworkProviderBinding> {
+  const payload = await getClusterApiClient().post<NetworkProviderBinding & { data?: NetworkProviderBinding }>(
+    `/api/v1/resources/clusters/${encodeURIComponent(clusterId)}/network-providers`, { provider, version },
+  )
+  return payload.data ?? payload
+}
+
+export async function deleteNetworkProvider(clusterId: string, provider: string): Promise<void> {
+  await getClusterApiClient().delete(`/api/v1/resources/clusters/${encodeURIComponent(clusterId)}/network-providers/${encodeURIComponent(provider)}`)
 }

@@ -18,6 +18,7 @@ type AlertCenterStore interface {
 	GetEvent(id string) (*alert.AlertEvent, error)
 	UpdateEvent(event *alert.AlertEvent) error
 	SilenceEvent(ctx context.Context, tenantID, alertID, actor, reason string, now, endsAt time.Time) error
+	ListAlertDeliveries(ctx context.Context, tenantID, alertID string) ([]alert.AlertDelivery, error)
 }
 
 type AlertCenterHandler struct{ store AlertCenterStore }
@@ -83,6 +84,29 @@ func (h *AlertCenterHandler) Silence(w http.ResponseWriter, r *http.Request) {
 	}
 	event.Status = alert.StatusSilenced
 	writeEdgeGroupJSON(w, http.StatusOK, map[string]any{"data": event})
+}
+
+func (h *AlertCenterHandler) Deliveries(w http.ResponseWriter, r *http.Request) {
+	trusted, ok := iam.TrustedContextFrom(r.Context())
+	if !ok {
+		responseError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication is required.")
+		return
+	}
+	event, err := h.store.GetEvent(r.PathValue("id"))
+	if err != nil {
+		responseError(w, http.StatusNotFound, "ALERT_NOT_FOUND", "Alert was not found.")
+		return
+	}
+	if tenant := event.Labels["tenant_id"]; tenant != "" && tenant != trusted.TenantID {
+		responseError(w, http.StatusNotFound, "ALERT_NOT_FOUND", "Alert was not found.")
+		return
+	}
+	deliveries, err := h.store.ListAlertDeliveries(r.Context(), trusted.TenantID, event.ID)
+	if err != nil {
+		responseError(w, http.StatusInternalServerError, "ALERT_DELIVERY_READ_FAILED", "Alert deliveries could not be read.")
+		return
+	}
+	writeEdgeGroupJSON(w, http.StatusOK, map[string]any{"data": deliveries, "total": len(deliveries)})
 }
 
 func (h *AlertCenterHandler) Get(w http.ResponseWriter, r *http.Request) {

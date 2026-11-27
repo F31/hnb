@@ -72,12 +72,13 @@ const (
 	ModeManaged   Mode = "managed"   // platform online; every change goes through the server
 )
 
-// Profile is one of the four certified deployment tiers.
+// Profile is a certified deployment tier or topology-qualified HA variant.
 type Profile string
 
 const (
 	ProfileMinimal    Profile = "Minimal"
 	ProfileLiteHA     Profile = "LiteHA"
+	ProfileFused3     Profile = "Fused3"
 	ProfileStandardHA Profile = "StandardHA"
 	ProfileEnterprise Profile = "Enterprise"
 )

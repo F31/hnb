@@ -1131,6 +1131,11 @@ var clusterIntentKinds = map[string]bool{
 	"ApplyNetworkPolicy":          true,
 	"DeleteNetworkPolicy":         true,
 	"RollbackNetworkPolicy":       true,
+	"ApplyStorageClass":           true,
+	"DeleteStorageClass":          true,
+	"CreatePersistentVolumeClaim": true,
+	"CreatePersistentVolume":      true,
+	"DeletePersistentVolume":      true,
 	"ExpandPersistentVolumeClaim": true,
 	"CreateVolumeSnapshot":        true,
 	"RestoreVolumeSnapshot":       true,
@@ -1166,6 +1171,13 @@ type bffIntentSpec struct {
 	StorageClassName            string               `json:"storageClassName,omitempty"`
 	StorageClassUID             string               `json:"storageClassUid,omitempty"`
 	StorageClassResourceVersion string               `json:"storageClassResourceVersion,omitempty"`
+	StorageProvisioner          string               `json:"storageProvisioner,omitempty"`
+	StorageReclaimPolicy        string               `json:"storageReclaimPolicy,omitempty"`
+	StorageVolumeBindingMode    string               `json:"storageVolumeBindingMode,omitempty"`
+	StorageAllowVolumeExpansion bool                 `json:"storageAllowVolumeExpansion,omitempty"`
+	StorageClassParameters      map[string]string    `json:"storageClassParameters,omitempty"`
+	ResourceLabels              map[string]string    `json:"resourceLabels,omitempty"`
+	ResourceAnnotations         map[string]string    `json:"resourceAnnotations,omitempty"`
 	InstallationID              string               `json:"installationId,omitempty"`
 	PackageID                   string               `json:"packageId,omitempty"`
 	PackageVersion              string               `json:"packageVersion,omitempty"`
@@ -1343,7 +1355,12 @@ func bffIntentSemanticDigest(envelope bffIntentEnvelope) string {
 		OfferingID: envelope.Spec.OfferingID, OfferingVersion: envelope.Spec.OfferingVersion,
 		StorageClassName: envelope.Spec.StorageClassName, StorageClassUID: envelope.Spec.StorageClassUID,
 		StorageClassVersion: envelope.Spec.StorageClassResourceVersion,
-		InstallationID:      envelope.Spec.InstallationID, PackageID: envelope.Spec.PackageID,
+		StorageProvisioner:  envelope.Spec.StorageProvisioner, StorageReclaimPolicy: envelope.Spec.StorageReclaimPolicy,
+		StorageVolumeBindingMode:    envelope.Spec.StorageVolumeBindingMode,
+		StorageAllowVolumeExpansion: envelope.Spec.StorageAllowVolumeExpansion,
+		StorageClassParameters:      envelope.Spec.StorageClassParameters,
+		ResourceLabels:              envelope.Spec.ResourceLabels, ResourceAnnotations: envelope.Spec.ResourceAnnotations,
+		InstallationID: envelope.Spec.InstallationID, PackageID: envelope.Spec.PackageID,
 		PackageVersion: envelope.Spec.PackageVersion, CurrentVersion: envelope.Spec.CurrentVersion,
 		DesiredVersion: envelope.Spec.DesiredVersion, DisplayName: envelope.Spec.DisplayName,
 		KubernetesVersion: envelope.Spec.KubernetesVersion, CloudCoreEndpoint: envelope.Spec.CloudCoreEndpoint,
@@ -1386,6 +1403,7 @@ func validateBFFClusterIntent(envelope bffIntentEnvelope) error {
 	case "ImportRuntimeTarget":
 		return nil
 	case "UpgradeRuntimeTarget", "DeleteRuntimeTarget", "AddNodesRuntimeTarget", "ManageNode", "ApplyNetworkPolicy", "DeleteNetworkPolicy", "RollbackNetworkPolicy",
+		"ApplyStorageClass", "DeleteStorageClass", "CreatePersistentVolumeClaim", "CreatePersistentVolume", "DeletePersistentVolume",
 		"ApplyGateway", "DeleteGateway", "RollbackGateway", "ApplyHTTPRoute", "DeleteHTTPRoute", "RollbackHTTPRoute",
 		"ExpandPersistentVolumeClaim", "CreateVolumeSnapshot", "RestoreVolumeSnapshot", "ClonePersistentVolumeClaim",
 		"DeleteVolumeSnapshot", "DeletePersistentVolumeClaim":
@@ -1397,6 +1415,43 @@ func validateBFFClusterIntent(envelope bffIntentEnvelope) error {
 		}
 		if envelope.Kind == "UpgradeRuntimeTarget" && strings.TrimSpace(envelope.Spec.DesiredVersion) == "" {
 			return errors.New("spec.desiredVersion required")
+		}
+		if envelope.Kind == "ApplyStorageClass" {
+			if envelope.Spec.TargetKind != "KubernetesTarget" {
+				return errors.New("ApplyStorageClass requires KubernetesTarget")
+			}
+			if strings.TrimSpace(envelope.Spec.StorageClassName) == "" || strings.TrimSpace(envelope.Spec.StorageProvisioner) == "" {
+				return errors.New("storageClassName and storageProvisioner are required")
+			}
+			if envelope.Spec.StorageReclaimPolicy != "" && envelope.Spec.StorageReclaimPolicy != "Delete" && envelope.Spec.StorageReclaimPolicy != "Retain" {
+				return errors.New("storageReclaimPolicy must be Delete or Retain")
+			}
+			if envelope.Spec.StorageVolumeBindingMode != "" && envelope.Spec.StorageVolumeBindingMode != "Immediate" && envelope.Spec.StorageVolumeBindingMode != "WaitForFirstConsumer" {
+				return errors.New("storageVolumeBindingMode must be Immediate or WaitForFirstConsumer")
+			}
+		}
+		if envelope.Kind == "DeleteStorageClass" {
+			if envelope.Spec.TargetKind != "KubernetesTarget" || strings.TrimSpace(envelope.Spec.StorageClassName) == "" {
+				return errors.New("DeleteStorageClass requires KubernetesTarget and storageClassName")
+			}
+			if envelope.Spec.StorageProvisioner != "" || envelope.Spec.StorageReclaimPolicy != "" || envelope.Spec.StorageVolumeBindingMode != "" || envelope.Spec.StorageAllowVolumeExpansion || len(envelope.Spec.StorageClassParameters) > 0 {
+				return errors.New("DeleteStorageClass accepts only storageClassName and storageClassUid")
+			}
+		}
+		if envelope.Kind == "CreatePersistentVolumeClaim" {
+			if envelope.Spec.TargetKind != "KubernetesTarget" || strings.TrimSpace(envelope.Spec.StorageClassName) == "" {
+				return errors.New("CreatePersistentVolumeClaim requires KubernetesTarget and storageClassName")
+			}
+			namespace, _ := envelope.Spec.Parameters["namespace"].(string)
+			name, _ := envelope.Spec.Parameters["name"].(string)
+			requestedSize, _ := envelope.Spec.Parameters["requestedSize"].(string)
+			accessMode, _ := envelope.Spec.Parameters["accessMode"].(string)
+			if len(envelope.Spec.Parameters) != 4 || strings.TrimSpace(namespace) == "" || strings.TrimSpace(name) == "" || strings.TrimSpace(requestedSize) == "" {
+				return errors.New("PVC namespace, name, accessMode, and requestedSize are required")
+			}
+			if accessMode != "ReadWriteOnce" && accessMode != "ReadOnlyMany" && accessMode != "ReadWriteMany" && accessMode != "ReadWriteOncePod" {
+				return errors.New("unsupported PVC accessMode")
+			}
 		}
 		if envelope.Kind == "AddNodesRuntimeTarget" {
 			if envelope.Spec.SSHSecretRef == nil {
@@ -1477,11 +1532,19 @@ func validateBFFClusterIntent(envelope bffIntentEnvelope) error {
 				return err
 			}
 		}
-		if envelope.Kind == "DeleteVolumeSnapshot" || envelope.Kind == "DeletePersistentVolumeClaim" {
+		if envelope.Kind == "DeleteVolumeSnapshot" || envelope.Kind == "DeletePersistentVolumeClaim" || envelope.Kind == "DeletePersistentVolume" {
 			if envelope.Spec.TargetKind != "KubernetesTarget" {
 				return errors.New(envelope.Kind + " requires KubernetesTarget")
 			}
 			if err := validateBFFStorageDelete(envelope.Kind, envelope.Spec.Parameters); err != nil {
+				return err
+			}
+		}
+		if envelope.Kind == "CreatePersistentVolume" {
+			if envelope.Spec.TargetKind != "KubernetesTarget" {
+				return errors.New("CreatePersistentVolume requires KubernetesTarget")
+			}
+			if err := validateBFFPersistentVolume(envelope.Spec.Parameters); err != nil {
 				return err
 			}
 		}
@@ -1507,6 +1570,18 @@ func isBFFGatewayKind(kind string) bool {
 }
 
 func validateBFFStorageDelete(kind string, parameters map[string]any) error {
+	if kind == "DeletePersistentVolume" {
+		if value, _ := parameters["action"].(string); value != "delete" {
+			return errors.New("spec.parameters.action must be delete")
+		}
+		name, _ := parameters["name"].(string)
+		uid, _ := parameters["expectedUID"].(string)
+		ack, _ := parameters["dataRetentionAcknowledged"].(string)
+		if name == "" || len(name) > 253 || uid == "" || len(uid) > 128 || ack != "true" || len(parameters) != 4 {
+			return errors.New("name, expectedUID, dataRetentionAcknowledged=true, and action are required for PV deletion")
+		}
+		return nil
+	}
 	if value, _ := parameters["action"].(string); value != "delete" {
 		return errors.New("spec.parameters.action must be delete")
 	}
@@ -1560,6 +1635,32 @@ func validateBFFVolumeSnapshot(kind string, parameters map[string]any) error {
 	}
 	if size, _ := parameters["size"].(string); size != "" && !regexp.MustCompile(`^[1-9][0-9]*(\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$`).MatchString(strings.TrimSpace(size)) {
 		return errors.New("spec.parameters.size must be a positive Kubernetes quantity")
+	}
+	return nil
+}
+
+func validateBFFPersistentVolume(parameters map[string]any) error {
+	if value, _ := parameters["action"].(string); value != "create" {
+		return errors.New("spec.parameters.action must be create")
+	}
+	name, _ := parameters["name"].(string)
+	capacity, _ := parameters["capacity"].(string)
+	accessMode, _ := parameters["accessMode"].(string)
+	server, _ := parameters["nfsServer"].(string)
+	path, _ := parameters["nfsPath"].(string)
+	if name == "" || len(name) > 253 || server == "" || len(server) > 253 || path == "" || len(path) > 1024 || len(parameters) != 6 {
+		return errors.New("name, capacity, accessMode, nfsServer, and nfsPath are required")
+	}
+	if !regexp.MustCompile(`^[1-9][0-9]*(\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$`).MatchString(strings.TrimSpace(capacity)) {
+		return errors.New("spec.parameters.capacity must be a positive Kubernetes quantity")
+	}
+	switch accessMode {
+	case "ReadWriteOnce", "ReadOnlyMany", "ReadWriteMany", "ReadWriteOncePod":
+	default:
+		return errors.New("spec.parameters.accessMode is unsupported")
+	}
+	if !strings.HasPrefix(path, "/") || strings.Contains(path, "..") {
+		return errors.New("spec.parameters.nfsPath must be absolute without parent traversal")
 	}
 	return nil
 }

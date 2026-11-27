@@ -174,7 +174,7 @@ func init() {
 		},
 		{
 			Name: "collect", Summary: "export a redacted diagnostics archive",
-			Usage: "hnbctl collect --run-dir <dir> --output diagnostics.tar.gz [--reason-codes a,b]",
+			Usage: "hnbctl collect --run-dir <dir> --output diagnostics.tar.gz [--reason-codes a,b] [--console-url https://... --console-token-file <path>]",
 			Run:   runCollect,
 		},
 		{

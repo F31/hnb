@@ -1,6 +1,6 @@
 schemaVersion: production-closure/v1
 change: close-production-lifecycle-gaps
-updatedAt: "2026-11-15T02:40:23Z"
+updatedAt: "2026-11-27T00:00:00Z"
 requirements:
   - id: PLC-001
     capability: production-lifecycle-closure
@@ -28,9 +28,14 @@ requirements:
         report: docs/acceptance/reports/20261115-g0-preflight-recalibration.md
         observedAt: "2026-11-15"
         limitations: default StorageClass and accepted GatewayClass only; not production HA
+      - level: lab
+        report: docs/acceptance/reports/20261127-fused3-topology-preflight.md
+        observedAt: "2026-11-27"
+        limitations: Fused-3 topology preflight and offline tests only; no real 3 AZ/fused hosts
     blockers:
       - no three independent AZ
       - no worker nodes
+      - Fused-3 profile remains blocked until real host-failure and zone evidence exists
       - no Harbor HA backing
       - no air-gap bundle/lock/cache input
       - provider-bootstrap-refresher deployed
@@ -141,22 +146,31 @@ requirements:
       - level: functional
         report: docs/acceptance/reports/20261116-g4-network-inventory.md
         observedAt: "2026-11-16"
-        limitations: read-only inventory/diagnostics, NetworkPolicy preview, provider-backed apply/delete and one-step rollback with Portal approval E2E; Gateway/HTTPRoute provider/BFF/Portal code slice implemented but not deployed or live E2E; HTTPS certificate key/expiry/hostname diagnostics added; no CA trust, ReferenceGrant, arbitrary version history, CNI, DNS resolution or backend probe
+        limitations: read-only inventory/diagnostics, NetworkPolicy preview, provider-backed apply/delete and one-step rollback with Portal approval E2E; not deployed production evidence
+      - level: lab
+        report: docs/acceptance/reports/20261127-g4-storage-network-code-slice.md
+        observedAt: "2026-11-27"
+        limitations: code/tests only; no live deployment or Gateway/HTTPRoute/ReferenceGrant/CA E2E
     blockers:
-      - Gateway/HTTPRoute provider/BFF/Portal code slice lacks deployment and live E2E; certificate validation covers key pair and expiry, not CA trust or ReferenceGrant
-      - NetworkPolicy apply/delete and one-step rollback are provider-backed and used by the Portal; arbitrary version history and manifest diff are missing
-      - ClusterwidePolicy, policy rollback/diff and production conformance are missing
-      - CNI conformance, DNS/TLS probes and external route/backend probes remain unimplemented
-      - network page is read-only and still behind a feature flag
+      - Gateway/HTTPRoute provider/BFF/Portal code slice lacks deployment and live E2E
+      - arbitrary version history and manifest diff are missing
+      - CNI binding BFF/reconcile path exists but live install/upgrade E2E, health probe and provider conformance are missing
+      - ClusterwidePolicy, external route/backend and production DNS/TLS probes remain unimplemented
+      - network page still mixes read-only inventory with limited write paths
   - id: PLC-008
     capability: production-lifecycle-closure
     status: partial
     owner: platform
     gate: G4
-    evidence: []
+    evidence:
+      - level: lab
+        report: docs/acceptance/reports/20261127-g4-storage-network-code-slice.md
+        observedAt: "2026-11-27"
+        limitations: storage lifecycle code/tests only; PV creation is NFS-only and retained-volume sanitize remains open
     blockers:
-      - PVC expansion/snapshot/restore/retain/reclaim and HLVM health lifecycle missing
-      - storage E2E is not production evidence
+      - retained-volume sanitize/reclaim provider and Bound/Released PV cleanup missing
+      - real PVC expansion/snapshot/restore/reclaim and HLVM/TopoLVM health E2E is not production evidence
+      - provider manifest actions must include new storage/PV actions before live operations resolve
   - id: PLC-009
     capability: production-lifecycle-closure
     status: partial
@@ -167,9 +181,14 @@ requirements:
         report: docs/acceptance/reports/20261114-rto-rpo-drill.md
         observedAt: "2026-11-14"
         limitations: PostgreSQL-only marker drill; no observability pipeline
+      - level: lab
+        report: docs/acceptance/reports/20261127-g5-diagnostics-collect.md
+        observedAt: "2026-11-27"
+        limitations: diagnostics/collect code and negative tests only; no live collection or outage drill
     blockers:
       - Prometheus/Alertmanager/Grafana/logs and alert center not closed
       - SLO dashboards, runbooks and fault drills incomplete
+      - real support-bundle collection, secure transfer and retention workflow not executed
   - id: PLC-010
     capability: production-lifecycle-closure
     status: blocked

@@ -104,12 +104,20 @@ func (am *AlertManager) FireEvent(event *AlertEvent) {
 }
 
 func (am *AlertManager) IngestEvent(tenantID, fingerprint string, event *AlertEvent) error {
-	if err := am.store.UpsertEvent(tenantID, fingerprint, event); err != nil {
-		log.Printf("[alert] ingest event: %v", err)
+	return am.IngestSourceEvent(tenantID, "alertmanager", fingerprint, event)
+}
+
+func (am *AlertManager) IngestSourceEvent(tenantID, source, fingerprint string, event *AlertEvent) error {
+	if err := am.store.UpsertSourceEvent(context.Background(), tenantID, source, fingerprint, event); err != nil {
+		log.Printf("[alert] ingest %s event: %v", source, err)
 		return err
 	}
 	am.enqueueNotifications(event)
 	return nil
+}
+
+func (am *AlertManager) ListActiveSourceEvents(ctx context.Context, source string) ([]AlertEvent, error) {
+	return am.store.ListActiveSourceEvents(ctx, source)
 }
 
 func (am *AlertManager) enqueueNotifications(event *AlertEvent) {

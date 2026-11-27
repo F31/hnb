@@ -51,7 +51,7 @@ func TestCurrentEvidenceCertifiesLiteHAInCluster(t *testing.T) {
 	if !CurrentEvidence.ProfileCertifiedFor(ProfileLiteHA, "in-cluster-ha") {
 		t.Fatal("LiteHA/in-cluster-ha must be certified by the HA drill report")
 	}
-	for _, p := range []Profile{ProfileStandardHA, ProfileEnterprise} {
+	for _, p := range []Profile{ProfileFused3, ProfileStandardHA, ProfileEnterprise} {
 		if CurrentEvidence.ProfileCertifiedFor(p, "in-cluster-ha") {
 			t.Fatalf("%s must remain uncertified", p)
 		}

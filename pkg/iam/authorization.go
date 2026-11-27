@@ -122,11 +122,15 @@ func StorageDriverActionForIntentKind(kind string) (AuthorizationAction, bool) {
 
 func ClusterActionForIntentKind(kind string) (AuthorizationAction, bool) {
 	switch kind {
-	case "CreateKubernetesTarget", "ImportRuntimeTarget":
+	case "CreateKubernetesTarget", "ImportRuntimeTarget",
+		"CreatePersistentVolumeClaim", "CreatePersistentVolume", "CreateVolumeSnapshot", "RestoreVolumeSnapshot", "ClonePersistentVolumeClaim":
 		return ActionCreate, true
-	case "UpgradeRuntimeTarget", "AddNodesRuntimeTarget", "ManageNode", "ApplyNetworkPolicy", "RollbackNetworkPolicy":
+	case "UpgradeRuntimeTarget", "AddNodesRuntimeTarget", "ManageNode",
+		"ApplyNetworkPolicy", "RollbackNetworkPolicy", "ApplyStorageClass", "ExpandPersistentVolumeClaim",
+		"ApplyGateway", "RollbackGateway", "ApplyHTTPRoute", "RollbackHTTPRoute":
 		return ActionUpdate, true
-	case "DeleteRuntimeTarget", "DeleteNetworkPolicy":
+	case "DeleteRuntimeTarget", "DeleteNetworkPolicy", "DeleteStorageClass",
+		"DeleteVolumeSnapshot", "DeletePersistentVolumeClaim", "DeletePersistentVolume", "DeleteGateway", "DeleteHTTPRoute":
 		return ActionDelete, true
 	default:
 		return "", false

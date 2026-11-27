@@ -23,7 +23,11 @@
         "snapshot-restore": "REQUIRED",
         "pvc-clone": "REQUIRED",
         "snapshot-delete": "REQUIRED",
-        "pvc-delete": "REQUIRED"
+        "pvc-delete": "REQUIRED",
+        "storage-class": "REQUIRED",
+        "pvc-create": "REQUIRED",
+        "pv-create": "REQUIRED",
+        "pv-delete": "REQUIRED"
       }
     },
     {
@@ -44,7 +48,11 @@
         "snapshot-restore": "UNSUPPORTED",
         "pvc-clone": "UNSUPPORTED",
         "snapshot-delete": "UNSUPPORTED",
-        "pvc-delete": "UNSUPPORTED"
+        "pvc-delete": "UNSUPPORTED",
+        "storage-class": "UNSUPPORTED",
+        "pvc-create": "UNSUPPORTED",
+        "pv-create": "UNSUPPORTED",
+        "pv-delete": "UNSUPPORTED"
       }
     }
   ]

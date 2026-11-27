@@ -17,9 +17,27 @@ export HNB_AIRGAP_CACHE=/srv/hnb/material-cache
 ./scripts/production/preflight-liteha.sh
 ```
 
+Fused-3 topology:
+
+```bash
+# Every control-plane node must also be a workload host.
+kubectl label node <node> hnb.io/workload-host=true
+export HNB_TOPOLOGY=fused3
+./scripts/production/preflight-liteha.sh
+```
+
+For Fused-3, the control-plane NoSchedule taint must be absent (or a complete
+toleration policy must be separately proven), and all three hosts must still be
+in distinct failure domains. `scripts/production/preflight-liteha-topology-test.sh`
+tests the topology-only branch without contacting a cluster.
+`HNB_PREFLIGHT_TOPOLOGY_ONLY=1` is available for early topology checks.
+
 Required checks:
 
-- at least 3 control-plane nodes and 3 workers;
+- separated topology: at least 3 control-plane nodes and 3 workers;
+- Fused-3 topology: at least 3 control-plane nodes, every control-plane node
+  labeled `hnb.io/workload-host=true`, no control-plane NoSchedule taint, and no
+  mixed worker count shortcut;
 - all nodes on Ubuntu 24.04 and amd64 for the current LiteHA candidate;
 - at least 3 distinct `topology.kubernetes.io/zone` values;
 - CNPG `instances/ready` >= 3/3;

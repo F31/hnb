@@ -1,0 +1,10 @@
+# Candidate only: merge after minimal.yaml. This is the topology-qualified HA
+# shape for three control-plane/workload fusion hosts. Certification requires
+# its own preflight (HNB_TOPOLOGY=fused3), host-failure, zone and resource tests.
+global: {deploymentProfile: Fused3, backings: in-cluster-ha, controlPlaneDomains: 3}
+apiserver: {replicaCount: 3}
+operation-worker: {replicaCount: 3}
+platform-api: {replicaCount: 3}
+tunnel-server: {replicaCount: 3}
+cluster-router: {replicaCount: 3}
+portal: {replicaCount: 3}

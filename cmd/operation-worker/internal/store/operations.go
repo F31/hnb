@@ -711,6 +711,20 @@ func updateRuntimeTargetLifecycleForOperation(ctx context.Context, tx *sql.Tx, o
 	if err != nil {
 		return fmt.Errorf("update runtime target lifecycle: %w", err)
 	}
+	if intentKind == "DeleteRuntimeTarget" && lifecycle == "TERMINATED" {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE service_enrollment_credentials SET revoked_at=now()
+			WHERE tenant_id=$1 AND target_id=$2 AND consumed_at IS NULL AND revoked_at IS NULL`,
+			op.TenantID, targetID); err != nil {
+			return fmt.Errorf("revoke target enrollment credentials: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE agent_sessions SET revoked_at=now()
+			WHERE tenant_id=$1 AND target_id=$2 AND revoked_at IS NULL`,
+			op.TenantID, targetID); err != nil {
+			return fmt.Errorf("revoke target agent sessions: %w", err)
+		}
+	}
 	return nil
 }
 

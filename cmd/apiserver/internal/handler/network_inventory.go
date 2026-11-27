@@ -1,17 +1,19 @@
 package handler
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"net"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"net/http"
 )
 
 type networkGatewayClass struct {
@@ -22,13 +24,15 @@ type networkGatewayClass struct {
 }
 
 type networkGatewayCertificate struct {
-	Secret    string   `json:"secret"`
-	Status    string   `json:"status"`
-	Reason    string   `json:"reason,omitempty"`
-	Subject   string   `json:"subject,omitempty"`
-	DNSNames  []string `json:"dnsNames"`
-	NotBefore string   `json:"notBefore,omitempty"`
-	NotAfter  string   `json:"notAfter,omitempty"`
+	Secret      string   `json:"secret"`
+	Status      string   `json:"status"`
+	Reason      string   `json:"reason,omitempty"`
+	Subject     string   `json:"subject,omitempty"`
+	Issuer      string   `json:"issuer,omitempty"`
+	TrustStatus string   `json:"trustStatus,omitempty"`
+	DNSNames    []string `json:"dnsNames"`
+	NotBefore   string   `json:"notBefore,omitempty"`
+	NotAfter    string   `json:"notAfter,omitempty"`
 }
 
 type networkGatewayListener struct {
@@ -127,6 +131,7 @@ func (h *ProxyHandler) NetworkInventory(w http.ResponseWriter, r *http.Request) 
 	inventory := buildNetworkInventory(clusterID, gatewayClasses, gateways, routes, policies)
 	h.enrichCertificateDiagnostics(r, clusterID, &inventory)
 	h.enrichRouteDiagnostics(r, clusterID, &inventory)
+	enrichDNSDiagnostics(&inventory)
 	writeJSONResponse(w, inventory)
 }
 
@@ -255,6 +260,9 @@ func mapHTTPRoutes(body []byte) []networkHTTPRoute {
 				if name == "" {
 					continue
 				}
+				if namespace := stringValue(backend["namespace"]); namespace != "" && namespace != stringValue(metadata["namespace"]) {
+					name = namespace + "/" + name
+				}
 				port := stringValue(backend["port"])
 				if port != "" {
 					name += ":" + port
@@ -327,6 +335,59 @@ func networkDiagnostics(inventory networkInventory) []networkDiagnostic {
 	return result
 }
 
+var lookupHostname = func(ctx context.Context, host string) ([]string, error) {
+	return net.DefaultResolver.LookupHost(ctx, host)
+}
+
+func enrichDNSDiagnostics(inventory *networkInventory) {
+	if !inventory.GatewayAPI.Available {
+		return
+	}
+	checked := 0
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, gateway := range inventory.GatewayAPI.Gateways {
+		for _, listener := range gateway.Listeners {
+			hostname := strings.TrimSpace(listener.Hostname)
+			if checked >= 20 || hostname == "" || strings.Contains(hostname, "*") {
+				continue
+			}
+			checked++
+			addresses, err := lookupHostname(ctx, hostname)
+			if err != nil || len(addresses) == 0 {
+				message := "Hostname did not resolve."
+				if err != nil {
+					message = "Hostname did not resolve: " + err.Error()
+				}
+				inventory.Diagnostics = append(inventory.Diagnostics, networkDiagnostic{
+					Code: "DNS_NOT_RESOLVED", Severity: "warning",
+					Resource: gateway.Namespace + "/" + gateway.Name + "/" + listener.Name, Message: message,
+				})
+			}
+		}
+	}
+	for _, route := range inventory.GatewayAPI.HTTPRoutes {
+		for _, hostname := range route.Hostnames {
+			hostname = strings.TrimSpace(hostname)
+			if checked >= 20 || hostname == "" || strings.Contains(hostname, "*") {
+				continue
+			}
+			checked++
+			addresses, err := lookupHostname(ctx, hostname)
+			if err != nil || len(addresses) == 0 {
+				message := "Hostname did not resolve."
+				if err != nil {
+					message = "Hostname did not resolve: " + err.Error()
+				}
+				inventory.Diagnostics = append(inventory.Diagnostics, networkDiagnostic{
+					Code: "DNS_NOT_RESOLVED", Severity: "warning",
+					Resource: route.Namespace + "/" + route.Name + " -> " + hostname, Message: message,
+				})
+			}
+		}
+	}
+}
+
 func (h *ProxyHandler) enrichRouteDiagnostics(r *http.Request, clusterID string, inventory *networkInventory) {
 	if !inventory.GatewayAPI.Available {
 		return
@@ -340,16 +401,64 @@ func (h *ProxyHandler) enrichRouteDiagnostics(r *http.Request, clusterID string,
 			}
 			seen[route.Namespace+"/"+backend] = true
 			checked++
-			name, port := backend, ""
-			if index := strings.LastIndex(backend, ":"); index > 0 {
-				name, port = backend[:index], backend[index+1:]
-			}
+			backendNamespace, name, port := parseBackendRef(route.Namespace, backend)
 			resource := route.Namespace + "/" + route.Name + " -> " + backend
-			service := h.fetchClusterResource(r, clusterID, "api/v1/namespaces/"+route.Namespace+"/services/"+name)
-			endpoints := h.fetchClusterResource(r, clusterID, "api/v1/namespaces/"+route.Namespace+"/endpoints/"+name)
+			if backendNamespace != route.Namespace {
+				grants := h.fetchClusterResource(r, clusterID, "apis/gateway.networking.k8s.io/v1beta1/namespaces/"+backendNamespace+"/referencegrants")
+				inventory.Diagnostics = append(inventory.Diagnostics, referenceGrantDiagnostics(grants, route.Namespace, backendNamespace, name, resource)...)
+			}
+			service := h.fetchClusterResource(r, clusterID, "api/v1/namespaces/"+backendNamespace+"/services/"+name)
+			endpoints := h.fetchClusterResource(r, clusterID, "api/v1/namespaces/"+backendNamespace+"/endpoints/"+name)
 			inventory.Diagnostics = append(inventory.Diagnostics, backendDiagnostics(service, endpoints, name, port, resource)...)
 		}
 	}
+}
+
+func parseBackendRef(defaultNamespace, backend string) (namespace, name, port string) {
+	namespace = defaultNamespace
+	name = backend
+	if index := strings.LastIndex(name, ":"); index > 0 {
+		name, port = name[:index], name[index+1:]
+	}
+	if index := strings.Index(name, "/"); index > 0 {
+		namespace, name = name[:index], name[index+1:]
+	}
+	return namespace, name, port
+}
+
+func referenceGrantDiagnostics(grants clusterResourceResult, fromNamespace, toNamespace, serviceName, resource string) []networkDiagnostic {
+	if grants.Err != "" {
+		return []networkDiagnostic{{Code: "REFERENCE_GRANT_UNAVAILABLE", Severity: "warning", Resource: resource, Message: "ReferenceGrants could not be read."}}
+	}
+	if referenceGrantAllows(grants.Body, fromNamespace, serviceName) {
+		return nil
+	}
+	return []networkDiagnostic{{Code: "REFERENCE_GRANT_MISSING", Severity: "blocked", Resource: resource, Message: "Cross-namespace backend requires a ReferenceGrant in " + toNamespace + "."}}
+}
+
+func referenceGrantAllows(body []byte, fromNamespace, serviceName string) bool {
+	for _, item := range mapK8sItems(body) {
+		spec := mapObject(item["spec"])
+		fromMatched := false
+		for _, raw := range arrayValue(spec["from"]) {
+			entry := mapObject(raw)
+			if stringValue(entry["group"]) == "gateway.networking.k8s.io" && stringValue(entry["kind"]) == "HTTPRoute" && stringValue(entry["namespace"]) == fromNamespace {
+				fromMatched = true
+				break
+			}
+		}
+		if !fromMatched {
+			continue
+		}
+		for _, raw := range arrayValue(spec["to"]) {
+			entry := mapObject(raw)
+			name := stringValue(entry["name"])
+			if stringValue(entry["group"]) == "" && stringValue(entry["kind"]) == "Service" && (name == "" || name == serviceName) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func backendDiagnostics(service, endpoints clusterResourceResult, name, port, resource string) []networkDiagnostic {
@@ -497,6 +606,7 @@ func inspectTLSSecret(result clusterResourceResult, secretName, hostname, resour
 	}
 	certificate.Status = "valid"
 	certificate.Subject = parsed.Subject.String()
+	certificate.Issuer = parsed.Issuer.String()
 	certificate.DNSNames = parsed.DNSNames
 	certificate.NotBefore = parsed.NotBefore.UTC().Format(time.RFC3339)
 	certificate.NotAfter = parsed.NotAfter.UTC().Format(time.RFC3339)
@@ -513,7 +623,59 @@ func inspectTLSSecret(result clusterResourceResult, secretName, hostname, resour
 			return certificate, []networkDiagnostic{{Code: "CERTIFICATE_HOSTNAME_MISMATCH", Severity: "warning", Resource: resource, Message: certificate.Reason}}
 		}
 	}
-	return certificate, nil
+	rawCA, _ := base64.StdEncoding.DecodeString(secret.Data["ca.crt"])
+	trustStatus, diagnostics := verifyCertificateTrust(pair, parsed, rawCA, hostname, resource)
+	certificate.TrustStatus = trustStatus
+	return certificate, diagnostics
+}
+
+func verifyCertificateTrust(pair tls.Certificate, leaf *x509.Certificate, rawCA []byte, hostname, resource string) (string, []networkDiagnostic) {
+	fmt.Printf("DEBUG rawCA len=%d first=%q\n", len(rawCA), string(rawCA[:min(len(rawCA), 30)]))
+	intermediates := x509.NewCertPool()
+	for _, raw := range pair.Certificate[1:] {
+		if intermediate, err := x509.ParseCertificate(raw); err == nil {
+			intermediates.AddCert(intermediate)
+		}
+	}
+	roots := x509.NewCertPool()
+	explicitCA := len(rawCA) > 0
+	if explicitCA {
+		addedCA := false
+		for len(rawCA) > 0 {
+			block, rest := pem.Decode(rawCA)
+			if block == nil {
+				break
+			}
+			if block.Type != "CERTIFICATE" {
+				rawCA = rest
+				continue
+			}
+			certificate, err := x509.ParseCertificate(block.Bytes)
+			if err != nil {
+				return "invalid", []networkDiagnostic{{Code: "CERTIFICATE_CA_INVALID", Severity: "warning", Resource: resource, Message: "ca.crt contains an invalid X.509 certificate"}}
+			}
+			roots.AddCert(certificate)
+			addedCA = true
+			rawCA = rest
+		}
+		if !addedCA {
+			return "invalid", []networkDiagnostic{{Code: "CERTIFICATE_CA_INVALID", Severity: "warning", Resource: resource, Message: "ca.crt does not contain a usable CA certificate"}}
+		}
+	} else {
+		systemRoots, err := x509.SystemCertPool()
+		if err != nil {
+			return "unverified", nil
+		}
+		roots = systemRoots
+	}
+	options := x509.VerifyOptions{Roots: roots, Intermediates: intermediates, DNSName: hostname}
+	if _, err := leaf.Verify(options); err != nil {
+		if explicitCA {
+			return "untrusted", []networkDiagnostic{{Code: "CERTIFICATE_UNTRUSTED", Severity: "blocked", Resource: resource, Message: "certificate does not validate against the supplied ca.crt"}}
+		}
+		return "unverified", nil
+	}
+	return "trusted", nil
 }
 
 func mapK8sItems(body []byte) []map[string]any {

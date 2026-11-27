@@ -51,6 +51,8 @@ export interface NetworkGatewayCertificate {
   status: 'valid' | 'missing' | 'invalid' | 'expired' | 'hostname-mismatch'
   reason?: string
   subject?: string
+  issuer?: string
+  trustStatus?: 'trusted' | 'unverified' | 'untrusted' | 'invalid'
   dnsNames: string[]
   notBefore?: string
   notAfter?: string
@@ -125,4 +127,21 @@ export interface NetworkInventory {
     items: NetworkPolicySummary[]
   }
   diagnostics: NetworkDiagnostic[]
+}
+
+// ---------------------------------------------------------------------------
+// CNI provider bindings (managed by provider_bindings + reconciler)
+// ---------------------------------------------------------------------------
+
+export interface NetworkProviderBinding {
+  id: string
+  cluster_id: string
+  provider: 'calico' | 'cilium' | 'kube-ovn' | string
+  version: string
+  phase: 'pending' | 'installing' | 'ready' | 'degraded' | 'uninstalling'
+  health_failures: number
+  last_health_at?: string
+  last_error?: string
+  created_at: string
+  updated_at: string
 }

@@ -21,13 +21,15 @@ const (
 )
 
 type notificationDispatcher struct {
-	db       *sql.DB
-	client   *http.Client
-	interval time.Duration
+	db        *sql.DB
+	client    *http.Client
+	interval  time.Duration
+	email     emailSender
+	emailFrom string
 }
 
-func newNotificationDispatcher(db *sql.DB, interval time.Duration) *notificationDispatcher {
-	return &notificationDispatcher{db: db, client: newWebhookClient(), interval: interval}
+func newNotificationDispatcher(db *sql.DB, interval time.Duration, email emailSender, emailFrom string) *notificationDispatcher {
+	return &notificationDispatcher{db: db, client: newWebhookClient(), interval: interval, email: email, emailFrom: emailFrom}
 }
 
 func (d *notificationDispatcher) Run(ctx context.Context) {
@@ -65,15 +67,19 @@ type pendingNotification struct {
 }
 
 func (d *notificationDispatcher) dispatch(ctx context.Context) error {
-	rows, err := d.db.QueryContext(ctx, `
+	channelTypes := "'portal', 'webhook', 'sms'"
+	if d.email != nil {
+		channelTypes += ", 'email'"
+	}
+	rows, err := d.db.QueryContext(ctx, fmt.Sprintf(`
 		SELECT j.id, j.alert_id, j.channel_id, n.type, n.config_ref,
 		       a.tenant_id, a.severity, a.state, a.summary, a.labels, a.first_seen_at, a.resolved_at
 		FROM notification_jobs j
 		JOIN notification_channels n ON n.id = j.channel_id AND n.enabled
 		JOIN alert_instances a ON a.id = j.alert_id
-		WHERE j.state = 'pending' AND j.scheduled_at <= now() AND n.type IN ('portal', 'webhook')
+		WHERE j.state = 'pending' AND j.scheduled_at <= now() AND n.type IN (%s)
 		ORDER BY j.priority DESC, j.created_at
-		LIMIT 20`)
+		LIMIT 20`, channelTypes))
 	if err != nil {
 		return err
 	}
@@ -99,17 +105,7 @@ func (d *notificationDispatcher) dispatch(ctx context.Context) error {
 }
 
 func (d *notificationDispatcher) deliver(ctx context.Context, item pendingNotification) error {
-	var payload struct {
-		EventID    string            `json:"event_id"`
-		AlertID    string            `json:"alert_id"`
-		TenantID   string            `json:"tenant_id"`
-		Severity   string            `json:"severity"`
-		Status     string            `json:"status"`
-		Summary    string            `json:"summary"`
-		Labels     map[string]string `json:"labels"`
-		StartedAt  time.Time         `json:"started_at"`
-		ResolvedAt *time.Time        `json:"resolved_at,omitempty"`
-	}
+	var payload alertNotificationPayload
 	payload.EventID, payload.AlertID, payload.TenantID = item.AlertID, item.AlertID, item.TenantID
 	payload.Severity, payload.Status, payload.Summary, payload.StartedAt = item.Severity, item.Status, item.Summary, item.StartedAt
 	json.Unmarshal(item.Labels, &payload.Labels)
@@ -120,6 +116,15 @@ func (d *notificationDispatcher) deliver(ctx context.Context, item pendingNotifi
 	destination := "portal"
 	if item.ChannelType == "webhook" {
 		destination = maskedDestination(item.ConfigRef)
+	} else if item.ChannelType == "email" {
+		destination = "email"
+		if cfg, err := parseEmailConfig(item.ConfigRef); err == nil {
+			if recipients, err := validateEmailRecipients(cfg.To); err == nil {
+				destination = emailDestinationMasked(recipients)
+			}
+		}
+	} else if item.ChannelType == "sms" {
+		destination = smsDestinationMasked(item.ConfigRef)
 	}
 	recordID, attempts, err := d.ensureDelivery(ctx, item, destination)
 	if err != nil {
@@ -130,8 +135,13 @@ func (d *notificationDispatcher) deliver(ctx context.Context, item pendingNotifi
 		return fmt.Errorf("notification retry budget exhausted")
 	}
 	class, code := "success", 0
-	if item.ChannelType == "webhook" {
+	switch item.ChannelType {
+	case "webhook":
 		class, code, err = deliverWebhook(ctx, d.client, item.ConfigRef, body)
+	case "email":
+		class, code, err = d.deliverEmail(ctx, item, payload)
+	case "sms":
+		class, code, err = deliverSMS(ctx, d.client, item.ConfigRef, payload)
 	}
 	if err != nil {
 		retry := class == "transient_failure" && attempts+1 < notificationMaxAttempts

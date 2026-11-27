@@ -174,6 +174,23 @@ func TestClusterActionMappings(t *testing.T) {
 		{kind: "ApplyNetworkPolicy", want: ActionUpdate},
 		{kind: "RollbackNetworkPolicy", want: ActionUpdate},
 		{kind: "DeleteNetworkPolicy", want: ActionDelete},
+		{kind: "CreatePersistentVolumeClaim", want: ActionCreate},
+		{kind: "CreatePersistentVolume", want: ActionCreate},
+		{kind: "CreateVolumeSnapshot", want: ActionCreate},
+		{kind: "RestoreVolumeSnapshot", want: ActionCreate},
+		{kind: "ClonePersistentVolumeClaim", want: ActionCreate},
+		{kind: "ExpandPersistentVolumeClaim", want: ActionUpdate},
+		{kind: "ApplyStorageClass", want: ActionUpdate},
+		{kind: "DeleteStorageClass", want: ActionDelete},
+		{kind: "DeleteVolumeSnapshot", want: ActionDelete},
+		{kind: "DeletePersistentVolumeClaim", want: ActionDelete},
+		{kind: "DeletePersistentVolume", want: ActionDelete},
+		{kind: "ApplyGateway", want: ActionUpdate},
+		{kind: "RollbackGateway", want: ActionUpdate},
+		{kind: "DeleteGateway", want: ActionDelete},
+		{kind: "ApplyHTTPRoute", want: ActionUpdate},
+		{kind: "RollbackHTTPRoute", want: ActionUpdate},
+		{kind: "DeleteHTTPRoute", want: ActionDelete},
 	}
 	for _, test := range tests {
 		t.Run(test.kind, func(t *testing.T) {

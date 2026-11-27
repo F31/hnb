@@ -263,3 +263,23 @@ func TestEveryProtectedRouteDeniesBeforeHandlerWithoutPermission(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeIntentActionMapsLifecycleKinds(t *testing.T) {
+	tests := map[string]iam.AuthorizationAction{
+		"CreatePersistentVolumeClaim": iam.ActionCreate,
+		"CreatePersistentVolume":      iam.ActionCreate,
+		"DeletePersistentVolume":      iam.ActionDelete,
+		"ExpandPersistentVolumeClaim": iam.ActionUpdate,
+		"ApplyStorageClass":           iam.ActionUpdate,
+		"DeleteStorageClass":          iam.ActionDelete,
+		"ApplyGateway":                iam.ActionUpdate,
+		"DeleteHTTPRoute":             iam.ActionDelete,
+	}
+	for kind, want := range tests {
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/runtime-intents", strings.NewReader(`{"kind":"`+kind+`"}`))
+		action, ok := runtimeIntentAction(request)
+		if !ok || action != want {
+			t.Fatalf("%s action = %q, ok = %v, want %q", kind, action, ok, want)
+		}
+	}
+}

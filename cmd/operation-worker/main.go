@@ -167,9 +167,10 @@ func main() {
 			log.Fatalf("health server: %v", err)
 		}
 	}()
-	errCh := make(chan error, 4)
+	errCh := make(chan error, 8)
 	go func() { errCh <- relay.Start(ctx) }()
 	go func() { errCh <- w.Start(ctx) }()
+	go func() { errCh <- core.StartProviderBindingResultConsumer(ctx, js, bindingStore) }()
 	go func() { reconciler.Start(ctx) }()
 	go func() {
 		sweeper := workstore.NewOrphanedStepSweeper(

@@ -23,5 +23,8 @@ describe('alert api', () => {
     expect(post).toHaveBeenCalledWith('/api/v1/alerts/alert-a:claim', {})
     await api.silenceAlert('alert-a', 60, 'maintenance')
     expect(post).toHaveBeenCalledWith('/api/v1/alerts/alert-a:silence', { durationMinutes: 60, reason: 'maintenance' })
+    get.mockResolvedValue({ data: [{ id: 'delivery-a', channelType: 'email', state: 'delivered' }] })
+    await expect(api.listAlertDeliveries('alert-a')).resolves.toHaveLength(1)
+    expect(get).toHaveBeenCalledWith('/api/v1/alerts/alert-a/deliveries')
   })
 })

@@ -112,12 +112,16 @@ func (s *AlertDBStore) CreateEvent(event *AlertEvent) error {
 }
 
 func (s *AlertDBStore) UpsertEvent(tenantID, fingerprint string, event *AlertEvent) error {
+	return s.UpsertSourceEvent(context.Background(), tenantID, "alertmanager", fingerprint, event)
+}
+
+func (s *AlertDBStore) UpsertSourceEvent(ctx context.Context, tenantID, source, fingerprint string, event *AlertEvent) error {
 	labelsJSON, _ := json.Marshal(event.Labels)
 	annotationsJSON, _ := json.Marshal(event.Annotations)
-	return s.db.QueryRow(`
+	return s.db.QueryRowContext(ctx, `
 		INSERT INTO alert_instances (tenant_id, source, severity, fingerprint, state, summary,
 			first_seen_at, last_seen_at, resolved_at, labels, source_ref)
-		VALUES ($1, 'alertmanager', $2, $3, $4, $5, $6, $6, $7, $8, $9)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $9, $10)
 		ON CONFLICT (tenant_id, fingerprint) WHERE state != 'resolved'
 		DO UPDATE SET
 			state = CASE WHEN alert_instances.state IN ('acknowledged','silenced') AND EXCLUDED.state = 'firing'
@@ -129,7 +133,7 @@ func (s *AlertDBStore) UpsertEvent(tenantID, fingerprint string, event *AlertEve
 			labels = EXCLUDED.labels,
 			occurrence_count = alert_instances.occurrence_count + CASE WHEN EXCLUDED.state = 'firing' THEN 1 ELSE 0 END
 		RETURNING id`,
-		tenantID, string(event.Severity), fingerprint, string(event.Status), event.Message,
+		tenantID, source, string(event.Severity), fingerprint, string(event.Status), event.Message,
 		event.StartedAt, event.ResolvedAt, labelsJSON, string(annotationsJSON)).Scan(&event.ID)
 }
 
@@ -240,6 +244,63 @@ func (s *AlertDBStore) activeSilenceMatches(ctx context.Context, tenantID string
 		}
 	}
 	return false, rows.Err()
+}
+
+func (s *AlertDBStore) ListActiveSourceEvents(ctx context.Context, source string) ([]AlertEvent, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, tenant_id, severity, state, summary, labels, COALESCE(source_ref,'{}'), first_seen_at, fingerprint
+		FROM alert_instances WHERE source=$1 AND state!='resolved' ORDER BY first_seen_at`, source)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var events []AlertEvent
+	for rows.Next() {
+		var event AlertEvent
+		var tenantID, labelsJSON, annotationsJSON []byte
+		if err := rows.Scan(&event.ID, &tenantID, &event.Severity, &event.Status, &event.Message, &labelsJSON, &annotationsJSON, &event.StartedAt, &event.Fingerprint); err != nil {
+			return nil, err
+		}
+		json.Unmarshal(labelsJSON, &event.Labels)
+		json.Unmarshal(annotationsJSON, &event.Annotations)
+		if event.Labels == nil {
+			event.Labels = map[string]string{}
+		}
+		event.Labels["tenant_id"] = string(tenantID)
+		events = append(events, event)
+	}
+	return events, rows.Err()
+}
+
+func (s *AlertDBStore) ListAlertDeliveries(ctx context.Context, tenantID, alertID string) ([]AlertDelivery, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT dr.id, n.type, dr.destination_masked, dr.state, dr.attempt_count,
+		       COALESCE(dr.last_error_class,''), dr.created_at, dr.delivered_at
+		FROM delivery_records dr
+		JOIN notification_jobs j ON j.id = dr.job_id
+		JOIN notification_channels n ON n.id = j.channel_id
+		JOIN alert_instances a ON a.id = j.alert_id
+		WHERE a.id=$1 AND a.tenant_id=$2
+		ORDER BY dr.created_at DESC`, alertID, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var deliveries []AlertDelivery
+	for rows.Next() {
+		var item AlertDelivery
+		var deliveredAt sql.NullTime
+		if err := rows.Scan(&item.ID, &item.ChannelType, &item.DestinationMasked, &item.State, &item.AttemptCount,
+			&item.LastErrorClass, &item.CreatedAt, &deliveredAt); err != nil {
+			return nil, err
+		}
+		if deliveredAt.Valid {
+			value := deliveredAt.Time
+			item.DeliveredAt = &value
+		}
+		deliveries = append(deliveries, item)
+	}
+	return deliveries, rows.Err()
 }
 
 func (s *AlertDBStore) UpdateEvent(event *AlertEvent) error {

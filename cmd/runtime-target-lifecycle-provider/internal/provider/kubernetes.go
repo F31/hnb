@@ -238,6 +238,24 @@ func (m *KubernetesManager) Apply(ctx context.Context, execution ExecutionContex
 			return Result{}, err
 		}
 		provisionOutputs = outputs
+	case "pvc-create":
+		outputs, err := m.createPVC(ctx, execution, input)
+		if err != nil {
+			return Result{}, err
+		}
+		provisionOutputs = outputs
+	case "pv-create", "pv-delete":
+		outputs, err := m.managePersistentVolume(ctx, execution, input)
+		if err != nil {
+			return Result{}, err
+		}
+		provisionOutputs = outputs
+	case "storage-class":
+		outputs, err := m.manageStorageClass(ctx, execution, input)
+		if err != nil {
+			return Result{}, err
+		}
+		provisionOutputs = outputs
 	case "gateway":
 		outputs, err := m.applyGateway(ctx, execution, input)
 		if err != nil {

@@ -19,6 +19,8 @@ Requirement：GOV-002、PREADY-002/003/007、PSHAPE-002、PUPG-006。
 名称不是认证。当前真实 HA/容量证据仍见 `docs/acceptance/registry.yaml` 和两个依赖
 change 的未完成演练；增加副本或 `controlPlaneDomains` 声明不构成已达生产目标。
 Startup 是未认证的稀疏初始组合，不是第五档，也不能自动冒充完整 Minimal。
+`Fused3` 是 LiteHA 的 3 台 control-plane+workload 融合拓扑变体，不是新的能力档位；
+未完成独立 3 AZ、节点故障和资源竞争验收前，保持 blocked/candidate。
 
 ## 不同维度分别保存
 

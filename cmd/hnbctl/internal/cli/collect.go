@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -18,11 +21,15 @@ import (
 func runCollect(_ context.Context, env *Env, args []string) Result {
 	fs := flag.NewFlagSet("collect", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var runDir, output, reasonCodes, remediationRef string
+	var runDir, output, reasonCodes, remediationRef, consoleURL, consoleTokenFile string
+	var consoleTimeout time.Duration
 	fs.StringVar(&runDir, "run-dir", "", "private install run directory")
 	fs.StringVar(&output, "output", "", "output archive path (exclusive create, 0600)")
 	fs.StringVar(&reasonCodes, "reason-codes", "", "comma-separated reason codes to include")
 	fs.StringVar(&remediationRef, "remediation-ref", "", "runbook reference for the failure")
+	fs.StringVar(&consoleURL, "console-url", "", "console API HTTPS origin for tenant diagnostics facts")
+	fs.StringVar(&consoleTokenFile, "console-token-file", "", "private file holding the console bearer token")
+	fs.DurationVar(&consoleTimeout, "console-timeout", 10*time.Second, "console diagnostics request timeout")
 	if err := fs.Parse(args); err != nil {
 		return fail(ReasonInvalidConfig, err.Error())
 	}
@@ -34,6 +41,9 @@ func runCollect(_ context.Context, env *Env, args []string) Result {
 	}
 	if strings.TrimSpace(output) == "" {
 		return fail(ReasonInvalidConfig, "--output must name a file")
+	}
+	if (consoleURL == "") != (consoleTokenFile == "") {
+		return fail(ReasonInvalidConfig, "--console-url and --console-token-file must be supplied together")
 	}
 
 	bundleID, err := newBundleID()
@@ -92,6 +102,16 @@ func runCollect(_ context.Context, env *Env, args []string) Result {
 		return fail(ReasonOutputFailed, err.Error())
 	}
 
+	if consoleURL != "" {
+		facts, err := fetchDiagnosticsFacts(consoleURL, consoleTokenFile, consoleTimeout)
+		if err != nil {
+			return fail(ReasonOutputFailed, err.Error())
+		}
+		if err := collector.AddJSON("diagnostics/platform-facts.json", facts); err != nil {
+			return fail(ReasonOutputFailed, err.Error())
+		}
+	}
+
 	if err := collector.WriteArchiveFile(output); err != nil {
 		return fail(ReasonOutputFailed, err.Error())
 	}
@@ -100,6 +120,49 @@ func runCollect(_ context.Context, env *Env, args []string) Result {
 		identity.BundleID, identity.ContentDigest, identity.CollectedAt.Format(time.RFC3339),
 		identity.Redacted, len(identity.EntryPaths))
 	return success("")
+}
+
+func fetchDiagnosticsFacts(baseURL, tokenFile string, timeout time.Duration) (json.RawMessage, error) {
+	if !strings.HasPrefix(baseURL, "https://") {
+		return nil, fmt.Errorf("--console-url must be an HTTPS origin")
+	}
+	info, err := os.Stat(tokenFile)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return nil, fmt.Errorf("console token file must be a private regular file (0600)")
+	}
+	token, err := os.ReadFile(tokenFile)
+	if err != nil || strings.TrimSpace(string(token)) == "" {
+		return nil, fmt.Errorf("console token file is unavailable")
+	}
+	client := &http.Client{Timeout: timeout}
+	if platformClientOverride != nil {
+		client = platformClientOverride
+	}
+	request, err := http.NewRequest(http.MethodGet, strings.TrimSuffix(baseURL, "/")+"/api/v1/diagnostics/summary", nil)
+	if err != nil {
+		return nil, fmt.Errorf("console diagnostics request is invalid")
+	}
+	request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	request.Header.Set("Accept", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("console diagnostics request failed")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("console diagnostics returned HTTP %d", response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("console diagnostics body is unreadable")
+	}
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil || len(envelope.Data) == 0 {
+		return nil, fmt.Errorf("console diagnostics response is invalid")
+	}
+	return envelope.Data, nil
 }
 
 func newBundleID() (string, error) {

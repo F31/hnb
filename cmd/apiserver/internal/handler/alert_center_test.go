@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +15,10 @@ import (
 
 var errAlertNotFound = errors.New("alert not found")
 
-type fakeAlertCenterStore struct{ events map[string]alert.AlertEvent }
+type fakeAlertCenterStore struct {
+	events     map[string]alert.AlertEvent
+	deliveries []alert.AlertDelivery
+}
 
 func (f *fakeAlertCenterStore) ListEvents(severity alert.Severity, status alert.Status, limit int) ([]alert.AlertEvent, error) {
 	result := []alert.AlertEvent{}
@@ -48,6 +52,41 @@ func (f *fakeAlertCenterStore) SilenceEvent(ctx context.Context, tenantID, alert
 	event.Status = alert.StatusSilenced
 	f.events[alertID] = event
 	return nil
+}
+
+func (f *fakeAlertCenterStore) ListAlertDeliveries(ctx context.Context, tenantID, alertID string) ([]alert.AlertDelivery, error) {
+	event, ok := f.events[alertID]
+	if !ok || event.Labels["tenant_id"] != tenantID {
+		return nil, errAlertNotFound
+	}
+	return f.deliveries, nil
+}
+
+func TestAlertCenterDeliveriesCheckTenant(t *testing.T) {
+	store := &fakeAlertCenterStore{
+		events: map[string]alert.AlertEvent{
+			"alert-a": {ID: "alert-a", Labels: map[string]string{"tenant_id": "tenant-a"}},
+			"alert-b": {ID: "alert-b", Labels: map[string]string{"tenant_id": "tenant-b"}},
+		},
+		deliveries: []alert.AlertDelivery{{ID: "delivery-a", ChannelType: "email", State: "delivered", AttemptCount: 1}},
+	}
+	actor := iam.TrustedContext{SubjectID: "subject-a", TenantID: "tenant-a"}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/alerts/alert-a/deliveries", nil)
+	req.SetPathValue("id", "alert-a")
+	req = req.WithContext(iam.WithTrustedContext(req.Context(), actor))
+	rec := httptest.NewRecorder()
+	NewAlertCenterHandler(store).Deliveries(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"channelType":"email"`) {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/alerts/alert-b/deliveries", nil)
+	req.SetPathValue("id", "alert-b")
+	req = req.WithContext(iam.WithTrustedContext(req.Context(), actor))
+	rec = httptest.NewRecorder()
+	NewAlertCenterHandler(store).Deliveries(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant status=%d body=%s", rec.Code, rec.Body.String())
+	}
 }
 
 func TestAlertCenterAcknowledgeChecksTenant(t *testing.T) {

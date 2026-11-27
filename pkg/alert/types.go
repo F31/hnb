@@ -1,6 +1,9 @@
 package alert
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 type Severity string
 
@@ -57,6 +60,7 @@ type AlertEvent struct {
 	ResolvedAt     *time.Time        `json:"resolved_at,omitempty"`
 	AcknowledgedBy string            `json:"acknowledged_by,omitempty"`
 	AssigneeID     string            `json:"assignee_id,omitempty"`
+	Fingerprint    string            `json:"fingerprint,omitempty"`
 	ResourceRef    string            `json:"resource_ref,omitempty"`
 	OperationID    string            `json:"operation_id,omitempty"`
 	RunbookRef     string            `json:"runbook_ref,omitempty"`
@@ -98,6 +102,8 @@ type AlertStore interface {
 
 	CreateEvent(event *AlertEvent) error
 	UpsertEvent(tenantID, fingerprint string, event *AlertEvent) error
+	UpsertSourceEvent(ctx context.Context, tenantID, source, fingerprint string, event *AlertEvent) error
+	ListActiveSourceEvents(ctx context.Context, source string) ([]AlertEvent, error)
 	UpdateEvent(event *AlertEvent) error
 	GetEvent(id string) (*AlertEvent, error)
 	ListEvents(severity Severity, status Status, limit int) ([]AlertEvent, error)
@@ -135,4 +141,15 @@ var BuiltInRules = []AlertRule{
 		Labels:      map[string]string{"category": "provider"},
 		Annotations: map[string]string{"summary": "Provider {{.labels.provider}} health check failed"},
 	},
+}
+
+type AlertDelivery struct {
+	ID                string     `json:"id"`
+	ChannelType       string     `json:"channelType"`
+	DestinationMasked string     `json:"destinationMasked"`
+	State             string     `json:"state"`
+	AttemptCount      int        `json:"attemptCount"`
+	LastErrorClass    string     `json:"lastErrorClass,omitempty"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	DeliveredAt       *time.Time `json:"deliveredAt,omitempty"`
 }
