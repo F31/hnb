@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"log"
-	"net/http"
 	"os/signal"
 	"syscall"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/F31/hnb/cmd/extension-controller/internal/config"
-	"github.com/F31/hnb/cmd/extension-controller/internal/metrics"
 	"github.com/F31/hnb/cmd/extension-controller/internal/nats"
 	dbpkg "github.com/F31/hnb/pkg/db"
 	"github.com/F31/hnb/pkg/extension"
@@ -53,15 +51,7 @@ func main() {
 	extWorker := nats.NewWorker(extManager, nc, js)
 	extReconciler := extension.NewExtensionReconciler(extManager, extStore, time.Duration(cfg.ReconcileInterval)*time.Second)
 
-	metrics.Serve(cfg.ListenAddr)
-	healthServer := &http.Server{Addr: ":8081", ReadHeaderTimeout: 5 * time.Second,
-		Handler: dbpkg.WithHealth(http.NotFoundHandler(), db, nc.IsConnected)}
-	defer healthServer.Close()
-	go func() {
-		if err := healthServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("health server: %v", err)
-		}
-	}()
+	healthHandler := dbpkg.WithHealth(providerruntime.HealthMux(nil), db, nc.IsConnected)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -75,16 +65,10 @@ func main() {
 			return nil
 		}},
 		providerruntime.RoleFunc{RoleName: "extension-health", RunFunc: func(ctx context.Context) error {
-			go func() {
-				<-ctx.Done()
-				shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				_ = healthServer.Shutdown(shutdown)
-			}()
-			if err := healthServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				return err
-			}
-			return nil
+			return providerruntime.RunHTTPServer(ctx, "extension-health", ":8081", healthHandler)
+		}},
+		providerruntime.RoleFunc{RoleName: "extension-metrics", RunFunc: func(ctx context.Context) error {
+			return providerruntime.RunHTTPServer(ctx, "extension-metrics", cfg.ListenAddr, providerruntime.HealthMux(nil))
 		}},
 	}
 	log.Println("extension-controller starting")

@@ -57,6 +57,8 @@ units:
     chart: extension-controller
     binary: cmd/extension-controller
     status: active
+    runtime: provider-runtime
+    runtimeRoles: [worker, reconciler, health, metrics]
   - id: app-market
     kind: control-plane
     tier: T1
@@ -69,6 +71,8 @@ units:
     chart: plugin-worker
     binary: cmd/plugin-worker
     status: active
+    runtime: provider-runtime
+    runtimeRoles: [worker, metrics]
   - id: network-registry
     kind: control-plane
     tier: T1
@@ -87,12 +91,16 @@ units:
     chart: kubernetes-provider
     binary: cmd/kubernetes-provider
     status: active
+    runtime: provider-runtime
+    runtimeRoles: [http]
   - id: runtime-target-lifecycle-provider
     kind: provider
     tier: T0
     chart: runtime-target-lifecycle-provider
     binary: cmd/runtime-target-lifecycle-provider
     status: active
+    runtime: provider-runtime
+    runtimeRoles: [http]
   - id: hnb-core-provider
     kind: provider
     tier: T1
@@ -107,18 +115,24 @@ units:
     chart: karmada-provider
     binary: cmd/karmada-provider
     status: active
+    runtime: provider-runtime
+    runtimeRoles: [consumer, member-status]
   - id: edge-provider
     kind: provider
     tier: T2
     chart: edge-provider
     binary: cmd/edge-provider
     status: active
+    runtime: provider-runtime
+    runtimeRoles: [http]
   - id: gslb-controller
     kind: provider
     tier: T2
     chart: gslb-controller
     binary: cmd/gslb-controller
     status: active
+    runtime: provider-runtime
+    runtimeRoles: [consumer, reconciler, http, drill]
   - id: postgresql
     kind: infrastructure
     tier: T0
