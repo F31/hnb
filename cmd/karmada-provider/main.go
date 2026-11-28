@@ -19,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/F31/hnb/cmd/karmada-provider/internal/provider"
+	"github.com/F31/hnb/pkg/providerruntime"
 )
 
 const (
@@ -137,16 +138,8 @@ func main() {
 		log.Fatalf("jetstream: %v", err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigCh
-		log.Println("shutting down...")
-		cancel()
-	}()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
 	_, err = js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
 		Name:       "KARMADA",
@@ -173,41 +166,50 @@ func main() {
 		log.Fatalf("consumer: %v", err)
 	}
 
-	cc, err := cons.Consume(func(msg jetstream.Msg) {
-		var req StepRequest
-		if err := json.Unmarshal(msg.Data(), &req); err != nil {
-			log.Printf("bad message: %v", err)
-			msg.Nak()
-			return
-		}
+	consumerRole := providerruntime.RoleFunc{RoleName: "karmada-consumer", RunFunc: func(ctx context.Context) error {
+		cc, err := cons.Consume(func(msg jetstream.Msg) {
+			var req StepRequest
+			if err := json.Unmarshal(msg.Data(), &req); err != nil {
+				log.Printf("bad message: %v", err)
+				msg.Nak()
+				return
+			}
 
-		log.Printf("propagate: %s/%s to clusters labels=%v names=%v", req.Namespace, req.ResourceName, req.ClusterLabels, req.ClusterNames)
+			log.Printf("propagate: %s/%s to clusters labels=%v names=%v", req.Namespace, req.ResourceName, req.ClusterLabels, req.ClusterNames)
 
-		if err := prop.ApplyPropagationPolicyWithClusters(ctx, req.ResourceName, req.Namespace, req.ClusterLabels, req.ClusterNames, req.Placement); err != nil {
-			log.Printf("propagate error: %v", err)
-			msg.Nak()
-			return
-		}
+			if err := prop.ApplyPropagationPolicyWithClusters(ctx, req.ResourceName, req.Namespace, req.ClusterLabels, req.ClusterNames, req.Placement); err != nil {
+				log.Printf("propagate error: %v", err)
+				msg.Nak()
+				return
+			}
 
-		payload, _ := json.Marshal(map[string]any{
-			"operation_id":  req.OperationID,
-			"step_id":       req.StepID,
-			"status":        "succeeded",
-			"resource_name": req.ResourceName,
-			"namespace":     req.Namespace,
+			payload, _ := json.Marshal(map[string]any{
+				"operation_id":  req.OperationID,
+				"step_id":       req.StepID,
+				"status":        "succeeded",
+				"resource_name": req.ResourceName,
+				"namespace":     req.Namespace,
+			})
+			_, _ = js.Publish(ctx, "hnb.karmada.propagated", payload)
+			msg.Ack()
 		})
-		_, _ = js.Publish(ctx, "hnb.karmada.propagated", payload)
-		msg.Ack()
-	})
-	if err != nil {
-		log.Fatalf("consume: %v", err)
+		if err != nil {
+			return fmt.Errorf("consume: %w", err)
+		}
+		<-ctx.Done()
+		cc.Stop()
+		return nil
+	}}
+	memberRole := providerruntime.RoleFunc{RoleName: "karmada-member-status", RunFunc: func(ctx context.Context) error {
+		publishMemberStatus(ctx, js, prop, cfg.MemberStatusSubject, cfg.MemberStatusInterval)
+		return nil
+	}}
+
+	log.Printf("karmada-provider [%s] starting", cfg.WorkerID)
+	if err := providerruntime.RunRoles(ctx, consumerRole, memberRole); err != nil {
+		log.Fatalf("karmada role: %v", err)
 	}
-
-	go publishMemberStatus(ctx, js, prop, cfg.MemberStatusSubject, cfg.MemberStatusInterval)
-
-	log.Printf("karmada-provider [%s] started", cfg.WorkerID)
-	<-ctx.Done()
-	cc.Stop()
+	log.Println("karmada-provider stopped")
 }
 
 func publishMemberStatus(ctx context.Context, js jetstream.JetStream, prop *provider.Propagator, subject string, interval time.Duration) {

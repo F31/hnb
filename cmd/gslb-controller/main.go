@@ -28,6 +28,7 @@ import (
 	"github.com/F31/hnb/cmd/gslb-controller/internal/provider"
 	"github.com/F31/hnb/cmd/gslb-controller/internal/reconciler"
 	"github.com/F31/hnb/cmd/gslb-controller/internal/store"
+	"github.com/F31/hnb/pkg/providerruntime"
 )
 
 type Config struct {
@@ -187,16 +188,8 @@ func main() {
 	log.Printf("health sources: %v, merge policy: %s",
 		sourceNames(healthMgr.Sources()), cfg.MergePolicy)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigCh
-		log.Println("shutting down...")
-		cancel()
-	}()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
 	switchStore := store.NewSwitchRequestStore(db)
 	rec := reconciler.New(
@@ -223,20 +216,6 @@ func main() {
 	}
 	defer cleanupNATS()
 	gslbConsumer := consumer.New(js, switchStore, planExecutor)
-	go func() {
-		if err := gslbConsumer.Start(ctx); err != nil {
-			log.Printf("[gslb-consumer] stopped: %v", err)
-		}
-	}()
-
-	go rec.Start(ctx)
-
-	// GSLB 四期：定时自动演练（默认关闭）；只读演练，不落 DNS。
-	if cfg.AutoDrillInterval > 0 {
-		drillScheduler := drill.NewScheduler(switchStore, cfg.AutoDrillInterval)
-		log.Printf("auto-drill enabled: interval=%s", cfg.AutoDrillInterval)
-		go drillScheduler.Start(ctx)
-	}
 
 	mux := http.NewServeMux()
 
@@ -318,17 +297,40 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	go func() {
-		log.Printf("gslb-controller [%s] listening on %s", uuid.New().String()[:8], cfg.ListenAddr)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("serve: %v", err)
-		}
-	}()
-
-	<-ctx.Done()
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer shutdownCancel()
-	server.Shutdown(shutdownCtx)
+	roles := []providerruntime.Role{
+		providerruntime.RoleFunc{RoleName: "gslb-consumer", RunFunc: func(ctx context.Context) error {
+			return gslbConsumer.Start(ctx)
+		}},
+		providerruntime.RoleFunc{RoleName: "gslb-reconciler", RunFunc: func(ctx context.Context) error {
+			rec.Start(ctx)
+			return nil
+		}},
+		providerruntime.RoleFunc{RoleName: "gslb-http", RunFunc: func(ctx context.Context) error {
+			go func() {
+				<-ctx.Done()
+				shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer shutdownCancel()
+				_ = server.Shutdown(shutdownCtx)
+			}()
+			log.Printf("gslb-controller [%s] listening on %s", uuid.New().String()[:8], cfg.ListenAddr)
+			if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				return err
+			}
+			return nil
+		}},
+	}
+	if cfg.AutoDrillInterval > 0 {
+		drillScheduler := drill.NewScheduler(switchStore, cfg.AutoDrillInterval)
+		log.Printf("auto-drill enabled: interval=%s", cfg.AutoDrillInterval)
+		roles = append(roles, providerruntime.RoleFunc{RoleName: "gslb-drill", RunFunc: func(ctx context.Context) error {
+			drillScheduler.Start(ctx)
+			return nil
+		}})
+	}
+	if err := providerruntime.RunRoles(ctx, roles...); err != nil {
+		log.Fatalf("gslb role: %v", err)
+	}
+	log.Println("gslb-controller stopped")
 }
 
 func sourceNames(sources []healthsource.HealthSource) []string {
