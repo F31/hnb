@@ -349,3 +349,16 @@ class ProfileTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_ha_profiles_emit_pdbs_for_replicated_components(self):
+        ha = self.render(["minimal", "lite-ha"])
+        self.assertEqual(ha.returncode, 0, ha.stderr)
+        docs = list(yaml.safe_load_all(ha.stdout))
+        pdbs = {d["metadata"]["name"]: d for d in docs if d and d["kind"] == "PodDisruptionBudget"}
+        for name in ("apiserver", "platform-api", "operation-worker", "tunnel-server", "cluster-router", "portal"):
+            self.assertIn(name, pdbs)
+            self.assertEqual(pdbs[name]["spec"]["maxUnavailable"], 1)
+            self.assertEqual(pdbs[name]["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"], name)
+        minimal = self.render(["minimal"])
+        self.assertEqual(minimal.returncode, 0, minimal.stderr)
+        self.assertFalse(any(d and d["kind"] == "PodDisruptionBudget" for d in yaml.safe_load_all(minimal.stdout)))

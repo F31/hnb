@@ -1,0 +1,22 @@
+{{- if .Values.availability.enabled }}
+{{- $components := list "apiserver" "platform-api" "operation-worker" "portal" "tunnel-server" "cluster-router" "app-market" "plugin-worker" "network-registry" "hnb-core-provider" "runtime-target-lifecycle-provider" "kubernetes-provider" "edge-provider" "karmada-provider" "gslb-controller" "extension-controller" "alert-manager" "rbac-syncer" "cluster-agent" }}
+{{- range $name := $components }}
+{{- $component := index $.Values $name | default dict }}
+{{- $replicas := int ($component.replicaCount | default 1) }}
+{{- if ge $replicas 2 }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+---
+{{- end }}
+{{- end }}
+{{- end }}

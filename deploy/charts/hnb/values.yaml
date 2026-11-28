@@ -1,3 +1,8 @@
+availability:
+  # Emit PodDisruptionBudgets for replicated T0/T1 components. Singletons are
+  # skipped so a maintenance drain is not blocked by a one-replica PDB.
+  enabled: true
+
 global:
   # startup is an opt-in initial composition, not complete Minimal acceptance.
   deploymentStage: full

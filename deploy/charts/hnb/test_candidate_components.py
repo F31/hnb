@@ -511,7 +511,7 @@ class WholeChartDigestTests(unittest.TestCase):
             {"ingress": {"enabled": True, "host": "portal.hnb.test",
                          "tlsSecret": "fixture-tls", "className": "nginx"}})).stdout))
         kinds = {d["kind"] for d in docs if d and d["metadata"]["name"] == "portal"}
-        self.assertEqual(kinds, {"Deployment", "Service", "Ingress"})
+        self.assertEqual(kinds, {"Deployment", "Service", "Ingress", "PodDisruptionBudget"})
         ingress = next(d for d in docs if d and d["kind"] == "Ingress")
         self.assertEqual(ingress["spec"]["rules"][0]["host"], "portal.hnb.test")
         self.assertEqual(ingress["spec"]["tls"][0]["secretName"], "fixture-tls")
