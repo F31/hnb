@@ -13,7 +13,6 @@ import (
 	"time"
 
 	gnats "github.com/nats-io/nats.go"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -23,6 +22,7 @@ import (
 	"github.com/F31/hnb/pkg/kms"
 	"github.com/F31/hnb/pkg/messaging"
 	"github.com/F31/hnb/pkg/network"
+	"github.com/F31/hnb/pkg/providerruntime"
 	"github.com/F31/hnb/pkg/storage/retained"
 	_ "github.com/lib/pq"
 )
@@ -159,7 +159,7 @@ func startStorage(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	authenticator, err := loadServiceAuthenticator(providerID)
+	authenticator, err := providerruntime.LoadServiceAuthenticatorFromEnv(providerID)
 	if err != nil {
 		return err
 	}
@@ -181,19 +181,11 @@ func startStorage(ctx context.Context) error {
 }
 
 func startMetrics(ctx context.Context, roles map[string]bool) {
-	mux := http.NewServeMux()
-	mux.Handle("/metrics", promhttp.Handler())
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
-	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
+	mux := providerruntime.HealthMux(func() error {
 		if len(roles) == 0 {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
+			return errors.New("no roles enabled")
 		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ready"))
+		return nil
 	})
 	server := &http.Server{Addr: getEnv("METRICS_LISTEN_ADDRESS", ":8080"), Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
@@ -230,39 +222,6 @@ func roleNames(roles map[string]bool) []string {
 		names = append(names, name)
 	}
 	return names
-}
-
-func loadServiceAuthenticator(expectedAudience string) (*iam.ServiceAuthenticator, error) {
-	issuer := os.Getenv("API_TOKEN_ISSUER")
-	audience := os.Getenv("API_TOKEN_AUDIENCE")
-	if issuer == "" || audience != expectedAudience {
-		return nil, errors.New("API_TOKEN_ISSUER and the exact provider API_TOKEN_AUDIENCE are required")
-	}
-	manifestPath := os.Getenv("API_TOKEN_KEY_MANIFEST_FILE")
-	if manifestPath == "" {
-		return nil, errors.New("API_TOKEN_KEY_MANIFEST_FILE is required")
-	}
-	interval, err := iam.ParseKeyReloadInterval(getEnv("API_TOKEN_KEY_RELOAD_INTERVAL", "5s"))
-	if err != nil {
-		return nil, err
-	}
-	keys, err := iam.LoadReloadingKeySet(context.Background(), iam.ReloadingKeySetConfig{
-		ManifestPath: manifestPath, Issuer: issuer,
-		OnSuccess: func(stats iam.KeyReloadStats) {
-			log.Printf("identity key manifest generation %d loaded", stats.Generation)
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err := keys.StartPolling(context.Background(), interval, func(err error) { log.Printf("identity key manifest reload failed: %v", err) }); err != nil {
-		return nil, err
-	}
-	verifier, err := iam.NewTokenVerifier(iam.TokenManagerConfig{Issuer: issuer, Audience: audience, AccessTTL: iam.MaxAccessTokenTTL}, keys)
-	if err != nil {
-		return nil, err
-	}
-	return iam.NewServiceAuthenticator(verifier)
 }
 
 func getEnv(key, fallback string) string {

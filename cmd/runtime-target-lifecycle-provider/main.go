@@ -13,6 +13,7 @@ import (
 
 	"github.com/F31/hnb/pkg/iam"
 	"github.com/F31/hnb/pkg/kms"
+	"github.com/F31/hnb/pkg/providerruntime"
 	_ "github.com/lib/pq"
 
 	"github.com/F31/hnb/cmd/runtime-target-lifecycle-provider/internal/provider"
@@ -62,7 +63,7 @@ func main() {
 	addr := getEnv("LISTEN_ADDRESS", ":18082")
 	// Only /healthz is unauthenticated; every execution request must carry a
 	// platform service token for this exact audience.
-	authenticator, err := loadServiceAuthenticator(provider.Audience)
+	authenticator, err := providerruntime.LoadServiceAuthenticatorFromEnv(provider.Audience)
 	if err != nil {
 		log.Fatalf("service identity: %v", err)
 	}
@@ -116,6 +117,11 @@ func getEnv(key, fallback string) string {
 	}
 	return fallback
 }
+
+// loadServiceAuthenticator builds the platform service-identity verifier for the
+// step execution endpoint. The lifecycle provider provisions real clusters, so an
+// unauthenticated caller must never reach it; the pattern mirrors
+// cmd/kubernetes-provider so every HNB provider enforces the same contract.
 
 // loadServiceAuthenticator builds the platform service-identity verifier for the
 // step execution endpoint. The lifecycle provider provisions real clusters, so an

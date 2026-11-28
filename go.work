@@ -37,6 +37,7 @@ use (
 	pkg/messaging
 	pkg/network
 	pkg/observability
+	pkg/providerruntime
 	pkg/provision
 	pkg/router
 	pkg/storage
