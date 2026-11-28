@@ -9,12 +9,13 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/F31/hnb/pkg/providerruntime"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
 
-const ContractVersion = "2.0.0"
+const ContractVersion = providerruntime.ContractVersion
 const ExecuteBodyLimit = 64 << 10
 
 type Config struct {
@@ -95,20 +96,7 @@ type executeRequest struct {
 	Execution     execution `json:"execution"`
 }
 
-type executeResponse struct {
-	SchemaVersion           string            `json:"schemaVersion"`
-	Status                  string            `json:"status"`
-	ExecutionAttemptID      string            `json:"executionAttemptId"`
-	IdempotencyKey          string            `json:"idempotencyKey"`
-	FencingGeneration       string            `json:"fencingGeneration"`
-	ProviderVersion         string            `json:"providerVersion"`
-	ProviderDigest          string            `json:"providerDigest"`
-	ProviderProtocolVersion string            `json:"providerProtocolVersion"`
-	Outputs                 map[string]string `json:"outputs,omitempty"`
-	Error                   string            `json:"error,omitempty"`
-	ErrorCode               string            `json:"errorCode,omitempty"`
-	Retryable               *bool             `json:"retryable,omitempty"`
-}
+type executeResponse = providerruntime.ExecuteResponse
 
 func (e *Executor) Execute(ctx context.Context, stepID, operationID, idempotencyKey string, generation int64, input WorkflowInput) (Result, error) {
 	if err := validateInput(e.config, input, idempotencyKey, generation); err != nil {
@@ -174,7 +162,7 @@ func validateInput(config Config, input WorkflowInput, idempotencyKey string, ge
 func (e *Executor) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "providerId": e.config.ProviderID, "contractVersion": ContractVersion})
+		providerruntime.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok", "providerId": e.config.ProviderID, "contractVersion": ContractVersion})
 	})
 	mux.HandleFunc("POST /v2/steps:execute", e.handleExecute)
 	return mux
@@ -220,7 +208,7 @@ func (e *Executor) handleExecute(w http.ResponseWriter, r *http.Request) {
 		"fencingGeneration": strconv.FormatInt(result.FencingGeneration, 10), "recordedAt": result.RecordedAt,
 		"dataRetained": "true", "result": string(payload),
 	}
-	writeJSON(w, http.StatusOK, executeResponse{SchemaVersion: ContractVersion, Status: "succeeded",
+	providerruntime.WriteJSON(w, http.StatusOK, executeResponse{SchemaVersion: ContractVersion, Status: "succeeded",
 		ExecutionAttemptID: request.Execution.ExecutionAttemptID, IdempotencyKey: request.Execution.IdempotencyKey,
 		FencingGeneration: request.Execution.FencingGeneration, ProviderVersion: request.Execution.ProviderVersion,
 		ProviderDigest: request.Execution.ProviderDigest, ProviderProtocolVersion: request.Execution.ProtocolVersion,
@@ -228,12 +216,11 @@ func (e *Executor) handleExecute(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeFailure(w http.ResponseWriter, status int, execution execution, message string) {
-	retryable := status >= 500
-	writeJSON(w, status, executeResponse{SchemaVersion: ContractVersion, Status: "failed",
+	providerruntime.WriteExecuteFailure(w, status, providerruntime.ExecuteResponse{
 		ExecutionAttemptID: execution.ExecutionAttemptID, IdempotencyKey: execution.IdempotencyKey,
 		FencingGeneration: execution.FencingGeneration, ProviderVersion: execution.ProviderVersion,
 		ProviderDigest: execution.ProviderDigest, ProviderProtocolVersion: execution.ProtocolVersion,
-		Error: message, ErrorCode: errorCode(status), Retryable: &retryable})
+	}, message, errorCode(status))
 }
 
 func errorCode(status int) string {
@@ -255,11 +242,5 @@ type StatusError struct {
 }
 
 func (e *StatusError) Error() string { return e.Message }
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
 
 func bytesReader(data json.RawMessage) *bytes.Reader { return bytes.NewReader(data) }

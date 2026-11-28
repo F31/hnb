@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/F31/hnb/cmd/kubernetes-provider/internal/provider"
 	"github.com/F31/hnb/pkg/iam"
+	"github.com/F31/hnb/pkg/providerruntime"
 )
 
 func main() {
@@ -59,7 +59,7 @@ func main() {
 		return executor, err
 	}
 
-	authenticator, err := loadServiceAuthenticator("hnb-kubernetes-provider")
+	authenticator, err := providerruntime.LoadServiceAuthenticatorFromEnv("hnb-kubernetes-provider")
 	if err != nil {
 		log.Fatalf("service identity: %v", err)
 	}
@@ -91,36 +91,6 @@ func newExecutor(restConfig *rest.Config, cfg provider.Config) (*provider.Execut
 		return nil, nil, err
 	}
 	return provider.NewExecutorWithDynamic(client, dynClient, cfg.AllowedNamespaces, cfg.MaxReplicas), client, nil
-}
-
-func loadServiceAuthenticator(expectedAudience string) (*iam.ServiceAuthenticator, error) {
-	issuer := os.Getenv("API_TOKEN_ISSUER")
-	audience := os.Getenv("API_TOKEN_AUDIENCE")
-	if issuer == "" || audience != expectedAudience {
-		return nil, errors.New("API_TOKEN_ISSUER and the exact provider API_TOKEN_AUDIENCE are required")
-	}
-	manifestPath := os.Getenv("API_TOKEN_KEY_MANIFEST_FILE")
-	if manifestPath == "" {
-		return nil, errors.New("API_TOKEN_KEY_MANIFEST_FILE is required")
-	}
-	interval, err := iam.ParseKeyReloadInterval(envOrDefault("API_TOKEN_KEY_RELOAD_INTERVAL", "5s"))
-	if err != nil {
-		return nil, err
-	}
-	keys, err := iam.LoadReloadingKeySet(context.Background(), iam.ReloadingKeySetConfig{ManifestPath: manifestPath, Issuer: issuer, OnSuccess: func(stats iam.KeyReloadStats) {
-		log.Printf("identity key manifest generation %d loaded", stats.Generation)
-	}})
-	if err != nil {
-		return nil, err
-	}
-	if err := keys.StartPolling(context.Background(), interval, func(err error) { log.Printf("identity key manifest reload failed: %v", err) }); err != nil {
-		return nil, err
-	}
-	verifier, err := iam.NewTokenVerifier(iam.TokenManagerConfig{Issuer: issuer, Audience: audience, AccessTTL: iam.MaxAccessTokenTTL}, keys)
-	if err != nil {
-		return nil, err
-	}
-	return iam.NewServiceAuthenticator(verifier)
 }
 
 func getBoolEnv(key string, fallback bool) bool {
@@ -160,4 +130,8 @@ func kubernetesConfig(path string) (*rest.Config, error) {
 		return rest.InClusterConfig()
 	}
 	return clientcmd.BuildConfigFromFlags("", clientcmd.RecommendedHomeFile)
+}
+
+func loadServiceAuthenticator(expectedAudience string) (*iam.ServiceAuthenticator, error) {
+	return providerruntime.LoadServiceAuthenticatorFromEnv(expectedAudience)
 }
