@@ -3,10 +3,8 @@ package main
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -20,6 +18,7 @@ import (
 	dbpkg "github.com/F31/hnb/pkg/db"
 	"github.com/F31/hnb/pkg/extension"
 	"github.com/F31/hnb/pkg/messaging"
+	"github.com/F31/hnb/pkg/providerruntime"
 )
 
 func main() {
@@ -64,27 +63,33 @@ func main() {
 		}
 	}()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-
-	go func() {
-		<-sigCh
-		fmt.Println()
-		log.Println("shutting down...")
-		cancel()
-	}()
-
+	roles := []providerruntime.Role{
+		providerruntime.RoleFunc{RoleName: "extension-worker", RunFunc: func(ctx context.Context) error {
+			return extWorker.Start(ctx)
+		}},
+		providerruntime.RoleFunc{RoleName: "extension-reconciler", RunFunc: func(ctx context.Context) error {
+			extReconciler.Start(ctx)
+			return nil
+		}},
+		providerruntime.RoleFunc{RoleName: "extension-health", RunFunc: func(ctx context.Context) error {
+			go func() {
+				<-ctx.Done()
+				shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = healthServer.Shutdown(shutdown)
+			}()
+			if err := healthServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				return err
+			}
+			return nil
+		}},
+	}
 	log.Println("extension-controller starting")
-	errCh := make(chan error, 2)
-	go func() { errCh <- extWorker.Start(ctx) }()
-	go func() { extReconciler.Start(ctx) }()
-	if err := <-errCh; err != nil {
-		cancel()
+	if err := providerruntime.RunRoles(ctx, roles...); err != nil {
 		log.Fatalf("extension-controller failed: %v", err)
 	}
-	cancel()
 	log.Println("extension-controller stopped")
 }

@@ -3,6 +3,7 @@ module github.com/F31/hnb/cmd/plugin-worker
 go 1.24.0
 
 require (
+	github.com/F31/hnb/pkg/providerruntime v0.0.0
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/F31/hnb/pkg/kms v0.0.0-00010101000000-000000000000
 	github.com/F31/hnb/pkg/messaging v0.0.0-00010101000000-000000000000
@@ -67,3 +68,5 @@ require (
 replace github.com/F31/hnb/pkg/kms => ../../pkg/kms
 
 replace github.com/F31/hnb/pkg/messaging => ../../pkg/messaging
+
+replace github.com/F31/hnb/pkg/providerruntime => ../../pkg/providerruntime
