@@ -1,0 +1,19 @@
+{{- if .Values.global.scheduling.createPriorityClasses }}
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: hnb-platform-critical
+value: 1000000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: HNB T0 control-plane components
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: hnb-platform-standard
+value: 100000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: HNB T1 control-plane and provider components
+{{- end }}

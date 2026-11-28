@@ -716,3 +716,17 @@ class CandidateChartTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+    def test_replicated_components_have_scheduling_constraints(self):
+        result = self.render_all()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        docs = list(yaml.safe_load_all(result.stdout))
+        priorities = {d["metadata"]["name"]: d for d in docs if d and d.get("kind") == "PriorityClass"}
+        self.assertIn("hnb-platform-critical", priorities)
+        self.assertIn("hnb-platform-standard", priorities)
+        for name in ("apiserver", "platform-api", "operation-worker", "portal", "tunnel-server", "cluster-router"):
+            deployment = next(d for d in docs if d and d.get("kind") == "Deployment" and d["metadata"]["name"] == name)
+            spec = deployment["spec"]["template"]["spec"]
+            self.assertIn(spec["priorityClassName"], priorities)
+            self.assertEqual(spec["topologySpreadConstraints"][0]["topologyKey"], "kubernetes.io/hostname")
+            self.assertEqual(spec["topologySpreadConstraints"][0]["labelSelector"]["matchLabels"]["app.kubernetes.io/name"], name)

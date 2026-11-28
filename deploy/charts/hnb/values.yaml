@@ -15,6 +15,14 @@ global:
   # secret in every installation, and would end up in release values metadata.
   existingSecretName: ""
   imagePullPolicy: IfNotPresent
+  scheduling:
+    enabled: true
+    createPriorityClasses: true
+    priorityClassCritical: hnb-platform-critical
+    priorityClassStandard: hnb-platform-standard
+    maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
   # backings selects the data-plane backing: bundled (single-instance PostgreSQL
   # and file JetStream, the Minimal default), in-cluster-ha (control-node
   # replicated PostgreSQL via CloudNativePG plus a 3-node JetStream cluster) or

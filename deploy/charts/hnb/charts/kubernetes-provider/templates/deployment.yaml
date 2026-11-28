@@ -26,6 +26,18 @@ spec:
         runAsGroup: {{ .Values.runAsUser | default 65532 }}
         fsGroup: {{ .Values.runAsUser | default 65532 }}
         fsGroupChangePolicy: OnRootMismatch
+      {{- $scheduling := (default dict .Values.global).scheduling | default dict }}
+      {{- if $scheduling.enabled }}
+      {{- $critical := list "apiserver" "platform-api" "operation-worker" "tunnel-server" "cluster-router" "hnb-core-provider" "alert-manager" }}
+      priorityClassName: {{ if has .Chart.Name $critical }}{{ $scheduling.priorityClassCritical | default "hnb-platform-critical" }}{{ else }}{{ $scheduling.priorityClassStandard | default "hnb-platform-standard" }}{{ end }}
+      topologySpreadConstraints:
+        - maxSkew: {{ $scheduling.maxSkew | default 1 }}
+          topologyKey: {{ $scheduling.topologyKey | default "kubernetes.io/hostname" }}
+          whenUnsatisfiable: {{ $scheduling.whenUnsatisfiable | default "ScheduleAnyway" }}
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Chart.Name }}
+      {{- end }}
       containers:
         - name: {{ .Chart.Name }}
           image: {{ include "hnb.image" . }}
