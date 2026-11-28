@@ -71,24 +71,24 @@ func (w *Worker) Start(ctx context.Context) error {
 	log.Printf("[%s] starting network provider on %s", w.workerID, w.subject)
 
 	_, err := w.js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
-		Name:        "NETWORK",
-		Subjects:    []string{"hnb.network.>"},
-		Storage:     jetstream.FileStorage,
-		MaxMsgs:     10000,
-		Discard:     jetstream.DiscardNew,
-		MaxAge:      72 * time.Hour,
-		Duplicates:  5 * time.Minute,
+		Name:       "NETWORK",
+		Subjects:   []string{"hnb.network.>"},
+		Storage:    jetstream.FileStorage,
+		MaxMsgs:    10000,
+		Discard:    jetstream.DiscardNew,
+		MaxAge:     72 * time.Hour,
+		Duplicates: 5 * time.Minute,
 	})
 	if err != nil {
 		return fmt.Errorf("stream: %w", err)
 	}
 
 	cons, err := w.js.CreateOrUpdateConsumer(ctx, "NETWORK", jetstream.ConsumerConfig{
-		Name:         fmt.Sprintf("network-worker-%s", w.workerID),
-		Durable:      fmt.Sprintf("network-worker-%s", w.workerID),
-		AckPolicy:    jetstream.AckExplicitPolicy,
-		MaxDeliver:   3,
-		BackOff:      []time.Duration{5 * time.Second, 30 * time.Second, 5 * time.Minute},
+		Name:          "network-worker",
+		Durable:       "network-worker",
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		MaxDeliver:    3,
+		BackOff:       []time.Duration{5 * time.Second, 30 * time.Second, 5 * time.Minute},
 		FilterSubject: w.subject,
 	})
 	if err != nil {
