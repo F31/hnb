@@ -49,8 +49,7 @@ requests/limits 为**单个主容器**；`—` 表示该组合不启用。副本
 | [alert-manager](../../deploy/charts/hnb/charts/alert-manager/values.yaml) | 1 | — | 1 | — | 50 / 64 | 100 / 128 | — |
 | [apiserver](../../deploy/charts/hnb/charts/apiserver/values.yaml) | 1 | 2 | 1 | 1 | 125 / 256 | 400 / 512 | — |
 | [app-market](../../deploy/charts/hnb/charts/app-market/values.yaml) | 1 | 1 | 1 | 1 | 100 / 128 | 250 / 256 | — |
-| [calico-provider](../../deploy/charts/hnb/charts/calico-provider/values.yaml) | 1 | — | — | — | 200 / 256 | 500 / 512 | — |
-| [cilium-provider](../../deploy/charts/hnb/charts/cilium-provider/values.yaml) | 1 | — | 1 | — | 50 / 64 | 100 / 128 | — |
+| [network-provider](../../deploy/charts/hnb/charts/network-provider/values.yaml) | 1 | — | 1 | — | 75 / 96 | 500 / 512 | cilium/calico/kube-ovn drivers |
 | [cluster-agent](../../deploy/charts/hnb/charts/cluster-agent/values.yaml) | 1 | — | 1 | — | 50 / 64 | 100 / 128 | — |
 | [cluster-router](../../deploy/charts/hnb/charts/cluster-router/values.yaml) | 2 | 2 | 1 | 1 | 100 / 128 | 250 / 256 | — |
 | [edge-provider](../../deploy/charts/hnb/charts/edge-provider/values.yaml) | 1 | — | — | — | 200 / 256 | 500 / 512 | — |
@@ -58,7 +57,6 @@ requests/limits 为**单个主容器**；`—` 表示该组合不启用。副本
 | [gateway-provider](../../deploy/charts/hnb/charts/gateway-provider/values.yaml) | 1 | 1 | 1 | — | 100 / 128 | 250 / 256 | — |
 | [gslb-controller](../../deploy/charts/hnb/charts/gslb-controller/values.yaml) | 1 | — | — | — | 200 / 256 | 500 / 512 | — |
 | [karmada-provider](../../deploy/charts/hnb/charts/karmada-provider/values.yaml) | 1 | — | — | — | 200 / 256 | 500 / 512 | — |
-| [kube-ovn-provider](../../deploy/charts/hnb/charts/kube-ovn-provider/values.yaml) | 1 | — | — | — | 200 / 256 | 500 / 512 | — |
 | [kubernetes-provider](../../deploy/charts/hnb/charts/kubernetes-provider/values.yaml) | 1 | 1 | 1 | — | 100 / 128 | 250 / 256 | — |
 | [nats](../../deploy/charts/hnb/charts/nats/values.yaml) | 固定1 | 1 | 1 | 1 | 50 / 128 | 250 / 256 | 10 |
 | [network-provider](../../deploy/charts/hnb/charts/network-provider/values.yaml) | 1 | — | — | — | 200 / 256 | 500 / 512 | — |
@@ -126,13 +124,13 @@ Startup 减少的 9 个组件可以分组核算，收益不可重复相加：
 | 按需组 | 组件 | 启用新增 requests |
 |---|---|---:|
 | runtime | runtime-target-lifecycle-provider、kubernetes-provider | 200m / 256Mi |
-| network | network-registry、cilium-provider、gateway-provider | 200m / 256Mi |
+| network | network-registry、network-provider、gateway-provider | 250m / 288Mi |
 | agent | cluster-agent、rbac-syncer | 100m / 128Mi |
 | alerts | alert-manager | 50m / 64Mi |
 | plugins | plugin-worker | 100m / 128Mi |
 | 合计 | 9 个组件 | **650m / 832Mi** |
 
-按需组不等于业务链已经闭合；部署前还要按具体操作核对依赖。`cilium-provider`
+按需组不等于业务链已经闭合；部署前还要按具体操作核对依赖。`network-provider`
 是 HNB 能力服务，与 Kubernetes 底层 Cilium CNI 不是同一个工作负载。
 
 ### P1：保留业务语义的资源调优候选

@@ -3,7 +3,7 @@ GOBIN    := $(shell go env GOPATH)/bin
 
 .PHONY: all build test lint vet docker clean
 .PHONY: $(MODULES:%=build-%) $(MODULES:%=test-%) $(MODULES:%=lint-%) $(MODULES:%=vet-%) $(MODULES:%=docker-%)
-.PHONY: pkgs staging integration-test contracts\:test contracts\:check production-preflight production-airgap-bundle production-release-hygiene production-deb-closure production-closure-check production-image-sboms production-reference-check
+.PHONY: pkgs staging integration-test contracts\:test contracts\:check unit-check production-preflight production-airgap-bundle production-release-hygiene production-deb-closure production-closure-check production-image-sboms production-reference-check
 
 all: build test lint
 
@@ -72,6 +72,9 @@ contracts\:test:
 
 contracts\:check:
 	npm run contracts:check
+
+unit-check:
+	python3 scripts/validate-component-units.py
 
 # ---- helm ----
 

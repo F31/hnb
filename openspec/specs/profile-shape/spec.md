@@ -14,7 +14,7 @@ HNB SHALL 将每个部署形态表达为能力向量 `ProfileSpec`，包含 `cap
 - **GIVEN** 一组形态 overlay 文件作为单一事实源
 - **WHEN** 为形态 Minimal 构造 `ProfileSpec`
 - **THEN** 其组件集合与副本数与 `minimal.yaml` 一致
-- **AND** 携带 T0/T1 组件（含 alert-manager、cluster-agent、network-registry、cilium-provider）
+- **AND** 携带 T0/T1 组件（含 alert-manager、cluster-agent、network-registry、network-provider）
 
 #### Scenario: 未知组件被拒绝
 - **GIVEN** 目标形态向量包含 overlay 未定义的组件标识

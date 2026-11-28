@@ -60,9 +60,6 @@ data:
         { user: "apiserver", permissions: { publish: ["$JS.API.>", "$KV.HNB_LEADER.>"], subscribe: ["_INBOX.>", "$KV.HNB_LEADER.>"] } }
         { user: "alert-manager", permissions: { publish: "", subscribe: ["hnb.alert.fire", "hnb.alert.resolve"] } }
         { user: "extension-controller", permissions: { publish: ["hnb.extension.provider.>", "_INBOX.>"], subscribe: ["hnb.extension.install", "hnb.extension.upgrade", "hnb.extension.uninstall", "hnb.extension.health", "_INBOX.>"] } }
-        { user: "calico-provider", permissions: { publish: ["hnb.network.calico.*.result", "$JS.API.>", "$JS.ACK.>"], subscribe: ["hnb.network.calico.>", "_INBOX.>"] } }
-        { user: "cilium-provider", permissions: { publish: ["hnb.network.cilium.*.result", "$JS.API.>", "$JS.ACK.>"], subscribe: ["hnb.network.cilium.>", "_INBOX.>"] } }
-        { user: "kube-ovn-provider", permissions: { publish: ["hnb.network.kube-ovn.*.result", "$JS.API.>", "$JS.ACK.>"], subscribe: ["hnb.network.kube-ovn.>", "_INBOX.>"] } }
         { user: "network-provider", permissions: { publish: ["hnb.network.*.*.result", "$JS.API.>", "$JS.ACK.>"], subscribe: ["hnb.network.>", "_INBOX.>"] } }
         { user: "network-registry", permissions: { publish: ["hnb.network.*.*", "$JS.API.>", "$JS.ACK.>"], subscribe: ["hnb.network.>", "_INBOX.>"] } }
         { user: "projector", permissions: { publish: "", subscribe: "hnb.event.>" } }

@@ -27,7 +27,7 @@ persistence drills exist, and install is still refused by the capability
 evidence gate.
 
 Minimal includes the T0/T1 list fixed in task 1.5, including alert-manager,
-cluster-agent, network-registry and cilium-provider. Independent network/Edge/
+cluster-agent, network-registry and network-provider. Independent network/Edge/
 Karmada/GSLB Packs stay off. A larger profile does not automatically enable Packs.
 
 Startup retains Core, Portal and Market and loads independent runtime, network,

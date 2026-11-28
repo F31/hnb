@@ -1,0 +1,173 @@
+apiVersion: hnb.io/v1alpha1
+kind: ComponentUnitCatalog
+metadata:
+  name: hnb-default
+  version: 0.1.0
+units:
+  - id: apiserver
+    kind: control-plane
+    tier: T0
+    chart: apiserver
+    binary: cmd/apiserver
+    status: active
+  - id: platform-api
+    kind: control-plane
+    tier: T0
+    chart: platform-api
+    binary: cmd/platform-api
+    status: active
+  - id: operation-worker
+    kind: control-plane
+    tier: T0
+    chart: operation-worker
+    binary: cmd/operation-worker
+    status: active
+  - id: portal
+    kind: control-plane
+    tier: T0
+    chart: portal
+    status: active
+  - id: tunnel-server
+    kind: control-plane
+    tier: T0
+    chart: tunnel-server
+    binary: cmd/tunnel-server
+    status: active
+  - id: cluster-router
+    kind: control-plane
+    tier: T0
+    chart: cluster-router
+    binary: cmd/cluster-router
+    status: active
+  - id: cluster-agent
+    kind: target-agent
+    tier: T1
+    chart: cluster-agent
+    binary: cmd/cluster-agent
+    status: active
+  - id: alert-manager
+    kind: control-plane
+    tier: T1
+    chart: alert-manager
+    binary: cmd/alert-manager
+    status: active
+  - id: extension-controller
+    kind: control-plane
+    tier: T1
+    chart: extension-controller
+    binary: cmd/extension-controller
+    status: active
+  - id: app-market
+    kind: control-plane
+    tier: T1
+    chart: app-market
+    binary: cmd/app-market
+    status: active
+  - id: plugin-worker
+    kind: control-plane
+    tier: T1
+    chart: plugin-worker
+    binary: cmd/plugin-worker
+    status: active
+  - id: network-registry
+    kind: control-plane
+    tier: T1
+    chart: network-registry
+    binary: cmd/network-registry
+    status: active
+  - id: rbac-syncer
+    kind: control-plane
+    tier: T1
+    chart: rbac-syncer
+    binary: cmd/rbac-syncer
+    status: active
+  - id: network-provider
+    kind: provider
+    tier: T1
+    chart: network-provider
+    binary: cmd/network-provider
+    status: active
+    drivers: [cilium, calico, kube-ovn]
+  - id: gateway-provider
+    kind: provider
+    tier: T1
+    chart: gateway-provider
+    binary: cmd/gateway-provider
+    status: active
+  - id: kubernetes-provider
+    kind: provider
+    tier: T1
+    chart: kubernetes-provider
+    binary: cmd/kubernetes-provider
+    status: active
+  - id: runtime-target-lifecycle-provider
+    kind: provider
+    tier: T0
+    chart: runtime-target-lifecycle-provider
+    binary: cmd/runtime-target-lifecycle-provider
+    status: active
+  - id: storage-retained-volume-provider
+    kind: provider
+    tier: T1
+    chart: storage-retained-volume-provider
+    binary: cmd/storage-retained-volume-provider
+    status: active
+  - id: karmada-provider
+    kind: provider
+    tier: T2
+    chart: karmada-provider
+    binary: cmd/karmada-provider
+    status: active
+  - id: edge-provider
+    kind: provider
+    tier: T2
+    chart: edge-provider
+    binary: cmd/edge-provider
+    status: active
+  - id: gslb-controller
+    kind: provider
+    tier: T2
+    chart: gslb-controller
+    binary: cmd/gslb-controller
+    status: active
+  - id: postgresql
+    kind: infrastructure
+    tier: T0
+    chart: postgresql
+    status: active
+  - id: nats
+    kind: infrastructure
+    tier: T0
+    chart: nats
+    status: active
+  - id: cloudnative-pg
+    kind: infrastructure
+    tier: T1
+    chart: cloudnative-pg
+    status: active
+  - id: hnbctl
+    kind: tool
+    tier: T0
+    binary: cmd/hnbctl
+    status: active
+  - id: provider-conformance
+    kind: tool
+    tier: T1
+    binary: cmd/provider-conformance
+    status: active
+  - id: provider-bootstrap-refresher
+    kind: tool
+    tier: T1
+    binary: cmd/provider-bootstrap-refresher
+    status: active
+  - id: ai-extension
+    kind: optional-extension
+    tier: T3
+    binary: cmd/ai-extension
+    status: active
+
+groups:
+  - id: hnb-core-providers
+    status: planned
+    roles: [network-provider, gateway-provider, storage-retained-volume-provider]
+    note: Small profiles may run these roles in one binary; HA profiles may split them.

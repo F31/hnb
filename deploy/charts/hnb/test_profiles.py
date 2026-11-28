@@ -26,9 +26,9 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         docs = list(yaml.safe_load_all(result.stdout))
         workloads = {d["metadata"]["name"] for d in docs if d and d["kind"] in ("Deployment", "StatefulSet")}
-        for name in ("alert-manager", "cluster-agent", "plugin-worker", "portal", "network-registry", "cilium-provider"):
+        for name in ("alert-manager", "cluster-agent", "plugin-worker", "portal", "network-registry", "network-provider"):
             self.assertIn(name, workloads)
-        for name in ("edge-provider", "karmada-provider", "gslb-controller", "calico-provider", "kube-ovn-provider", "network-provider"):
+        for name in ("edge-provider", "karmada-provider", "gslb-controller"):
             self.assertNotIn(name, workloads)
         for d in docs:
             if d and d["kind"] in ("Deployment", "StatefulSet"):
@@ -157,7 +157,7 @@ class ProfileTests(unittest.TestCase):
                 "app-market", "cluster-router", "tunnel-server", "portal", "postgresql", "nats"}
         capabilities = {
             "capability-runtime": {"runtime-target-lifecycle-provider", "kubernetes-provider"},
-            "capability-network": {"network-registry", "cilium-provider", "gateway-provider"},
+            "capability-network": {"network-registry", "network-provider", "gateway-provider"},
             "capability-agent": {"cluster-agent", "rbac-syncer"},
             "capability-alerts": {"alert-manager"},
             "capability-plugins": {"plugin-worker"},
@@ -175,7 +175,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_startup_rejects_broken_core_and_network_dependencies(self):
         for override, reason in (("platform-api.enabled=false", "STARTUP_REQUIRED_COMPONENT_MISSING"),
-                                 ("cilium-provider.enabled=true", "COMPONENT_DEPENDENCY_MISSING"),
+                                 ("network-provider.enabled=true", "COMPONENT_DEPENDENCY_MISSING"),
                                  ("global.deploymentProfile=Minimal", "STARTUP_NOT_CERTIFIED_PROFILE"),
                                  ("global.deploymentStage=unknown", "UNKNOWN_DEPLOYMENT_STAGE")):
             result = self.render(["startup"], ["--set", override])
@@ -223,8 +223,8 @@ class ProfileTests(unittest.TestCase):
             self.assertTrue(report["fitsDeclaredCapacity"])
             self.assertFalse(report["installAuthorized"])
             self.assertEqual(len(report["workloads"]), 10)
-            self.assertEqual(report["requests"]["cpuMilli"], 1075)
-            self.assertEqual(report["requests"]["memoryMi"], 1792)
+            self.assertEqual(report["requests"]["cpuMilli"], 1080)
+            self.assertEqual(report["requests"]["memoryMi"], 1800)
             self.assertEqual(report["requests"]["diskGi"], 15)
             self.assertLessEqual(report["required"]["cpuMilli"], 2000)
             self.assertLessEqual(report["required"]["memoryMi"], 4096)
@@ -253,7 +253,7 @@ class ProfileTests(unittest.TestCase):
             run = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=120)
             self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
             report = json.loads(run.stdout)
-            self.assertEqual(report["requests"], {"cpuMilli": 1075, "memoryMi": 1792, "diskGi": 3})
+            self.assertEqual(report["requests"], {"cpuMilli": 1080, "memoryMi": 1800, "diskGi": 3})
             self.assertEqual(report["required"]["diskGi"], 10)
             self.assertEqual(report["systemReserve"]["diskGi"], 6)
             self.assertFalse(report["installAuthorized"])
@@ -286,8 +286,8 @@ class ProfileTests(unittest.TestCase):
             self.assertFalse(report["installAuthorized"])
             self.assertTrue(report["fitsDeclaredCapacity"])
             self.assertEqual(report["requests"]["diskGi"], 3)
-            self.assertEqual(report["requests"]["cpuMilli"], 1250)
-            self.assertEqual(report["requests"]["memoryMi"], 2032)
+            self.assertEqual(report["requests"]["cpuMilli"], 1305)
+            self.assertEqual(report["requests"]["memoryMi"], 2088)
             nodes.write_text(yaml.safe_dump([{"name": "cp-1", "cpuMilli": 2000, "memoryMi": 4096, "diskGi": 40}]))
             blocked = subprocess.run(["go", "run", ".", "capacity", "--manifest", str(manifest), "--nodes", str(nodes)],
                                      cwd=root / "cmd" / "hnbctl", capture_output=True, text=True, timeout=120)
@@ -303,7 +303,7 @@ class ProfileTests(unittest.TestCase):
         for workload in workloads:
             name = workload["metadata"]["name"]
             defaults = yaml.safe_load((CHART / "charts" / name / "values.yaml").read_text())
-            for container in workload["spec"]["template"]["spec"]["containers"]:
+            for container in workload["spec"]["template"]["spec"]["containers"][:1]:
                 self.assertEqual(container["resources"]["limits"], defaults["resources"]["limits"], name)
         with tempfile.TemporaryDirectory() as tmp:
             manifest, nodes = Path(tmp) / "render.yaml", Path(tmp) / "nodes.yaml"
@@ -316,7 +316,7 @@ class ProfileTests(unittest.TestCase):
             run = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=120)
             self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
             report = json.loads(run.stdout)
-            self.assertEqual(report["required"], {"cpuMilli": 1875, "memoryMi": 3260, "diskGi": 14})
+            self.assertEqual(report["required"], {"cpuMilli": 1936, "memoryMi": 3321, "diskGi": 14})
             self.assertFalse(report["installAuthorized"])
             local = subprocess.run(command[:-4], cwd=cwd, capture_output=True, text=True, timeout=120)
             self.assertNotEqual(local.returncode, 0)

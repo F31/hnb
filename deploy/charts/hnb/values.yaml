@@ -182,50 +182,8 @@ gateway-provider:
       cpu: 250m
       memory: 256Mi
 
-cilium-provider:
-  enabled: false
-  replicaCount: 1
-  image:
-    repository: hnb/cilium-provider
-  nats:
-    existingClientTLSSecret: nats-cilium-provider-client-tls
-  resources:
-    requests:
-      cpu: 50m
-      memory: 64Mi
-    limits:
-      cpu: 100m
-      memory: 128Mi
 
-calico-provider:
-  enabled: false
-  replicaCount: 1
-  image:
-    repository: hnb/calico-provider
-  nats:
-    existingClientTLSSecret: nats-calico-provider-client-tls
-  resources:
-    requests:
-      cpu: 200m
-      memory: 256Mi
-    limits:
-      cpu: 500m
-      memory: 512Mi
 
-kube-ovn-provider:
-  enabled: false
-  replicaCount: 1
-  image:
-    repository: hnb/kube-ovn-provider
-  nats:
-    existingClientTLSSecret: nats-kube-ovn-provider-client-tls
-  resources:
-    requests:
-      cpu: 200m
-      memory: 256Mi
-    limits:
-      cpu: 500m
-      memory: 512Mi
 
 network-provider:
   enabled: false

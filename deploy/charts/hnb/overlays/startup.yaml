@@ -34,13 +34,11 @@ runtime-target-lifecycle-provider: {enabled: false}
 kubernetes-provider: {enabled: false}
 gateway-provider: {enabled: false}
 network-registry: {enabled: false}
-cilium-provider: {enabled: false}
 cluster-agent: {enabled: false}
 rbac-syncer: {enabled: false}
 alert-manager: {enabled: false}
-calico-provider: {enabled: false}
-kube-ovn-provider: {enabled: false}
 network-provider: {enabled: false}
 karmada-provider: {enabled: false}
 edge-provider: {enabled: false}
 gslb-controller: {enabled: false}
+storage-retained-volume-provider: {enabled: false}

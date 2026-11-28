@@ -5,8 +5,6 @@ use (
 	cmd/alert-manager
 	cmd/apiserver
 	cmd/app-market
-	cmd/calico-provider
-	cmd/cilium-provider
 	cmd/cluster-agent
 	cmd/cluster-router
 	cmd/edge-provider
@@ -15,7 +13,6 @@ use (
 	cmd/gslb-controller
 	cmd/hnbctl
 	cmd/karmada-provider
-	cmd/kube-ovn-provider
 	cmd/kubernetes-provider
 	cmd/network-provider
 	cmd/network-registry

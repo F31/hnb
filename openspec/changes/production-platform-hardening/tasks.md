@@ -46,7 +46,7 @@
 - [ ] 5.1 (HARD-005) Extract shared provider runtime SDK contract and error/envelope package.
 - [ ] 5.2 (HARD-005) Add SDK scaffold command and generated provider test harness.
 - [ ] 5.3 (HARD-005) Migrate one read-only provider and one write provider to the SDK.
-- [ ] 5.4 (HARD-005) Add multi-role binary mode for small profiles with role isolation tests.
+- [ ] 5.4 (HARD-005) Add multi-role binary mode for network/gateway/storage roles with role isolation tests.
 - [ ] 5.5 (HARD-005) Add provider conformance compatibility tests for SDK-built providers.
 - [ ] 5.6 (HARD-005) Document migration and rollback from independent provider processes.
 

@@ -38,7 +38,7 @@
 #    - alert-manager: subscribe hnb.alert.fire and hnb.alert.resolve only
 #    - extension-controller: subscribe hnb.extension.{install,upgrade,uninstall,health};
 #      request hnb.extension.provider.> and use response inboxes
-#    - calico-provider, cilium-provider, kube-ovn-provider: consume and publish
+#    - network-provider: consume and publish
 #      results only below their own hnb.network.<provider>.> hierarchy
 #    - network-provider and network-registry: consume/route hnb.network.> as
 #      required by their dynamic provider code
@@ -100,18 +100,6 @@ authorization {
         publish: ["_INBOX.>"]
         subscribe: ["hnb.extension.provider.>", "_INBOX.>"]
       }
-    }
-    {
-      user: "calico-provider"
-      permissions: { publish: ["hnb.network.calico.*.result", "$JS.API.>", "$JS.ACK.>"], subscribe: ["hnb.network.calico.>", "_INBOX.>"] }
-    }
-    {
-      user: "cilium-provider"
-      permissions: { publish: ["hnb.network.cilium.*.result", "$JS.API.>", "$JS.ACK.>"], subscribe: ["hnb.network.cilium.>", "_INBOX.>"] }
-    }
-    {
-      user: "kube-ovn-provider"
-      permissions: { publish: ["hnb.network.kube-ovn.*.result", "$JS.API.>", "$JS.ACK.>"], subscribe: ["hnb.network.kube-ovn.>", "_INBOX.>"] }
     }
     {
       user: "network-provider"

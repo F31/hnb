@@ -12,7 +12,7 @@
 {{- fail (printf "STARTUP_REQUIRED_COMPONENT_MISSING: %s" $name) -}}
 {{- end -}}
 {{- end -}}
-{{- range $name := list "cilium-provider" "calico-provider" "kube-ovn-provider" "network-provider" -}}
+{{- range $name := list "network-provider" -}}
 {{- if and (index $.Values $name).enabled (not (index $.Values "network-registry").enabled) -}}
 {{- fail (printf "COMPONENT_DEPENDENCY_MISSING: %s requires network-registry" $name) -}}
 {{- end -}}
@@ -39,12 +39,12 @@
 {{- end -}}
 {{- end -}}
 {{- if eq $profile "Minimal" -}}
-{{- range $name := list "calico-provider" "kube-ovn-provider" "network-provider" "karmada-provider" "edge-provider" "gslb-controller" -}}
+{{- range $name := list "karmada-provider" "edge-provider" "gslb-controller" -}}
 {{- if (index $.Values $name).enabled -}}
 {{- fail (printf "MINIMAL_OPTIONAL_PACK_ENABLED: %s requires independent Pack qualification" $name) -}}
 {{- end -}}
 {{- end -}}
-{{- range $name := list "apiserver" "operation-worker" "platform-api" "extension-controller" "app-market" "plugin-worker" "runtime-target-lifecycle-provider" "gateway-provider" "cluster-router" "tunnel-server" "rbac-syncer" "alert-manager" "cluster-agent" "network-registry" "cilium-provider" "kubernetes-provider" "portal" -}}
+{{- range $name := list "apiserver" "operation-worker" "platform-api" "extension-controller" "app-market" "plugin-worker" "runtime-target-lifecycle-provider" "gateway-provider" "cluster-router" "tunnel-server" "rbac-syncer" "alert-manager" "cluster-agent" "network-registry" "network-provider" "kubernetes-provider" "portal" -}}
 {{- if not (index $.Values $name).enabled -}}
 {{- fail (printf "MINIMAL_REQUIRED_COMPONENT_MISSING: %s" $name) -}}
 {{- end -}}

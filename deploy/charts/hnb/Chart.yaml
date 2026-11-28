@@ -27,15 +27,6 @@ dependencies:
   - name: gateway-provider
     version: 0.1.0
     condition: gateway-provider.enabled
-  - name: cilium-provider
-    version: 0.1.0
-    condition: cilium-provider.enabled
-  - name: calico-provider
-    version: 0.1.0
-    condition: calico-provider.enabled
-  - name: kube-ovn-provider
-    version: 0.1.0
-    condition: kube-ovn-provider.enabled
   - name: network-provider
     version: 0.1.0
     condition: network-provider.enabled

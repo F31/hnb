@@ -38,16 +38,14 @@ rbac-syncer: &light
 alert-manager: *light
 cluster-agent: *light
 network-registry: *light
-cilium-provider: *light
+network-provider: *service
 portal:
   enabled: true
   replicaCount: 1
   resources:
     requests: {cpu: 25m, memory: 64Mi}
 # Independent optional Packs; not needed for the Minimal business chain.
-calico-provider: {enabled: false}
-kube-ovn-provider: {enabled: false}
-network-provider: {enabled: false}
 karmada-provider: {enabled: false}
 edge-provider: {enabled: false}
 gslb-controller: {enabled: false}
+storage-retained-volume-provider: {enabled: false}

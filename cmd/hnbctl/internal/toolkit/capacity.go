@@ -359,7 +359,7 @@ func BuildCapacityReportWithOptions(profile Profile, manifest []byte, nodes []Ca
 		}
 	}
 	if profile == ProfileMinimal {
-		for _, c := range []string{"edge-provider", "karmada-provider", "gslb-controller", "calico-provider", "kube-ovn-provider", "network-provider"} {
+		for _, c := range []string{"edge-provider", "karmada-provider", "gslb-controller"} {
 			if components[c] {
 				r.Reasons = append(r.Reasons, "MINIMAL_OPTIONAL_PACK_ENABLED")
 			}

@@ -150,7 +150,7 @@ func minimalShape() ProfileSpec {
 			CapRBAC, CapRouting, CapRuntime, CapTunnel,
 		},
 		Components: map[string]int{
-			"alert-manager": 1, "apiserver": 1, "app-market": 1, "cilium-provider": 1,
+			"alert-manager": 1, "apiserver": 1, "app-market": 1, "network-provider": 1,
 			"cluster-agent": 1, "cluster-router": 1, "extension-controller": 1,
 			"gateway-provider": 1, "kubernetes-provider": 1, "network-registry": 1,
 			"operation-worker": 1, "platform-api": 1, "plugin-worker": 1, "portal": 1,
@@ -168,7 +168,7 @@ func minimalShape() ProfileSpec {
 			"runtime-target-lifecycle-provider": {CPU: "75m", Memory: "96Mi"}, "gateway-provider": {CPU: "75m", Memory: "96Mi"},
 			"kubernetes-provider": {CPU: "75m", Memory: "96Mi"}, "rbac-syncer": {CPU: "25m", Memory: "48Mi"},
 			"alert-manager": {CPU: "25m", Memory: "48Mi"}, "cluster-agent": {CPU: "25m", Memory: "48Mi"},
-			"network-registry": {CPU: "25m", Memory: "48Mi"}, "cilium-provider": {CPU: "25m", Memory: "48Mi"},
+			"network-registry": {CPU: "25m", Memory: "48Mi"}, "network-provider": {CPU: "75m", Memory: "96Mi"},
 			"portal": {CPU: "25m", Memory: "64Mi"},
 		},
 	}
@@ -203,7 +203,7 @@ func ProfileShapeData() map[Profile]ProfileSpec {
 	mgmtFleet.Name, mgmtFleet.Topology, mgmtFleet.Backings = ProfileManagementFleet, "management-fleet", BackingExternal
 	mgmtFleet.Components = cloneInts(lite.Components)
 	delete(mgmtFleet.Components, "cluster-agent")
-	delete(mgmtFleet.Components, "cilium-provider")
+	delete(mgmtFleet.Components, "network-provider")
 	mgmtFleet.Storage = map[string]StorageProfile{}
 	mgmtFleet.Capabilities = nil
 	for _, capability := range lite.Capabilities {
