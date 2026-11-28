@@ -16,6 +16,8 @@ Before any change:
    For Fused-3, set `HNB_TOPOLOGY=fused3` and label every fusion host
    `hnb.io/workload-host=true`; a control-plane NoSchedule taint or same-zone
    hosts remains a blocker.
+   For 3+N, set `HNB_TOPOLOGY=ha3n` and `HNB_MIN_WORKERS=N` (N>1); both
+   dedicated workers and extra workload-host fusion nodes are counted.
 3. Verify the target lock with `hnbctl validate -f <config> --lock <lock>`.
 4. Confirm a tested backup exists for every affected database plane.
 5. Record the rollback lock and data compatibility decision before starting.

@@ -22,6 +22,14 @@ This slice closes implementation gaps in the storage and network lifecycle paths
 - CNI provider binding BFF API and network-page install/upgrade/uninstall controls.
 - operation-worker result consumer that advances CNI bindings from installing to ready/degraded and deletes on successful uninstall.
 - CNI install/upgrade is refused while another provider binding exists on the same cluster, preventing accidental CNI replacement.
+- Snapshot creation waits for `ReadyToUse` and fails closed on timeout instead of returning a pending snapshot as success.
+- Provider manifests may declare multiple actions; conformance registration merges action-specific evidence and keeps the earliest expiry.
+- Added Cilium `CiliumClusterwideNetworkPolicy` apply/delete typed intents and provider action
+  `clusterwide-policy`; the network page now lists CCNPs and supports apply/delete.
+  Policy trace BFF/UI calls the active CNI provider over NATS; live Cilium E2E remains open.
+- Added shipped runtime-target provider manifests, an API manifest drift/bootstrap
+  script, and a compatibility-matrix contract test. Bootstrap refuses to overwrite
+  certified manifests unless conformance reset is explicit.
 - ops-evaluator alerts for degraded CNI bindings and bindings stuck in pending/installing for more than 30 minutes.
 
 ## Validation

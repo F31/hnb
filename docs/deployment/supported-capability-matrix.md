@@ -36,6 +36,7 @@ ubuntu-26.04 仅作 existing 路线实装证据，不在 CertifiedOS 内。
 | Minimal | bundled（PG/NATS 随 chart） | **certified** | existing 路线全平台 E2E（20261016）；0.1.1 干净 kind 复装 succeeded（run `2fb558ed`、`2d7eff21`） |
 | LiteHA | in-cluster-ha / external | blocked | 无 HA 故障域、PG failover、JetStream 节点演练与 RPO/RTO |
 | Fused3 | in-cluster-ha / external | blocked (candidate) | 3 台 control-plane+workload 融合拓扑；preflight code slice 和 topology tests 已加，独立 3 AZ/节点故障/资源竞争验收未执行 |
+| HA3N | in-cluster-ha / external | blocked (candidate) | 3+N 单集群；preflight `HNB_TOPOLOGY=ha3n`/`HNB_MIN_WORKERS` 已加；真实 N=2/3、worker/zone 故障和扩容 E2E 未执行 |
 | StandardHA | in-cluster-ha / external | blocked | 无认证 HA 拓扑证据 |
 | Enterprise | in-cluster-ha / external | blocked | 无容量与恢复证据 |
 

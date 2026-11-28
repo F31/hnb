@@ -230,7 +230,13 @@ func main() {
 
 	metrics.Serve(cfg.MetricsAddr)
 
-	httpHandler := router.NewWithCapabilities(db, tunnelServer, authMW, tokenManager, iamStore, auditStore, rbac, routeRegistry, delegationSigner, agentTunnelSigner, serviceIdentityHandler, agentEnrollmentHandler, cfg.PlatformAPIURL, cfg.ClusterProjectionMode, cfg.AppMarketURL, cfg.HarborURL, cfg.HarborUser, cfg.HarborPass, cfg.PublicBaseURL, cfg.AgentImage, capability.FromCSV(cfg.ClusterCapabilities), nc.IsConnected)
+	httpHandler := router.NewWithCapabilities(db, tunnelServer, authMW, tokenManager, iamStore, auditStore, rbac, routeRegistry, delegationSigner, agentTunnelSigner, serviceIdentityHandler, agentEnrollmentHandler, cfg.PlatformAPIURL, cfg.ClusterProjectionMode, cfg.AppMarketURL, cfg.HarborURL, cfg.HarborUser, cfg.HarborPass, cfg.PublicBaseURL, cfg.AgentImage, capability.FromCSV(cfg.ClusterCapabilities), nc.IsConnected, func(subject string, data []byte, timeout time.Duration) ([]byte, error) {
+		msg, err := nc.Request(subject, data, timeout)
+		if err != nil {
+			return nil, err
+		}
+		return msg.Data, nil
+	})
 
 	hostname, _ := os.Hostname()
 	leaderElection := leader.New(nc, js, "apiserver", hostname)

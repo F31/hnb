@@ -87,6 +87,11 @@ kubectl -n $NS create secret tls hnb-tls --cert=server.crt --key=server.key
 - **provider bootstrap 过期恢复（lab）**：`APISERVER_URL=... scripts/lab/refresh-provider-tokens.sh`
   会重新签发 provider/lifecycle 凭据、更新 `hnb-provider-tokens` 并重启 operation-worker。
   这是手工恢复路径，不是自动持久化。
+- **Provider manifest 注册**：platform-api 就绪后执行
+  `PLATFORM_API_TOKEN=... python3 scripts/production/provider-manifest-bootstrap.py --api https://...`
+  只检查 drift；加 `--apply` 注册缺失/变更 manifest。已有 certified manifest 默认拒绝覆盖，
+  需重新跑 conformance 或显式 `--allow-conformance-reset`。发布前运行
+  `python3 scripts/production/provider-manifest-contract-test.py`。
 - **SecretReference 必须显式**：应用 deploy 不再隐式引用 `demo-secret`。仅当目标命名空间已存在
   该 Secret 时传 `secretName`；无 Secret 的工作负载不要传，避免 Pod 因 FailedMount 挂死。
 

@@ -55,6 +55,7 @@ P1（本阶段不做）：
 
 - [ ] FND-00.1 确定 Production-HA-6 或 Fused-3，并写入支持矩阵。
   - 2026-11-27 code slice：Fused-3 preflight、`hnb.io/workload-host=true` 检查、taint/zone 检查和离线 topology 测试已加；Fused3 evidence 仍 blocked，等待真实 3 AZ/节点故障/资源竞争验收。
+  - 2026-11-27 code slice：新增 HA3N preflight（`HNB_TOPOLOGY=ha3n`、`HNB_MIN_WORKERS=N`），同时统计 dedicated worker 与额外 workload-host 融合节点；真实 N=2/3 加节点/故障/zone E2E 未执行。
 - [ ] FND-00.2 固定 Kubernetes/OS/containerd/kubelet 版本矩阵。
 - [ ] FND-00.3 固定 Release Lock、镜像 digest、Chart digest、迁移 baseline。
 - [ ] FND-00.4 建立 3 节点或 6 节点验收环境，含 3 AZ/LB/DNS/NTP/对象存储。

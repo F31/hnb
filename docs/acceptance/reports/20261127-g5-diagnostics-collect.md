@@ -18,6 +18,10 @@
 - Added `hnbctl collect --console-url --console-token-file`.
 - Console token file must be a private regular file (0600); requests require HTTPS.
 - Collected facts are written to `diagnostics/platform-facts.json` and pass through the existing redaction path.
+- Prometheus alert rules now include PostgreSQL, node NotReady, DiskPressure,
+  node filesystem low and PVC low defaults.
+- Added kube-prometheus-stack/Loki values, HNB ServiceMonitor and an
+  alert-manager ClusterIP Service; live deployment remains unverified.
 
 ## Validation
 
@@ -34,3 +38,10 @@ Go vet                       PASS
 - NATS/Harbor dependency states are live probes, but outage drills are not executed.
 - Observation watermark thresholds are local (10 minutes) and not yet tied to per-target freshness policy.
 - Support-bundle handling, retention, recipient authorization and secure transfer runbook remain open.
+
+## 2026-11-27 retention/transfer slice
+- Bundle identity now records `classification=internal` and `retainUntil` (default 30d, max 90d).
+- `hnbctl collect --retention` sets the expiry bound.
+- `hnbctl collect --upload-url` transfers the archive to an HTTPS pre-signed URL with
+  `X-HNB-Bundle-Digest` and `X-HNB-Retain-Until`; HTTP and userinfo URLs are rejected.
+- Automated expiry deletion at the recipient remains an operational policy, not implemented here.

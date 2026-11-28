@@ -269,6 +269,8 @@ func TestRuntimeIntentActionMapsLifecycleKinds(t *testing.T) {
 		"CreatePersistentVolumeClaim": iam.ActionCreate,
 		"CreatePersistentVolume":      iam.ActionCreate,
 		"DeletePersistentVolume":      iam.ActionDelete,
+		"ApplyClusterwidePolicy":      iam.ActionUpdate,
+		"DeleteClusterwidePolicy":     iam.ActionDelete,
 		"ExpandPersistentVolumeClaim": iam.ActionUpdate,
 		"ApplyStorageClass":           iam.ActionUpdate,
 		"DeleteStorageClass":          iam.ActionDelete,

@@ -32,12 +32,27 @@ in distinct failure domains. `scripts/production/preflight-liteha-topology-test.
 tests the topology-only branch without contacting a cluster.
 `HNB_PREFLIGHT_TOPOLOGY_ONLY=1` is available for early topology checks.
 
+3+N single-cluster topology:
+
+```bash
+export HNB_TOPOLOGY=ha3n
+export HNB_MIN_WORKERS=2   # N>1; extra workers/fusion hosts beyond 3 control planes
+./scripts/production/preflight-liteha.sh
+```
+
+HA3N accepts dedicated workers or additional `hnb.io/workload-host=true` fusion
+hosts. It requires >=3 control planes, >=N additional workload hosts and >=3
+failure domains. It does not move PG/NATS/etcd; the three data-plane replicas
+remain on the control-plane nodes.
+
 Required checks:
 
 - separated topology: at least 3 control-plane nodes and 3 workers;
 - Fused-3 topology: at least 3 control-plane nodes, every control-plane node
   labeled `hnb.io/workload-host=true`, no control-plane NoSchedule taint, and no
   mixed worker count shortcut;
+- HA3N topology: at least 3 control-plane nodes and N>1 additional dedicated
+  worker or labeled workload-host nodes, still with >=3 failure domains;
 - all nodes on Ubuntu 24.04 and amd64 for the current LiteHA candidate;
 - at least 3 distinct `topology.kubernetes.io/zone` values;
 - CNPG `instances/ready` >= 3/3;

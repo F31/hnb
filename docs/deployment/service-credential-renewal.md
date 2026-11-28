@@ -207,3 +207,20 @@ RETURNING ...
   token 有效期内可直接恢复。若停机超过 token TTL，单次 enrollment 已消费，需受控重新入网。
 - 生产 5min soak、云主机/HA、身份服务真实断网与 60s 多连接传播测量仍为环境依赖；
   本演练不提升这些资格。
+
+## Provider token refresh
+
+`operation-worker` stages provider tokens into an owner-only emptyDir because
+`iam.FileTokenSource` rejects the 0440 Secret mount. The chart now runs a
+`refresh-provider-tokens` sidecar that atomically re-copies the source Secret
+keys every `serviceTokenRefreshInterval` seconds (default 60), so Secret or
+projected-token rotation no longer requires a pod restart.
+
+## Retained-volume provider
+
+`cmd/storage-retained-volume-provider` is a dedicated provider for
+`storage.retained-volume.*` steps. It validates the typed workflow evidence,
+requires a provider-owned kubeconfig bound to one `TARGET_ID`, clears a stale
+PV `claimRef` only for `Released`/`Retain` volumes, and reports
+`ManualReleaseRequired` with `dataRetained=true`. `sanitize` fails closed because
+this provider cannot prove backend data destruction.
