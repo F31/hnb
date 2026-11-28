@@ -26,7 +26,9 @@
         "cpuMillis": { "type": "integer", "minimum": 0 },
         "memoryBytes": { "type": "integer", "minimum": 0 },
         "gpuCount": { "type": "integer", "minimum": 0, "maximum": 65535 },
-        "npuCount": { "type": "integer", "minimum": 0, "maximum": 65535 }
+        "npuCount": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "podCount": { "type": "integer", "minimum": 0 },
+        "ephemeralStorageBytes": { "type": "integer", "minimum": 0 }
       }
     },
     "labels": {

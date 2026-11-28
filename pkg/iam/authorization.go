@@ -126,10 +126,10 @@ func ClusterActionForIntentKind(kind string) (AuthorizationAction, bool) {
 		"CreatePersistentVolumeClaim", "CreatePersistentVolume", "CreateVolumeSnapshot", "RestoreVolumeSnapshot", "ClonePersistentVolumeClaim":
 		return ActionCreate, true
 	case "UpgradeRuntimeTarget", "AddNodesRuntimeTarget", "ManageNode",
-		"ApplyNetworkPolicy", "RollbackNetworkPolicy", "ApplyStorageClass", "ExpandPersistentVolumeClaim",
+		"ApplyNetworkPolicy", "RollbackNetworkPolicy", "ApplyClusterwidePolicy", "ApplyStorageClass", "ExpandPersistentVolumeClaim",
 		"ApplyGateway", "RollbackGateway", "ApplyHTTPRoute", "RollbackHTTPRoute":
 		return ActionUpdate, true
-	case "DeleteRuntimeTarget", "DeleteNetworkPolicy", "DeleteStorageClass",
+	case "DeleteRuntimeTarget", "DeleteNetworkPolicy", "DeleteClusterwidePolicy", "DeleteStorageClass",
 		"DeleteVolumeSnapshot", "DeletePersistentVolumeClaim", "DeletePersistentVolume", "DeleteGateway", "DeleteHTTPRoute":
 		return ActionDelete, true
 	default:

@@ -118,6 +118,11 @@ export async function getNetworkInventory(clusterId: string): Promise<NetworkInv
       error: res.networkPolicies?.error,
       items: res.networkPolicies?.items ?? [],
     },
+    clusterwidePolicies: {
+      available: res.clusterwidePolicies?.available ?? false,
+      error: res.clusterwidePolicies?.error,
+      items: res.clusterwidePolicies?.items ?? [],
+    },
     diagnostics: res.diagnostics ?? [],
   }
 }
@@ -138,4 +143,23 @@ export async function upsertNetworkProvider(clusterId: string, provider: string,
 
 export async function deleteNetworkProvider(clusterId: string, provider: string): Promise<void> {
   await getClusterApiClient().delete(`/api/v1/resources/clusters/${encodeURIComponent(clusterId)}/network-providers/${encodeURIComponent(provider)}`)
+}
+
+export interface NetworkPolicyTraceInput {
+  source: Record<string, string>
+  destination: Record<string, string>
+  direction: 'ingress' | 'egress' | string
+  verbose?: boolean
+}
+
+export interface NetworkPolicyTraceResult {
+  verdict: string
+  log?: string
+}
+
+export async function traceNetworkPolicy(clusterId: string, input: NetworkPolicyTraceInput): Promise<NetworkPolicyTraceResult> {
+  const payload = await getClusterApiClient().post<NetworkPolicyTraceResult & { data?: NetworkPolicyTraceResult }>(
+    `/api/v1/resources/clusters/${encodeURIComponent(clusterId)}/network-policies:trace`, input,
+  )
+  return payload.data ?? payload
 }

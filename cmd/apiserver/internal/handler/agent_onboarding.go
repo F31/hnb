@@ -191,6 +191,7 @@ func renderAgentOnboardingManifest(namespace, tenantID, clusterID, tunnelURL, to
 	b.WriteString("  - apiGroups: [\"apps\"]\n    resources: [\"deployments\", \"statefulsets\", \"daemonsets\"]\n    verbs: [\"get\", \"list\", \"watch\"]\n")
 	b.WriteString("  - apiGroups: [\"batch\"]\n    resources: [\"jobs\", \"cronjobs\"]\n    verbs: [\"get\", \"list\", \"watch\"]\n")
 	b.WriteString("  - apiGroups: [\"networking.k8s.io\"]\n    resources: [\"ingresses\", \"networkpolicies\"]\n    verbs: [\"get\", \"list\", \"watch\"]\n")
+	b.WriteString("  - apiGroups: [\"policy\"]\n    resources: [\"poddisruptionbudgets\"]\n    verbs: [\"get\", \"list\", \"watch\"]\n")
 	b.WriteString("  - apiGroups: [\"storage.k8s.io\"]\n    resources: [\"storageclasses\", \"csidrivers\", \"csinodes\", \"csistoragecapacities\", \"volumeattachments\"]\n    verbs: [\"get\", \"list\", \"watch\"]\n")
 	b.WriteString("  - apiGroups: [\"snapshot.storage.k8s.io\"]\n    resources: [\"volumesnapshots\", \"volumesnapshotclasses\", \"volumesnapshotcontents\"]\n    verbs: [\"get\", \"list\", \"watch\"]\n")
 	b.WriteString("---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata:\n  name: " + roleName + "\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: ClusterRole\n  name: " + roleName + "\nsubjects:\n  - kind: ServiceAccount\n    name: hnb-cluster-agent\n    namespace: " + namespace + "\n")

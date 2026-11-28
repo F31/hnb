@@ -124,6 +124,11 @@ func (s *ProviderBindingStore) Upsert(b *core.ProviderBinding) error {
 	return err
 }
 
+func (s *ProviderBindingStore) TouchHealth(id string) error {
+	_, err := s.db.Exec(`UPDATE provider_bindings SET last_health_at=now(), updated_at=now() WHERE id=$1`, id)
+	return err
+}
+
 func (s *ProviderBindingStore) UpdatePhase(id string, phase core.ProviderPhase, healthFailures int, lastError string) error {
 	_, err := s.db.Exec(`
 		UPDATE provider_bindings

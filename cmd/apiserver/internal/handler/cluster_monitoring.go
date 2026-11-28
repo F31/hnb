@@ -112,6 +112,7 @@ type prometheusResponse struct {
 	Data   struct {
 		ResultType string `json:"resultType"`
 		Result     []struct {
+			Metric map[string]string   `json:"metric"`
 			Value  []json.RawMessage   `json:"value"`
 			Values [][]json.RawMessage `json:"values"`
 		} `json:"result"`

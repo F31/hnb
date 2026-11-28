@@ -53,7 +53,9 @@
         "DeleteHTTPRoute",
         "RollbackHTTPRoute",
         "CreatePersistentVolume",
-        "DeletePersistentVolume"
+        "DeletePersistentVolume",
+        "ApplyClusterwidePolicy",
+        "DeleteClusterwidePolicy"
       ]
     },
     "metadata": {

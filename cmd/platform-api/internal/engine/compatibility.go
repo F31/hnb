@@ -18,7 +18,7 @@ const (
 //go:embed runtime-target-compatibility-matrix.json
 var defaultCompatibilityMatrixJSON []byte
 
-var requiredCompatibilityActions = []string{"create", "import", "upgrade", "unmanage", "node-add", "node-manage", "network-policy", "storage-class", "gateway", "pvc-create", "pv-create", "pv-delete", "pvc-expand", "snapshot-create", "snapshot-restore", "pvc-clone", "snapshot-delete", "pvc-delete"}
+var requiredCompatibilityActions = []string{"create", "import", "upgrade", "unmanage", "node-add", "node-manage", "network-policy", "storage-class", "gateway", "clusterwide-policy", "pvc-create", "pv-create", "pv-delete", "pvc-expand", "snapshot-create", "snapshot-restore", "pvc-clone", "snapshot-delete", "pvc-delete"}
 
 type compatibilityMatrixDocument struct {
 	SchemaVersion           string                   `json:"schemaVersion"`
@@ -199,6 +199,8 @@ func lifecycleAction(kind IntentKind) (string, bool) {
 		return "node-manage", true
 	case IntentApplyNetworkPolicy, IntentDeleteNetworkPolicy, IntentRollbackNetworkPolicy:
 		return "network-policy", true
+	case IntentApplyClusterwidePolicy, IntentDeleteClusterwidePolicy:
+		return "clusterwide-policy", true
 	case IntentApplyStorageClass, IntentDeleteStorageClass:
 		return "storage-class", true
 	case IntentCreatePersistentVolumeClaim:

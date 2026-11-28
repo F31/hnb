@@ -102,12 +102,29 @@ type networkPolicySection struct {
 	Items     []networkPolicySummary `json:"items"`
 }
 
+type networkClusterwidePolicy struct {
+	Name             string            `json:"name"`
+	UID              string            `json:"uid"`
+	Managed          bool              `json:"managed"`
+	EndpointSelector map[string]string `json:"endpointSelector"`
+	IngressRules     int               `json:"ingressRules"`
+	EgressRules      int               `json:"egressRules"`
+	CreatedAt        string            `json:"createdAt,omitempty"`
+}
+
+type networkClusterwidePolicySection struct {
+	Available bool                       `json:"available"`
+	Error     string                     `json:"error,omitempty"`
+	Items     []networkClusterwidePolicy `json:"items"`
+}
+
 type networkInventory struct {
-	ClusterID       string                `json:"clusterId"`
-	ObservedAt      string                `json:"observedAt"`
-	GatewayAPI      networkGatewaySection `json:"gatewayApi"`
-	NetworkPolicies networkPolicySection  `json:"networkPolicies"`
-	Diagnostics     []networkDiagnostic   `json:"diagnostics"`
+	ClusterID           string                          `json:"clusterId"`
+	ObservedAt          string                          `json:"observedAt"`
+	GatewayAPI          networkGatewaySection           `json:"gatewayApi"`
+	NetworkPolicies     networkPolicySection            `json:"networkPolicies"`
+	ClusterwidePolicies networkClusterwidePolicySection `json:"clusterwidePolicies"`
+	Diagnostics         []networkDiagnostic             `json:"diagnostics"`
 }
 
 type clusterResourceResult struct {
@@ -129,6 +146,14 @@ func (h *ProxyHandler) NetworkInventory(w http.ResponseWriter, r *http.Request) 
 	routes := h.fetchClusterResource(r, clusterID, "apis/gateway.networking.k8s.io/v1/httproutes")
 	policies := h.fetchClusterResource(r, clusterID, "apis/networking.k8s.io/v1/networkpolicies")
 	inventory := buildNetworkInventory(clusterID, gatewayClasses, gateways, routes, policies)
+	clusterwide := h.fetchClusterResource(r, clusterID, "apis/cilium.io/v2/ciliumclusterwidecnetworkpolicies")
+	if clusterwide.Err != "" {
+		inventory.ClusterwidePolicies.Error = clusterwide.Err
+		inventory.Diagnostics = append(inventory.Diagnostics, networkDiagnostic{Code: "CLUSTERWIDE_POLICY_UNAVAILABLE", Severity: "warning", Message: clusterwide.Err})
+	} else {
+		inventory.ClusterwidePolicies.Available = true
+		inventory.ClusterwidePolicies.Items = mapClusterwidePolicies(clusterwide.Body)
+	}
 	h.enrichCertificateDiagnostics(r, clusterID, &inventory)
 	h.enrichRouteDiagnostics(r, clusterID, &inventory)
 	enrichDNSDiagnostics(&inventory)
@@ -161,9 +186,10 @@ func (h *ProxyHandler) fetchClusterResource(r *http.Request, clusterID, path str
 func buildNetworkInventory(clusterID string, gatewayClasses, gateways, routes, policies clusterResourceResult) networkInventory {
 	inventory := networkInventory{
 		ClusterID: clusterID, ObservedAt: time.Now().UTC().Format(time.RFC3339),
-		GatewayAPI:      networkGatewaySection{GatewayClasses: []networkGatewayClass{}, Gateways: []networkGateway{}, HTTPRoutes: []networkHTTPRoute{}},
-		NetworkPolicies: networkPolicySection{Items: []networkPolicySummary{}},
-		Diagnostics:     []networkDiagnostic{},
+		GatewayAPI:          networkGatewaySection{GatewayClasses: []networkGatewayClass{}, Gateways: []networkGateway{}, HTTPRoutes: []networkHTTPRoute{}},
+		NetworkPolicies:     networkPolicySection{Items: []networkPolicySummary{}},
+		ClusterwidePolicies: networkClusterwidePolicySection{Items: []networkClusterwidePolicy{}},
+		Diagnostics:         []networkDiagnostic{},
 	}
 	if gatewayClasses.Err != "" || gateways.Err != "" || routes.Err != "" {
 		inventory.GatewayAPI.Error = firstNonEmpty(gatewayClasses.Err, gateways.Err, routes.Err)
@@ -281,6 +307,25 @@ func mapHTTPRoutes(body []byte) []networkHTTPRoute {
 	sort.Slice(result, func(i, j int) bool {
 		return result[i].Namespace+"/"+result[i].Name < result[j].Namespace+"/"+result[j].Name
 	})
+	return result
+}
+
+func mapClusterwidePolicies(body []byte) []networkClusterwidePolicy {
+	items := mapK8sItems(body)
+	result := make([]networkClusterwidePolicy, 0, len(items))
+	for _, item := range items {
+		metadata := mapObject(item["metadata"])
+		spec := mapObject(item["spec"])
+		annotations := mapObject(metadata["annotations"])
+		result = append(result, networkClusterwidePolicy{
+			Name: stringValue(metadata["name"]), UID: stringValue(metadata["uid"]),
+			Managed:          stringValue(annotations["hnb.io/managed-by"]) != "",
+			EndpointSelector: stringMapValue(mapObject(spec["endpointSelector"])["matchLabels"]),
+			IngressRules:     len(arrayValue(spec["ingress"])), EgressRules: len(arrayValue(spec["egress"])),
+			CreatedAt: stringValue(metadata["creationTimestamp"]),
+		})
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result
 }
 

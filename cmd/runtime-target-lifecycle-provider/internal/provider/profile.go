@@ -37,6 +37,7 @@ func ProfileForProviderID(providerID string) (Profile, error) {
 				"runtime_target.kubernetes.node-manage":            "node-manage",
 				"runtime_target.kubernetes.network-policy":         "network-policy",
 				"runtime_target.kubernetes.gateway":                "gateway",
+				"runtime_target.kubernetes.clusterwide-policy":     "clusterwide-policy",
 				"runtime_target.kubernetes.storage-class":          "storage-class",
 				"runtime_target.kubernetes.pvc-create":             "pvc-create",
 				"runtime_target.kubernetes.pv-create":              "pv-create",

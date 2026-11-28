@@ -84,7 +84,8 @@
               "snapshot-restore",
               "pvc-clone",
               "snapshot-delete",
-              "pvc-delete"
+              "pvc-delete",
+              "clusterwide-policy"
             ],
             "properties": {
               "create": {
@@ -190,6 +191,12 @@
                 ]
               },
               "pvc-delete": {
+                "enum": [
+                  "REQUIRED",
+                  "UNSUPPORTED"
+                ]
+              },
+              "clusterwide-policy": {
                 "enum": [
                   "REQUIRED",
                   "UNSUPPORTED"

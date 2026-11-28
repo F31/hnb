@@ -126,12 +126,27 @@ export interface NetworkInventory {
     error?: string
     items: NetworkPolicySummary[]
   }
+  clusterwidePolicies: {
+    available: boolean
+    error?: string
+    items: NetworkClusterwidePolicy[]
+  }
   diagnostics: NetworkDiagnostic[]
 }
 
 // ---------------------------------------------------------------------------
 // CNI provider bindings (managed by provider_bindings + reconciler)
 // ---------------------------------------------------------------------------
+
+export interface NetworkClusterwidePolicy {
+  name: string
+  uid: string
+  managed: boolean
+  endpointSelector: Record<string, string>
+  ingressRules: number
+  egressRules: number
+  createdAt?: string
+}
 
 export interface NetworkProviderBinding {
   id: string

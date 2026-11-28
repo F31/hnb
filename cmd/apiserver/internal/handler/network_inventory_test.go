@@ -225,3 +225,11 @@ func testCATrustedCertificate(hostname string, notBefore, notAfter time.Time) ([
 		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
 		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), nil
 }
+
+func TestMapClusterwidePolicies(t *testing.T) {
+	body := []byte(`{"items":[{"metadata":{"name":"allow-web","uid":"uid-1","creationTimestamp":"2026-11-27T00:00:00Z","annotations":{"hnb.io/managed-by":"hnb-kubernetes-lifecycle-provider"}},"spec":{"endpointSelector":{"matchLabels":{"app":"web"}},"ingress":[{}],"egress":[{},{}]}}]}`)
+	items := mapClusterwidePolicies(body)
+	if len(items) != 1 || items[0].Name != "allow-web" || items[0].UID != "uid-1" || !items[0].Managed || items[0].EndpointSelector["app"] != "web" || items[0].IngressRules != 1 || items[0].EgressRules != 2 {
+		t.Fatalf("items = %+v", items)
+	}
+}

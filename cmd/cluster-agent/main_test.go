@@ -80,6 +80,8 @@ func TestKubeProxyResourceMethodAllowlist(t *testing.T) {
 		{name: "namespaced CSI capacity discovery", method: http.MethodGet, path: "/apis/storage.k8s.io/v1/namespaces/default/csistoragecapacities", allowed: true},
 		{name: "optional snapshot discovery", method: http.MethodGet, path: "/apis/snapshot.storage.k8s.io/v1/namespaces/default/volumesnapshots", allowed: true},
 		{name: "reference grant discovery", method: http.MethodGet, path: "/apis/gateway.networking.k8s.io/v1beta1/namespaces/backend/referencegrants", allowed: true},
+		{name: "clusterwide policy discovery", method: http.MethodGet, path: "/apis/cilium.io/v2/ciliumclusterwidecnetworkpolicies", allowed: true},
+		{name: "pod disruption budget discovery", method: http.MethodGet, path: "/apis/policy/v1/poddisruptionbudgets", allowed: true},
 		{name: "console pod logs", method: http.MethodGet, path: "/api/v1/namespaces/default/pods/api-0/log", allowed: true},
 		{name: "console service create", method: http.MethodPost, path: "/api/v1/namespaces/default/services", allowed: true},
 		{name: "console workload restart", method: http.MethodPatch, path: "/apis/apps/v1/namespaces/default/deployments/api", allowed: true},

@@ -45,16 +45,33 @@ func (s *PGStore) RegisterConformance(ctx context.Context, signed core.SignedCon
 	if err != nil {
 		return err
 	}
-	evidenceJSON, err := json.Marshal([]ConformanceEvidence{{
+	evidence := append([]ConformanceEvidence(nil), manifest.ConformanceEvidence...)
+	next := ConformanceEvidence{
 		TestName: signed.Report.MatrixVersion + "/" + signed.Report.TargetKind + "/" + signed.Report.Action,
 		Category: "runtime-target-lifecycle", Passed: true, EvidenceRef: signed.EvidenceDigest(),
-	}})
+	}
+	merged := false
+	for index := range evidence {
+		if evidence[index].TestName == next.TestName {
+			evidence[index] = next
+			merged = true
+			break
+		}
+	}
+	if !merged {
+		evidence = append(evidence, next)
+	}
+	evidenceJSON, err := json.Marshal(evidence)
 	if err != nil {
 		return err
 	}
+	expiresAt := signed.Report.ExpiresAt
+	if manifest.ConformanceExpiresAt != nil && manifest.ConformanceExpiresAt.Before(expiresAt) {
+		expiresAt = *manifest.ConformanceExpiresAt
+	}
 	_, err = tx.ExecContext(ctx, `UPDATE provider_manifests SET conformance_level='production_ready',
 		conformance_evidence=$1, conformance_expires_at=$2, resource_requirements=$3, updated_at=now()
-		WHERE provider_id=$4`, string(evidenceJSON), signed.Report.ExpiresAt, string(resourcesJSON), id)
+		WHERE provider_id=$4`, string(evidenceJSON), expiresAt, string(resourcesJSON), id)
 	if err != nil {
 		return err
 	}
@@ -62,11 +79,17 @@ func (s *PGStore) RegisterConformance(ctx context.Context, signed core.SignedCon
 }
 
 func ConformanceMatchesManifest(manifest *ProviderManifest, report core.ConformanceReport) bool {
-	return manifest.ProviderID == report.ProviderID && manifest.Version == report.ProviderVersion &&
-		manifest.ProtocolVersion == "2.0.0" &&
-		manifest.Compatibility["artifactDigest"] == report.ArtifactDigest &&
-		len(manifest.Actions) == 1 && manifest.Actions[0] == report.Action &&
-		ManifestIdentityDigest(manifest) == report.ManifestDigest
+	if manifest.ProviderID != report.ProviderID || manifest.Version != report.ProviderVersion ||
+		manifest.ProtocolVersion != "2.0.0" || manifest.Compatibility["artifactDigest"] != report.ArtifactDigest ||
+		ManifestIdentityDigest(manifest) != report.ManifestDigest {
+		return false
+	}
+	for _, action := range manifest.Actions {
+		if action == report.Action {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *PGStore) ExpireConformance(ctx context.Context) ([]string, error) {

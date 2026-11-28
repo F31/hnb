@@ -27,7 +27,8 @@
         "storage-class": "REQUIRED",
         "pvc-create": "REQUIRED",
         "pv-create": "REQUIRED",
-        "pv-delete": "REQUIRED"
+        "pv-delete": "REQUIRED",
+        "clusterwide-policy": "REQUIRED"
       }
     },
     {
@@ -52,7 +53,8 @@
         "storage-class": "UNSUPPORTED",
         "pvc-create": "UNSUPPORTED",
         "pv-create": "UNSUPPORTED",
-        "pv-delete": "UNSUPPORTED"
+        "pv-delete": "UNSUPPORTED",
+        "clusterwide-policy": "UNSUPPORTED"
       }
     }
   ]

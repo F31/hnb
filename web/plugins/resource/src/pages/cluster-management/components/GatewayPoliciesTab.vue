@@ -9,9 +9,10 @@ import { useRouter } from 'vue-router'
 import { HNBTable, StatusBadge } from '@hnb/ui-kit'
 import type { HNBTableColumn } from '@hnb/ui-kit'
 import { listClusters } from '../api/clusterApi'
-import { deleteNetworkProvider, getNetworkInventory, listNetworkProviders, upsertNetworkProvider } from '../api/networkApi'
+import { deleteNetworkProvider, getNetworkInventory, listNetworkProviders, traceNetworkPolicy, upsertNetworkProvider } from '../api/networkApi'
 import { applyGatewayIntent, applyHTTPRouteIntent, deleteGatewayIntent, rollbackGatewayIntent } from '../api/gatewayIntentApi'
-import type { NetworkDiagnostic, NetworkGateway, NetworkGatewayClass, NetworkHTTPRoute, NetworkInventory, NetworkPolicySummary, NetworkProviderBinding } from '../types/network'
+import { applyClusterwidePolicyIntent, deleteClusterwidePolicyIntent } from '../api/clusterwidePolicyIntentApi'
+import type { NetworkClusterwidePolicy, NetworkDiagnostic, NetworkGateway, NetworkGatewayClass, NetworkHTTPRoute, NetworkInventory, NetworkPolicySummary, NetworkProviderBinding } from '../types/network'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -29,6 +30,13 @@ const busy = ref(false)
 const notice = ref('')
 const formKind = ref<'gateway' | 'httpRoute' | null>(null)
 const formError = ref('')
+const clusterwideFormOpen = ref(false)
+const clusterwideForm = ref({ name: '', policy: '{\n  "endpointSelector": { "matchLabels": { "app": "web" } },\n  "ingress": []\n}' })
+const clusterwideError = ref('')
+const traceFormOpen = ref(false)
+const traceForm = ref({ source: 'app=web', destination: 'app=db', direction: 'egress' })
+const traceError = ref('')
+const traceResult = ref('')
 
 
 const gatewayForm = ref({ namespace: 'default', name: '', gatewayClassName: '', protocol: 'HTTP' as 'HTTP' | 'HTTPS', port: 80, hostname: '', certificateRef: '', description: '' })
@@ -172,6 +180,100 @@ const policyColumns = computed<HNBTableColumn<NetworkPolicySummary>[]>(() => [
   { key: 'types', title: t('resource.clusterMgmt.network.inventory.colPolicyTypes'), render: (row) => row.policyTypes.join(', ') || '--' },
   { key: 'rules', title: t('resource.clusterMgmt.network.inventory.colRules'), render: (row) => `${row.ingressRules}/${row.egressRules}` },
 ])
+
+const clusterwideColumns = computed<HNBTableColumn<NetworkClusterwidePolicy>[]>(() => [
+  { key: 'name', title: t('resource.clusterMgmt.network.inventory.colName'), render: (row) => row.name },
+  { key: 'selector', title: t('resource.clusterMgmt.network.inventory.colSelector'), render: (row) => Object.entries(row.endpointSelector).map(([key, value]) => `${key}=${value}`).join(', ') || t('resource.clusterMgmt.network.inventory.allPods') },
+  { key: 'rules', title: t('resource.clusterMgmt.network.inventory.colRules'), render: (row) => `${row.ingressRules}/${row.egressRules}` },
+  { key: 'managed', title: t('resource.clusterMgmt.network.inventory.colManaged'), render: (row) => badge(row.managed) },
+  { key: 'actions', title: t('resource.clusterMgmt.network.inventory.colActions'), render: (row) => row.managed
+      ? h('button', { type: 'button', class: 'row-action danger', onClick: () => removeClusterwide(row.name, row.uid) }, t('resource.clusterMgmt.network.inventory.action.delete'))
+      : '--' },
+])
+
+function openTrace(): void {
+  traceFormOpen.value = true
+  traceError.value = ''
+  traceResult.value = ''
+}
+
+function parseTracePairs(value: string): Record<string, string> | null {
+  const result: Record<string, string> = {}
+  for (const part of value.split(',')) {
+    const trimmed = part.trim()
+    if (!trimmed) continue
+    const index = trimmed.indexOf('=')
+    if (index <= 0) return null
+    result[trimmed.slice(0, index).trim()] = trimmed.slice(index + 1).trim()
+  }
+  return Object.keys(result).length ? result : null
+}
+
+async function submitTrace(): Promise<void> {
+  const source = parseTracePairs(traceForm.value.source)
+  const destination = parseTracePairs(traceForm.value.destination)
+  if (!source || !destination || !traceForm.value.direction) {
+    traceError.value = t('resource.clusterMgmt.network.inventory.trace.invalid')
+    return
+  }
+  traceError.value = ''
+  traceResult.value = ''
+  busy.value = true
+  try {
+    const result = await traceNetworkPolicy(clusterId.value, { source, destination, direction: traceForm.value.direction })
+    traceResult.value = `${result.verdict}${result.log ? ': ' + result.log : ''}`
+    traceFormOpen.value = false
+  } catch (err) {
+    traceError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    busy.value = false
+  }
+}
+
+function openClusterwide(): void {
+  clusterwideFormOpen.value = true
+  clusterwideError.value = ''
+  clusterwideForm.value = { name: '', policy: '{\n  "endpointSelector": { "matchLabels": { "app": "web" } },\n  "ingress": []\n}' }
+}
+
+async function submitClusterwide(): Promise<void> {
+  if (!clusterwideForm.value.name.trim()) {
+    clusterwideError.value = t('resource.clusterMgmt.network.inventory.form.required')
+    return
+  }
+  let policy: Record<string, unknown>
+  try {
+    const parsed = JSON.parse(clusterwideForm.value.policy)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('policy must be an object')
+    policy = parsed as Record<string, unknown>
+  } catch (err) {
+    clusterwideError.value = err instanceof Error ? err.message : String(err)
+    return
+  }
+  busy.value = true
+  clusterwideError.value = ''
+  try {
+    const receipt = await applyClusterwidePolicyIntent(clusterId.value, clusterwideForm.value.name.trim(), policy)
+    showSubmitted(receipt.operationId)
+    clusterwideFormOpen.value = false
+    await load()
+  } catch (err) {
+    clusterwideError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function removeClusterwide(name: string, uid: string): Promise<void> {
+  if (!window.confirm(`${t('resource.clusterMgmt.network.inventory.action.delete')} ${name}?`)) return
+  try {
+    const receipt = await deleteClusterwidePolicyIntent(clusterId.value, name, uid)
+    showSubmitted(receipt.operationId)
+    await load()
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err)
+  }
+}
 
 function diagnosticSemantic(item: NetworkDiagnostic): 'success' | 'error' | 'warning' | 'default' {
   return item.severity === 'blocked' ? 'error' : item.severity === 'warning' ? 'warning' : 'default'
@@ -328,6 +430,31 @@ onMounted(initialize)
         <HNBTable :columns="providerColumns" :data="providerBindings" :empty-title="t('resource.clusterMgmt.network.inventory.provider.empty')" />
       </section>
 
+      <form v-if="traceFormOpen" class="intent-form" @submit.prevent="submitTrace">
+        <h3>{{ t('resource.clusterMgmt.network.inventory.trace.title') }}</h3>
+        <label>{{ t('resource.clusterMgmt.network.inventory.trace.source') }}<input v-model.trim="traceForm.source" placeholder="app=web" /></label>
+        <label>{{ t('resource.clusterMgmt.network.inventory.trace.destination') }}<input v-model.trim="traceForm.destination" placeholder="app=db" /></label>
+        <label>{{ t('resource.clusterMgmt.network.inventory.trace.direction') }}
+          <select v-model="traceForm.direction"><option value="ingress">ingress</option><option value="egress">egress</option></select>
+        </label>
+        <p v-if="traceError" class="panel-status error" role="alert">{{ traceError }}</p>
+        <div class="form-actions">
+          <button type="submit" class="primary-button" :disabled="busy">{{ t('resource.clusterMgmt.network.inventory.action.submit') }}</button>
+          <button type="button" class="secondary-button" @click="traceFormOpen = false">{{ t('resource.clusterMgmt.network.inventory.action.cancel') }}</button>
+        </div>
+      </form>
+
+      <form v-if="clusterwideFormOpen" class="intent-form" @submit.prevent="submitClusterwide">
+        <h3>{{ t('resource.clusterMgmt.network.inventory.clusterwidePolicies') }}</h3>
+        <label>{{ t('resource.clusterMgmt.network.inventory.form.name') }}<input v-model.trim="clusterwideForm.name" required /></label>
+        <label class="clusterwide-policy-json">{{ t('resource.clusterMgmt.network.inventory.form.policyJson') }}<textarea v-model="clusterwideForm.policy" rows="8" spellcheck="false" /></label>
+        <p v-if="clusterwideError" class="panel-status error" role="alert">{{ clusterwideError }}</p>
+        <div class="form-actions">
+          <button type="submit" class="primary-button" :disabled="busy">{{ t('resource.clusterMgmt.network.inventory.action.submit') }}</button>
+          <button type="button" class="secondary-button" @click="clusterwideFormOpen = false">{{ t('resource.clusterMgmt.network.inventory.action.cancel') }}</button>
+        </div>
+      </form>
+
       <form v-if="formKind === 'gateway'" class="intent-form" @submit.prevent="submitGateway">
         <h3>{{ t('resource.clusterMgmt.network.inventory.action.newGateway') }}</h3>
         <label>{{ t('resource.clusterMgmt.network.inventory.form.name') }}<input v-model.trim="gatewayForm.name" required /></label>
@@ -395,9 +522,21 @@ onMounted(initialize)
         <HNBTable v-if="inventory.gatewayApi.available" :columns="routeColumns" :data="inventory.gatewayApi.httpRoutes" :empty-title="t('resource.clusterMgmt.network.inventory.empty')" />
       </section>
       <section class="inventory-block">
-        <h3>{{ t('resource.clusterMgmt.network.inventory.networkPolicies') }}</h3>
+        <div class="inventory-heading">
+          <h3>{{ t('resource.clusterMgmt.network.inventory.networkPolicies') }}</h3>
+          <button type="button" class="secondary-button" @click="openTrace">{{ t('resource.clusterMgmt.network.inventory.trace.action') }}</button>
+        </div>
+        <p v-if="traceResult" class="panel-status notice">{{ traceResult }}</p>
         <p v-if="!inventory.networkPolicies.available" class="panel-status error">{{ inventory.networkPolicies.error }}</p>
         <HNBTable v-else :columns="policyColumns" :data="inventory.networkPolicies.items" :empty-title="t('resource.clusterMgmt.network.inventory.empty')" />
+      </section>
+      <section class="inventory-block">
+        <div class="inventory-heading">
+          <h3>{{ t('resource.clusterMgmt.network.inventory.clusterwidePolicies') }}</h3>
+          <button type="button" class="secondary-button" @click="openClusterwide">{{ t('resource.clusterMgmt.network.inventory.action.newClusterwidePolicy') }}</button>
+        </div>
+        <p v-if="!inventory.clusterwidePolicies.available" class="panel-status warning">{{ inventory.clusterwidePolicies.error || t('resource.clusterMgmt.network.inventory.clusterwideUnavailable') }}</p>
+        <HNBTable v-else :columns="clusterwideColumns" :data="inventory.clusterwidePolicies.items" :empty-title="t('resource.clusterMgmt.network.inventory.empty')" />
       </section>
     </template>
   </section>
@@ -425,7 +564,8 @@ onMounted(initialize)
 .intent-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; padding: 14px; border: 1px solid var(--hnb-color-border, #e2e7ef); border-radius: 6px; background: var(--hnb-color-bg-elevated, #f6f8fb); }
 .intent-form h3 { grid-column: 1 / -1; margin: 0; font-size: 14px; }
 .intent-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
-.intent-form input, .intent-form select { padding: 6px 8px; border: 1px solid var(--hnb-color-border, #e2e7ef); border-radius: 4px; }
+.intent-form input, .intent-form select, .intent-form textarea { padding: 6px 8px; border: 1px solid var(--hnb-color-border, #e2e7ef); border-radius: 4px; font-family: monospace; }
+.clusterwide-policy-json { grid-column: 1 / -1; }
 .form-actions { grid-column: 1 / -1; display: flex; gap: 8px; }
 .row-actions { display: flex; gap: 8px; }
 .row-action { padding: 2px 6px; border: 1px solid var(--hnb-color-border, #e2e7ef); border-radius: 4px; background: #fff; cursor: pointer; }

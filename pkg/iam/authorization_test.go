@@ -174,6 +174,8 @@ func TestClusterActionMappings(t *testing.T) {
 		{kind: "ApplyNetworkPolicy", want: ActionUpdate},
 		{kind: "RollbackNetworkPolicy", want: ActionUpdate},
 		{kind: "DeleteNetworkPolicy", want: ActionDelete},
+		{kind: "ApplyClusterwidePolicy", want: ActionUpdate},
+		{kind: "DeleteClusterwidePolicy", want: ActionDelete},
 		{kind: "CreatePersistentVolumeClaim", want: ActionCreate},
 		{kind: "CreatePersistentVolume", want: ActionCreate},
 		{kind: "CreateVolumeSnapshot", want: ActionCreate},
