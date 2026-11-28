@@ -43,3 +43,14 @@ func TestWriteExecuteFailure(t *testing.T) {
 		t.Fatalf("response = %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestRoleFunc(t *testing.T) {
+	called := false
+	role := RoleFunc{RoleName: "x", RunFunc: func(context.Context) error { called = true; return nil }}
+	if role.Name() != "x" {
+		t.Fatalf("name = %s", role.Name())
+	}
+	if err := role.Run(context.Background()); err != nil || !called {
+		t.Fatalf("role func did not run: %v", err)
+	}
+}

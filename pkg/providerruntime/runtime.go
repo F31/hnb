@@ -38,3 +38,15 @@ func RunRoles(ctx context.Context, roles ...Role) error {
 	}
 	return nil
 }
+
+// RoleFunc adapts a function into a Role. It is useful for existing providers
+// that already own their setup and only need common supervision.
+type RoleFunc struct {
+	RoleName string
+	RunFunc  func(context.Context) error
+}
+
+func (r RoleFunc) Name() string { return r.RoleName }
+func (r RoleFunc) Run(ctx context.Context) error {
+	return r.RunFunc(ctx)
+}

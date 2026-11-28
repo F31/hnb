@@ -32,29 +32,26 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	if roles["gateway"] {
-		if err := startGateway(ctx); err != nil {
-			log.Fatalf("gateway role: %v", err)
-		}
-	}
+	active := make([]providerruntime.Role, 0, 3)
 	if roles["network"] {
-		if err := startNetwork(ctx); err != nil {
-			log.Fatalf("network role: %v", err)
-		}
+		active = append(active, providerruntime.RoleFunc{RoleName: "network", RunFunc: runNetwork})
+	}
+	if roles["gateway"] {
+		active = append(active, providerruntime.RoleFunc{RoleName: "gateway", RunFunc: runGateway})
 	}
 	if roles["storage"] {
-		if err := startStorage(ctx); err != nil {
-			log.Fatalf("storage role: %v", err)
-		}
+		active = append(active, providerruntime.RoleFunc{RoleName: "storage", RunFunc: runStorage})
 	}
 	startMetrics(ctx, roles)
 
-	log.Printf("hnb-core-provider roles=%s started", strings.Join(roleNames(roles), ","))
-	<-ctx.Done()
+	log.Printf("hnb-core-provider roles=%s starting", strings.Join(roleNames(roles), ","))
+	if err := providerruntime.RunRoles(ctx, active...); err != nil {
+		log.Fatalf("provider role failed: %v", err)
+	}
 	log.Println("hnb-core-provider shutting down")
 }
 
-func startGateway(ctx context.Context) error {
+func runGateway(ctx context.Context) error {
 	cfg, err := gatewayconfig.Load()
 	if err != nil {
 		return err
@@ -75,21 +72,18 @@ func startGateway(ctx context.Context) error {
 		nc.Close()
 		return err
 	}
-	go func() {
-		if w.Applier() != nil {
-			gatewaynats.NewGatewayReconciler(w.Applier(), 5*time.Minute).Start(ctx)
-		}
-	}()
-	go func() {
-		if err := w.Start(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("gateway worker stopped: %v", err)
-		}
-		nc.Close()
-	}()
-	return nil
+	if w.Applier() != nil {
+		go gatewaynats.NewGatewayReconciler(w.Applier(), 5*time.Minute).Start(ctx)
+	}
+	defer nc.Close()
+	err = w.Start(ctx)
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
 }
 
-func startNetwork(ctx context.Context) error {
+func runNetwork(ctx context.Context) error {
 	dsn := os.Getenv("DB_DSN")
 	if dsn == "" {
 		return errors.New("DB_DSN is required for the network role")
@@ -130,17 +124,16 @@ func startNetwork(ctx context.Context) error {
 		_ = db.Close()
 		return err
 	}
-	go func() {
-		defer nc.Close()
-		defer db.Close()
-		if err := w.Start(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("network worker stopped: %v", err)
-		}
-	}()
-	return nil
+	defer nc.Close()
+	defer db.Close()
+	err = w.Start(ctx)
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
 }
 
-func startStorage(ctx context.Context) error {
+func runStorage(ctx context.Context) error {
 	providerID := getEnv("STORAGE_PROVIDER_ID", "storage.retained-volume.kubernetes")
 	targetID := os.Getenv("STORAGE_TARGET_ID")
 	kubeconfig := os.Getenv("STORAGE_KUBECONFIG_FILE")
@@ -171,13 +164,12 @@ func startStorage(ctx context.Context) error {
 		defer cancel()
 		_ = server.Shutdown(shutdown)
 	}()
-	go func() {
-		log.Printf("storage role %s listening on %s", providerID, server.Addr)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Printf("storage role stopped: %v", err)
-		}
-	}()
-	return nil
+	log.Printf("storage role %s listening on %s", providerID, server.Addr)
+	err = server.ListenAndServe()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
 }
 
 func startMetrics(ctx context.Context, roles map[string]bool) {
