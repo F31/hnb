@@ -22,10 +22,11 @@ use (
 	cmd/operation-worker
 	cmd/platform-api
 	cmd/plugin-worker
-	cmd/provider-conformance
 	cmd/provider-bootstrap-refresher
+	cmd/provider-conformance
 	cmd/rbac-syncer
 	cmd/runtime-target-lifecycle-provider
+	cmd/storage-retained-volume-provider
 	cmd/tunnel-server
 	pkg/alert
 	pkg/appstore

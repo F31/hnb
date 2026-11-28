@@ -56,6 +56,12 @@ class WholeChartDigestTests(unittest.TestCase):
             entry["image"] = dict(raw.get("image") or {}, digest=DIGEST)
             if name == "kubernetes-provider":
                 entry["allowedNamespaces"] = ["fixture-runtime"]
+            if name == "karmada-provider":
+                entry["karmada"] = {**raw.get("karmada", {}), "kubeconfigSecret": "fixture-karmada"}
+            if name == "storage-retained-volume-provider":
+                entry["targetId"] = "11111111-1111-4111-8111-111111111111"
+                entry["kubeconfig"] = {**raw.get("kubeconfig", {}), "existingSecret": "fixture-kubeconfig"}
+                entry["identity"] = {**raw.get("identity", {}), "existingManifestSecret": "fixture-manifest", "issuer": "https://issuer.hnb.test"}
             if name == "operation-worker":
                 entry["serviceTokenFiles"] = ["fixture-provider.token"]
                 entry["sandbox"] = {**raw.get("sandbox", {}), "digest": DIGEST}
@@ -165,6 +171,12 @@ class WholeChartDigestTests(unittest.TestCase):
         self.assertTrue(staged["readOnly"])
         volume = next(v for v in pod["volumes"] if v["name"] == "staged-provider-tokens")
         self.assertEqual(volume["emptyDir"], {"medium": "Memory", "sizeLimit": "64Ki"})
+        refresher = next(c for c in pod["containers"] if c["name"] == "refresh-provider-tokens")
+        self.assertIn("@sha256:", refresher["image"])
+        self.assertIn("while true", " ".join(refresher["command"]))
+        self.assertIn("mv", " ".join(refresher["command"]))
+        self.assertEqual(refresher["securityContext"]["runAsUser"], 65532)
+        self.assertFalse(refresher["securityContext"]["allowPrivilegeEscalation"])
 
     def test_operation_worker_requires_explicit_provider_token_staging(self):
         result = self.render_all(lambda doc: doc["operation-worker"].update(serviceTokenFiles=[]))
@@ -265,7 +277,7 @@ class WholeChartDigestTests(unittest.TestCase):
         def drop(doc):
             for name, entry in doc.items():
                 if isinstance(entry, dict) and isinstance(entry.get("nats"), dict):
-                    entry["nats"].pop("existingAccountSecret", None)
+                    entry["nats"]["existingAccountSecret"] = ""
 
         result = self.render_all(drop)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -379,13 +391,14 @@ class WholeChartDigestTests(unittest.TestCase):
             self.assertGreaterEqual(startup["periodSeconds"] * startup["failureThreshold"], 240)
 
     def test_core_probes_can_be_disabled_for_older_images(self):
+        core = {"apiserver", "app-market", "platform-api", "operation-worker", "extension-controller"}
         def disable(doc):
-            for name in ("apiserver", "app-market", "platform-api", "operation-worker", "extension-controller"):
+            for name in core:
                 doc[name]["probes"] = {"enabled": False}
         result = self.render_all(disable)
         self.assertEqual(result.returncode, 0, result.stderr)
         for doc in yaml.safe_load_all(result.stdout):
-            if doc and doc["kind"] == "Deployment":
+            if doc and doc["kind"] == "Deployment" and doc["metadata"]["name"] in core:
                 container = doc["spec"]["template"]["spec"]["containers"][0]
                 self.assertNotIn("startupProbe", container)
 

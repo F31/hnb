@@ -25,3 +25,43 @@ groups:
         annotations:
           summary: HNB TLS certificate {{ $labels.secret }} has expired
           runbook_url: /runbooks/slo-capacity-certificate
+      - alert: HNBPostgresNotReady
+        expr: hnb_component_ready{component="postgres"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: HNB PostgreSQL dependency is not ready
+          runbook_url: /runbooks/ops-alert-rules
+      - alert: HNBWorkerNodeNotReady
+        expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Kubernetes node {{ $labels.node }} is NotReady
+          runbook_url: /runbooks/production-lifecycle
+      - alert: HNBNodeDiskPressure
+        expr: kube_node_status_condition{condition="DiskPressure",status="true"} == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Kubernetes node {{ $labels.node }} reports DiskPressure
+          runbook_url: /runbooks/production-lifecycle
+      - alert: HNBNodeDiskLow
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs",mountpoint!=""} / node_filesystem_size_bytes{fstype!~"tmpfs|ramfs",mountpoint!=""}) < 0.15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Node filesystem {{ $labels.mountpoint }} on {{ $labels.instance }} is below 15% free
+          runbook_url: /runbooks/ops-alert-rules
+      - alert: HNBVolumeLow
+        expr: (kubelet_volume_stats_available_bytes / kubelet_volume_stats_capacity_bytes) < 0.15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: PVC {{ $labels.persistentvolumeclaim }} in {{ $labels.namespace }} is below 15% free
+          runbook_url: /runbooks/ops-alert-rules

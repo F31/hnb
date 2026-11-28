@@ -104,6 +104,7 @@ type LockCompatibility struct {
 	Arch               []string `yaml:"arch" json:"arch"`
 	KubernetesVersions []string `yaml:"kubernetesVersions" json:"kubernetesVersions"`
 	Profiles           []string `yaml:"profiles" json:"profiles"`
+	Topologies         []string `yaml:"topologies,omitempty" json:"topologies,omitempty"`
 	Reports            []string `yaml:"reports" json:"reports"`
 }
 
@@ -185,6 +186,16 @@ func (l *ReleaseLock) Validate() []string {
 	if len(l.Compatibility.OS) == 0 || len(l.Compatibility.Arch) == 0 {
 		problems = append(problems, "lock compatibility must declare at least one OS and architecture")
 	}
+	seenTopologies := map[string]bool{}
+	for _, topology := range l.Compatibility.Topologies {
+		if !knownTopology(topology) {
+			problems = append(problems, fmt.Sprintf("ReleaseLock declares unknown topology %q", topology))
+		}
+		if seenTopologies[topology] {
+			problems = append(problems, fmt.Sprintf("ReleaseLock declares duplicate topology %q", topology))
+		}
+		seenTopologies[topology] = true
+	}
 	for i, p := range l.Profiles {
 		if !knownProfileName(p.Name) {
 			problems = append(problems, fmt.Sprintf("profiles[%d] (%s) is not a known profile", i, p.Name))
@@ -220,7 +231,7 @@ func (l *ReleaseLock) Validate() []string {
 // knownProfileName reports whether a name is one of the certified profiles.
 func knownProfileName(name string) bool {
 	switch Profile(name) {
-	case ProfileMinimal, ProfileLiteHA, ProfileFused3, ProfileStandardHA, ProfileEnterprise:
+	case ProfileMinimal, ProfileLiteHA, ProfileFused3, ProfileManagementFleet, ProfileStandardHA, ProfileEnterprise:
 		return true
 	default:
 		return false
@@ -249,6 +260,9 @@ func (l *ReleaseLock) ValidateCompatibility(c *DeploymentConfig, ev *EvidenceMat
 	}
 	if c.Spec.Cluster.Strategy == StrategyProvision && !containsStr(l.Compatibility.KubernetesVersions, c.Spec.Cluster.KubernetesVersion) {
 		problems = append(problems, "ReleaseLock compatibility does not include the requested Kubernetes version")
+	}
+	if c.Spec.Cluster.Topology != "" && len(l.Compatibility.Topologies) > 0 && !containsStr(l.Compatibility.Topologies, c.Spec.Cluster.Topology) {
+		problems = append(problems, "ReleaseLock compatibility does not include the requested topology")
 	}
 	for _, os := range l.Compatibility.OS {
 		if !containsStr(ev.CertifiedOS, os) {

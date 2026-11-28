@@ -205,6 +205,7 @@ func TestHAOverlayReplicasMatchShape(t *testing.T) {
 	}{
 		{"lite-ha.yaml", ProfileLiteHA, map[string]int{"apiserver": 3, "operation-worker": 3, "platform-api": 3, "tunnel-server": 3, "cluster-router": 3, "portal": 3}},
 		{"fused-3.yaml", ProfileFused3, map[string]int{"apiserver": 3, "operation-worker": 3, "platform-api": 3, "tunnel-server": 3, "cluster-router": 3, "portal": 3}},
+		{"management-fleet.yaml", ProfileManagementFleet, map[string]int{"apiserver": 3, "operation-worker": 3, "platform-api": 3, "tunnel-server": 3, "cluster-router": 3, "portal": 3}},
 		{"standard-ha.yaml", ProfileStandardHA, map[string]int{"apiserver": 3, "plugin-worker": 3}},
 		{"enterprise.yaml", ProfileEnterprise, map[string]int{"apiserver": 5, "operation-worker": 5, "platform-api": 5, "plugin-worker": 5}},
 	}
@@ -231,6 +232,7 @@ func TestOverlayBackingsMatchShape(t *testing.T) {
 		{"minimal.yaml", ProfileMinimal},
 		{"lite-ha.yaml", ProfileLiteHA},
 		{"fused-3.yaml", ProfileFused3},
+		{"management-fleet.yaml", ProfileManagementFleet},
 		{"standard-ha.yaml", ProfileStandardHA},
 		{"enterprise.yaml", ProfileEnterprise},
 	}
@@ -262,5 +264,23 @@ func TestFused3ShapeIsTopologyVariantOfLiteHA(t *testing.T) {
 	}
 	if fused.Digest() == lite.Digest() {
 		t.Fatal("Fused3 and LiteHA must have distinct digests")
+	}
+}
+
+func TestManagementFleetShapeIsManagementOnly(t *testing.T) {
+	shape := ProfileShapeData()[ProfileManagementFleet]
+	if shape.Topology != "management-fleet" || shape.Backings != BackingExternal || len(shape.Storage) != 0 {
+		t.Fatalf("shape = %+v", shape)
+	}
+	if shape.Components["cluster-agent"] != 0 || shape.Components["cilium-provider"] != 0 {
+		t.Fatalf("management fleet must not run target-side components: %+v", shape.Components)
+	}
+	for _, capability := range shape.Capabilities {
+		if capability == CapAgent || capability == CapCNI {
+			t.Fatalf("management fleet must not claim %s", capability)
+		}
+	}
+	if shape.Components["apiserver"] != 3 || shape.Components["operation-worker"] != 3 {
+		t.Fatalf("management plane replicas = %+v", shape.Components)
 	}
 }

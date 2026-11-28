@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -80,6 +81,13 @@ func TestCollectCLIProducesIdentityAndEvidence(t *testing.T) {
 	if !strings.Contains(entries["diagnosis/reason-codes.json"], "PLATFORM_LOGIN_FAILED") {
 		t.Fatalf("reason codes not carried into the bundle: %s", entries["diagnosis/reason-codes.json"])
 	}
+	var identity struct {
+		Classification string `json:"classification"`
+		RetainUntil    string `json:"retainUntil"`
+	}
+	if err := json.Unmarshal([]byte(entries["bundle-identity.json"]), &identity); err != nil || identity.Classification != "internal" || identity.RetainUntil == "" {
+		t.Fatalf("bundle identity lacks retention metadata: %+v err=%v", identity, err)
+	}
 	fi, err := os.Stat(output)
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("archive must be private 0600: %v %v", fi, err)
@@ -143,6 +151,45 @@ func TestCollectFetchesRedactedTenantDiagnostics(t *testing.T) {
 	}
 	if strings.Contains(facts, "must-not-leave") || strings.Contains(facts, "fixture-api-token") {
 		t.Fatalf("diagnostics facts leaked secret-shaped data: %s", facts)
+	}
+}
+
+func TestCollectRejectsNonHTTPSUploadAndBadRetention(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "diagnostics.tar.gz")
+	if code, _, errOut := runCLI(t, "collect", "--output", output, "--upload-url", "http://example.com/upload"); code == ExitSuccess || !strings.Contains(errOut, "HTTPS") {
+		t.Fatalf("non-HTTPS upload accepted: %d %s", code, errOut)
+	}
+	if _, err := os.Stat(output); err == nil {
+		t.Fatal("collect wrote an archive despite an invalid upload URL")
+	}
+	if code, _, errOut := runCLI(t, "collect", "--output", output, "--retention", "0s"); code == ExitSuccess || !strings.Contains(errOut, "retention") {
+		t.Fatalf("invalid retention accepted: %d %s", code, errOut)
+	}
+}
+
+func TestCollectUploadsBundleWithDigestAndRetention(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.Header.Get("Content-Type") != "application/gzip" ||
+			!strings.HasPrefix(r.Header.Get("X-HNB-Bundle-Digest"), "sha256:") ||
+			r.Header.Get("X-HNB-Retain-Until") == "" {
+			t.Fatalf("unexpected upload request: method=%s digest=%q retain=%q", r.Method, r.Header.Get("X-HNB-Bundle-Digest"), r.Header.Get("X-HNB-Retain-Until"))
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil || len(body) == 0 {
+			t.Fatalf("upload body empty: %v", err)
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+	platformClientOverride = server.Client()
+	t.Cleanup(func() { platformClientOverride = nil })
+	output := filepath.Join(t.TempDir(), "diagnostics.tar.gz")
+	code, out, errOut := runCLI(t, "collect", "--output", output, "--retention", "24h", "--upload-url", server.URL)
+	if code != ExitSuccess {
+		t.Fatalf("collect upload failed: %d %s %s", code, out, errOut)
+	}
+	if !strings.Contains(out, "retainUntil=") {
+		t.Fatalf("collect output missing retention: %s", out)
 	}
 }
 

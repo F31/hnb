@@ -1,0 +1,13 @@
+# Management-fleet candidate: management plane only; business clusters are
+# imported RuntimeTargets. Requires external PostgreSQL/NATS bindings.
+global: {deploymentProfile: ManagementFleet, backings: external, controlPlaneDomains: 3, topology: management-fleet}
+apiserver: {replicaCount: 3}
+operation-worker: {replicaCount: 3}
+platform-api: {replicaCount: 3}
+tunnel-server: {replicaCount: 3}
+cluster-router: {replicaCount: 3}
+portal: {replicaCount: 3}
+postgresql: {enabled: false}
+nats: {enabled: false}
+cluster-agent: {enabled: false}
+cilium-provider: {enabled: false}

@@ -76,11 +76,12 @@ const (
 type Profile string
 
 const (
-	ProfileMinimal    Profile = "Minimal"
-	ProfileLiteHA     Profile = "LiteHA"
-	ProfileFused3     Profile = "Fused3"
-	ProfileStandardHA Profile = "StandardHA"
-	ProfileEnterprise Profile = "Enterprise"
+	ProfileMinimal         Profile = "Minimal"
+	ProfileLiteHA          Profile = "LiteHA"
+	ProfileFused3          Profile = "Fused3"
+	ProfileManagementFleet Profile = "ManagementFleet"
+	ProfileStandardHA      Profile = "StandardHA"
+	ProfileEnterprise      Profile = "Enterprise"
 )
 
 // NodeRole identifies a bootstrap node role.
@@ -132,6 +133,7 @@ type ConfigSpec struct {
 
 type ClusterConfig struct {
 	Strategy          Strategy      `yaml:"strategy" json:"strategy"`
+	Topology          string        `yaml:"topology,omitempty" json:"topology,omitempty"`
 	Distribution      string        `yaml:"distribution" json:"distribution"`
 	KubernetesVersion string        `yaml:"kubernetesVersion" json:"kubernetesVersion"`
 	APIEndpoint       string        `yaml:"apiEndpoint" json:"apiEndpoint"`
@@ -307,18 +309,30 @@ func (c *DeploymentConfig) validate(ev *EvidenceMatrix, preparing bool) []string
 		problems = append(problems, "mode=managed requires a platform context and tenant-bound SecretReference contract that is not implemented; use server-authoritative cluster commands when available")
 	}
 	switch c.Spec.Profile {
-	case ProfileMinimal, ProfileLiteHA, ProfileStandardHA, ProfileEnterprise:
+	case ProfileMinimal, ProfileLiteHA, ProfileManagementFleet, ProfileStandardHA, ProfileEnterprise:
 	default:
 		problems = append(problems, fmt.Sprintf("invalid profile %q", c.Spec.Profile))
 	}
 	if !validLocalPath(c.Spec.ReleaseLock) {
 		problems = append(problems, "spec.releaseLock is required (a real release lock, not a handwritten example)")
 	}
+	if c.Spec.Cluster.Topology != "" && !knownTopology(c.Spec.Cluster.Topology) {
+		problems = append(problems, fmt.Sprintf("invalid cluster.topology %q", c.Spec.Cluster.Topology))
+	}
 	problems = append(problems, c.Spec.Cluster.validate(c.Spec.Mode, ev)...)
 	problems = append(problems, c.Spec.Platform.validate()...)
 	problems = append(problems, c.Spec.Artifacts.validate(preparing)...)
 	problems = append(problems, c.Spec.Timeouts.validate()...)
 	return problems
+}
+
+func knownTopology(value string) bool {
+	switch value {
+	case "separated", "fused3", "ha3n":
+		return true
+	default:
+		return false
+	}
 }
 
 func (cc ClusterConfig) validate(mode Mode, ev *EvidenceMatrix) []string {

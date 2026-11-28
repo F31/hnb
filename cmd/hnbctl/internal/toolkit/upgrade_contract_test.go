@@ -183,3 +183,34 @@ func TestPlanUpgradeAllowsSameProfilePatch(t *testing.T) {
 		t.Fatalf("same-profile patch steps wrong: %+v", plan.Steps)
 	}
 }
+
+func TestReleaseLockTopologyDeclarations(t *testing.T) {
+	lock, err := DecodeReleaseLock([]byte(trainLock("  topologies: [separated, fused3, ha3n]\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := lock.Validate(); len(problems) != 0 {
+		t.Fatalf("valid topology declarations rejected: %v", problems)
+	}
+	bad, err := DecodeReleaseLock([]byte(trainLock("  topologies: [bogus, bogus]\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems := strings.Join(bad.Validate(), ";")
+	if !strings.Contains(problems, "unknown topology") || !strings.Contains(problems, "duplicate topology") {
+		t.Fatalf("bad topology declarations accepted: %v", problems)
+	}
+}
+
+func TestReleaseLockRejectsUndeclaredTopology(t *testing.T) {
+	lock := &ReleaseLock{Compatibility: LockCompatibility{
+		OS: []string{"ubuntu-24.04"}, Arch: []string{"amd64"}, Profiles: []string{"Minimal"},
+		Topologies: []string{"separated"},
+	}}
+	cfg := &DeploymentConfig{Spec: ConfigSpec{Profile: ProfileMinimal, Cluster: ClusterConfig{Strategy: StrategyExisting, Topology: "fused3"}}}
+	ev := &EvidenceMatrix{CertifiedOS: []string{"ubuntu-24.04"}, CertifiedArch: []string{"amd64"}}
+	problems := strings.Join(lock.ValidateCompatibility(cfg, ev), ";")
+	if !strings.Contains(problems, "requested topology") {
+		t.Fatalf("undeclared topology accepted: %v", problems)
+	}
+}

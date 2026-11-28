@@ -1,0 +1,12 @@
+{
+  "name": "Kubernetes runtime target lifecycle provider",
+  "version": "0.1.0",
+  "protocolVersion": "2.0.0",
+  "capabilities": ["cluster-lifecycle", "network", "storage"],
+  "actions": [
+    "create", "import", "upgrade", "unmanage", "node-manage",
+    "network-policy", "gateway", "pvc-expand", "pvc-create", "pvc-clone",
+    "pv-create", "pv-delete", "pvc-delete", "storage-class",
+    "snapshot-create", "snapshot-restore", "snapshot-delete", "clusterwide-policy"
+  ]
+}

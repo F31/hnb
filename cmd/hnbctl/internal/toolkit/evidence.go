@@ -221,6 +221,7 @@ var CurrentEvidence = &EvidenceMatrix{
 		{Name: "Minimal", Status: "certified", Backings: []string{"bundled"}, Reasons: []string{"existing-route bundled full platform delivery E2E passed; see docs/acceptance/reports/20261016-existing-minimal-e2e.md. Bootstrap route remains blocked by its own route gate."}},
 		{Name: "LiteHA", Status: "certified", Backings: []string{"in-cluster-ha"}, Reasons: []string{"3 control-plane domains; CNPG primary failover RTO 15.851s with RPO=0 for committed row; JetStream node failover RTO 12.523s; see docs/acceptance/reports/20261113-incluster-ha-failover.md"}},
 		{Name: "Fused3", Status: "blocked", Backings: []string{"in-cluster-ha"}, Reasons: []string{"Fused-3 topology preflight/profile exists, but independent host-level failure, zone, resource-contention and quorum evidence is not yet executed"}},
+		{Name: "ManagementFleet", Status: "blocked", Backings: []string{"external"}, Reasons: []string{"management-only profile exists but external PG/NATS, multi-target fleet failover and no-workload-host evidence is not executed"}},
 		{Name: "StandardHA", Status: "blocked", Backings: []string{"in-cluster-ha", "external"}, Reasons: []string{"no certified HA topology evidence"}},
 		{Name: "Enterprise", Status: "blocked", Backings: []string{"in-cluster-ha", "external"}, Reasons: []string{"no capacity or recovery evidence"}},
 	},
@@ -235,4 +236,4 @@ var CurrentEvidence = &EvidenceMatrix{
 	},
 }
 
-var profilePattern = regexp.MustCompile(`^(Minimal|LiteHA|Fused3|StandardHA|Enterprise)$`)
+var profilePattern = regexp.MustCompile(`^(Minimal|LiteHA|Fused3|ManagementFleet|StandardHA|Enterprise)$`)

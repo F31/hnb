@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -17,6 +18,7 @@ import (
 const storageManagedBy = "hnb-storage"
 
 var (
+	snapshotReadyTimeout   = 2 * time.Minute
 	volumeSnapshotGVR      = schema.GroupVersionResource{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshots"}
 	volumeSnapshotClassGVR = schema.GroupVersionResource{Group: "snapshot.storage.k8s.io", Version: "v1", Resource: "volumesnapshotclasses"}
 )
@@ -94,6 +96,15 @@ func createVolumeSnapshot(ctx context.Context, typed kubernetes.Interface, dyn d
 		return nil, fail(409, ErrorResourceConflict, false, "VolumeSnapshot is not owned by the storage provider")
 	}
 	ready, reason, restoreSize := snapshotStatus(existing)
+	if !ready {
+		if snapshotReadyTimeout <= 0 {
+			return nil, fail(409, ErrorResourceConflict, false, "VolumeSnapshot %q is not ReadyToUse: %s", name, reason)
+		}
+		ready, reason, restoreSize, err = waitForSnapshotReady(ctx, dyn, namespace, name)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return map[string]string{
 		"action": "snapshot.created", "namespace": namespace, "name": name, "uid": string(existing.GetUID()),
 		"namespace/sourcePVC": sourcePVC, "snapshotClassName": className, "readyToUse": boolString(ready),
@@ -176,6 +187,31 @@ func clonePersistentVolumeClaim(ctx context.Context, typed kubernetes.Interface,
 		return nil, targetError("clone PVC", err)
 	}
 	return map[string]string{"action": "pvc.cloned", "namespace": namespace, "name": name, "uid": string(created.UID), "sourcePVC": sourceName, "size": requested.String()}, nil
+}
+
+func waitForSnapshotReady(ctx context.Context, dyn dynamic.Interface, namespace, name string) (bool, string, string, error) {
+	deadline := time.Now().Add(snapshotReadyTimeout)
+	for {
+		snapshot, err := snapshotByName(ctx, dyn, namespace, name)
+		if err != nil {
+			return false, "", "", err
+		}
+		if snapshot == nil {
+			return false, "", "", fail(404, ErrorResourceConflict, false, "VolumeSnapshot %q disappeared while waiting for readiness", name)
+		}
+		ready, reason, restoreSize := snapshotStatus(snapshot)
+		if ready {
+			return true, "", restoreSize, nil
+		}
+		if time.Now().After(deadline) {
+			return false, reason, "", fail(409, ErrorResourceConflict, false, "VolumeSnapshot %q did not become ReadyToUse within %s: %s", name, snapshotReadyTimeout, reason)
+		}
+		select {
+		case <-ctx.Done():
+			return false, reason, "", targetError("wait for VolumeSnapshot readiness", ctx.Err())
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func snapshotByName(ctx context.Context, dyn dynamic.Interface, namespace, name string) (*unstructured.Unstructured, error) {

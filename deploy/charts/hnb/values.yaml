@@ -55,6 +55,8 @@ cloudnative-pg:
 # Candidate components: opt in with verified images and required Secret refs.
 plugin-worker:
   enabled: false
+storage-retained-volume-provider:
+  enabled: false
 runtime-target-lifecycle-provider:
   enabled: false
 portal:

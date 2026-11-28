@@ -2,7 +2,8 @@
 # Read-only preflight for the production LiteHA/Fused-3 + in-cluster-ha + air-gap
 # profile. It does not install, mutate, or certify anything. Any FAIL is a blocker.
 # Fused-3 requires HNB_TOPOLOGY=fused3 and hnb.io/workload-host=true on every
-# control-plane node; the old worker grep cannot count fused nodes.
+# control-plane node; HA3N uses HNB_TOPOLOGY=ha3n + HNB_MIN_WORKERS=N and accepts
+# either dedicated workers or additional workload-host fusion nodes.
 set -u -o pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -12,6 +13,7 @@ HNB_AIRGAP_BUNDLE="${HNB_AIRGAP_BUNDLE:-}"
 HNB_AIRGAP_LOCK="${HNB_AIRGAP_LOCK:-}"
 HNB_AIRGAP_CACHE="${HNB_AIRGAP_CACHE:-}"
 HNB_TOPOLOGY="${HNB_TOPOLOGY:-separated}"
+HNB_MIN_WORKERS="${HNB_MIN_WORKERS:-2}"
 HNB_PREFLIGHT_TOPOLOGY_ONLY="${HNB_PREFLIGHT_TOPOLOGY_ONLY:-0}"
 failures=0
 warnings=0
@@ -35,9 +37,9 @@ fi
 
 context="$(kubectl config current-context 2>/dev/null || true)"
 case "$HNB_TOPOLOGY" in
-  separated|fused3) : ;;
+  separated|fused3|ha3n) : ;;
   *)
-    fail "HNB_TOPOLOGY must be separated or fused3"
+    fail "HNB_TOPOLOGY must be separated, fused3 or ha3n"
     printf '\nsummary: failures=%d warnings=%d\nresult: BLOCKED (invalid topology)\n' "$failures" "$warnings"
     exit 1
     ;;
@@ -70,6 +72,26 @@ if [ "$HNB_TOPOLOGY" = "fused3" ]; then
     pass "control-plane taint: none (fused workloads can schedule)"
   else
     fail "control-plane taint present: $cp_taints (remove it or prove full tolerations before Fused-3)"
+  fi
+elif [ "$HNB_TOPOLOGY" = "ha3n" ]; then
+  case "$HNB_MIN_WORKERS" in
+    *[!0-9]*|"") fail "HNB_MIN_WORKERS must be an integer >=2"; HNB_MIN_WORKERS=2 ;;
+    *) if [ "$HNB_MIN_WORKERS" -lt 2 ]; then fail "HNB_MIN_WORKERS must be >=2 for HA3N"; fi ;;
+  esac
+  workload_hosts="$(kubectl get nodes -o go-template='{{range .items}}{{if eq (index .metadata.labels "hnb.io/workload-host") "true"}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' 2>/dev/null | sed '/^$/d' | wc -l | tr -d ' ')"
+  fused_hosts="$(kubectl get nodes -o go-template='{{range .items}}{{if and (index .metadata.labels "node-role.kubernetes.io/control-plane") (eq (index .metadata.labels "hnb.io/workload-host") "true")}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' 2>/dev/null | sed '/^$/d' | wc -l | tr -d ' ')"
+  labeled_extra=$(( ${workload_hosts:-0} - ${control_planes:-0} ))
+  if [ "$labeled_extra" -lt 0 ]; then labeled_extra=0; fi
+  additional_workers="$workers"
+  if [ "$labeled_extra" -gt "$additional_workers" ]; then additional_workers="$labeled_extra"; fi
+  if [ "${control_planes:-0}" -ge 3 ] && [ "$additional_workers" -ge "$HNB_MIN_WORKERS" ]; then
+    pass "additional workload hosts: $additional_workers (minimum $HNB_MIN_WORKERS; dedicated_workers=${workers:-0}, labeled_extra=$labeled_extra)"
+  else
+    fail "additional workload hosts: $additional_workers < $HNB_MIN_WORKERS (requires >=3 control-plane and N>1 workers/fusion hosts)"
+  fi
+  cp_taints="$(kubectl get nodes -o go-template='{{range .items}}{{if index .metadata.labels "node-role.kubernetes.io/control-plane"}}{{range .spec.taints}}{{if eq .key "node-role.kubernetes.io/control-plane"}}{{.effect}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}' 2>/dev/null | sed '/^$/d' | sort -u | tr '\n' ' ')"
+  if [ -n "$cp_taints" ]; then
+    warn "control-plane taint present: $cp_taints (HA3N must provide workload placement or tolerations)"
   fi
 else
   if [ "${workers:-0}" -ge 3 ]; then

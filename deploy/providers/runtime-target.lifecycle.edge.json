@@ -1,0 +1,7 @@
+{
+  "name": "Edge runtime target lifecycle provider",
+  "version": "0.1.0",
+  "protocolVersion": "2.0.0",
+  "capabilities": ["edge-lifecycle"],
+  "actions": ["import", "upgrade", "unmanage"]
+}

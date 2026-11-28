@@ -179,6 +179,8 @@ func RenderLockedChart(ctx context.Context, cfg *DeploymentConfig, lock *Release
 		overlayNames = append(overlayNames, "lite-ha")
 	case ProfileFused3:
 		overlayNames = append(overlayNames, "fused-3")
+	case ProfileManagementFleet:
+		overlayNames = append(overlayNames, "management-fleet")
 	case ProfileStandardHA:
 		overlayNames = append(overlayNames, "lite-ha", "standard-ha")
 	case ProfileEnterprise:

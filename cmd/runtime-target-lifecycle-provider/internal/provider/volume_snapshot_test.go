@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
@@ -14,6 +15,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func snapshotFixture(ready bool, restoreSize string) (*unstructured.Unstructured, *unstructured.Unstructured) {
@@ -54,6 +56,11 @@ func TestCreateVolumeSnapshotAndRestore(t *testing.T) {
 	ctx := context.Background()
 	_, class := snapshotFixture(true, "20Gi")
 	dyn := snapshotDynamic(class)
+	dyn.PrependReactor("create", "volumesnapshots", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		obj := action.(k8stesting.CreateAction).GetObject().(*unstructured.Unstructured)
+		obj.Object["status"] = map[string]any{"readyToUse": true, "restoreSize": "20Gi", "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}}
+		return false, nil, nil
+	})
 	typed := snapshotTyped("uid-1", "10Gi")
 	if _, err := createVolumeSnapshot(ctx, typed, dyn, LifecycleInput{Parameters: map[string]any{"namespace": "default", "name": "daily", "sourcePVC": "data", "snapshotClassName": "csi-snap", "expectedPVCUID": "uid-1"}}); err != nil {
 		t.Fatal(err)
@@ -111,5 +118,23 @@ func TestClonePersistentVolumeClaimDoesNotShrink(t *testing.T) {
 	claim, err := typed.CoreV1().PersistentVolumeClaims("default").Get(ctx, "clone", metav1.GetOptions{})
 	if err != nil || claim.Spec.DataSource == nil || claim.Spec.DataSource.Kind != "PersistentVolumeClaim" {
 		t.Fatalf("cloned PVC = %+v err=%v", claim, err)
+	}
+}
+
+func TestSnapshotReadyWaitAndTimeout(t *testing.T) {
+	ctx := context.Background()
+	ready, class := snapshotFixture(true, "20Gi")
+	dyn := snapshotDynamic(ready, class)
+	if ok, reason, _, err := waitForSnapshotReady(ctx, dyn, "default", "daily"); err != nil || !ok || reason != "" {
+		t.Fatalf("ready wait = %v %q %v", ok, reason, err)
+	}
+
+	pending, class := snapshotFixture(false, "20Gi")
+	dyn = snapshotDynamic(pending, class)
+	oldTimeout := snapshotReadyTimeout
+	snapshotReadyTimeout = 50 * time.Millisecond
+	defer func() { snapshotReadyTimeout = oldTimeout }()
+	if ok, _, _, err := waitForSnapshotReady(ctx, dyn, "default", "daily"); err == nil || ok {
+		t.Fatalf("pending wait = %v err=%v", ok, err)
 	}
 }

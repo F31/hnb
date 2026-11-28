@@ -23,6 +23,7 @@ type DiagnosticCollector struct {
 	BundleID    string
 	RunID       string
 	CollectedAt time.Time
+	RetainUntil time.Time
 	entries     []DiagnosticEntry
 	// MaxLogBytes bounds any single log excerpt so an archive cannot be used to
 	// smuggle bulk customer data.
@@ -40,13 +41,15 @@ type DiagnosticEntry struct {
 
 // BundleIdentity is the archive's own identity and collection time.
 type BundleIdentity struct {
-	SchemaVersion string    `json:"schemaVersion"`
-	BundleID      string    `json:"bundleId"`
-	RunID         string    `json:"runId"`
-	CollectedAt   time.Time `json:"collectedAt"`
-	Redacted      bool      `json:"redacted"`
-	EntryPaths    []string  `json:"entryPaths"`
-	ContentDigest string    `json:"contentDigest"`
+	SchemaVersion  string    `json:"schemaVersion"`
+	BundleID       string    `json:"bundleId"`
+	RunID          string    `json:"runId"`
+	CollectedAt    time.Time `json:"collectedAt"`
+	RetainUntil    time.Time `json:"retainUntil"`
+	Classification string    `json:"classification"`
+	Redacted       bool      `json:"redacted"`
+	EntryPaths     []string  `json:"entryPaths"`
+	ContentDigest  string    `json:"contentDigest"`
 }
 
 // AddJSON stores a structured document. Values are marshalled and then passed
@@ -125,9 +128,13 @@ func (c *DiagnosticCollector) Identity() BundleIdentity {
 	if collected.IsZero() {
 		collected = time.Now().UTC()
 	}
+	retainUntil := c.RetainUntil
+	if retainUntil.IsZero() {
+		retainUntil = collected.Add(30 * 24 * time.Hour)
+	}
 	return BundleIdentity{SchemaVersion: "diagnostic-bundle/v1", BundleID: c.BundleID, RunID: c.RunID,
-		CollectedAt: collected.UTC(), Redacted: true, EntryPaths: paths,
-		ContentDigest: fmt.Sprintf("sha256:%x", hash.Sum(nil))}
+		CollectedAt: collected.UTC(), RetainUntil: retainUntil.UTC(), Classification: "internal",
+		Redacted: true, EntryPaths: paths, ContentDigest: fmt.Sprintf("sha256:%x", hash.Sum(nil))}
 }
 
 // WriteArchive writes a deterministic gzip-compressed tar. Entries are sorted

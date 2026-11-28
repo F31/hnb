@@ -103,6 +103,9 @@ spec:
             {{- if .Values.serviceTokenFiles }}
 {{- include "operation-worker.stagedProviderTokenMount" . | nindent 12 }}
             {{- end }}
+{{- if .Values.serviceTokenFiles }}
+{{- include "operation-worker.providerTokenRefresher" . | nindent 8 }}
+{{- end }}
       volumes:
         {{- if .Values.serviceIdentity.enabled }}
         - name: service-identity-keys

@@ -20,6 +20,8 @@ serviceTokenSecret: ""
 # them from /var/run/hnb-provider-tokens/<key>; a Secret mount alone is 0440 and
 # iam.FileTokenSource rejects group-readable bearer tokens.
 serviceTokenFiles: []
+# Refresh staged provider tokens from the Secret mount without a pod restart.
+serviceTokenRefreshInterval: 60
 # Enables the S1 HTTP renewal adapter. Bootstrap files remain owner-only staged
 # credentials; runtimeProviders declares serviceIdentities separately per tenant.
 serviceIdentity:

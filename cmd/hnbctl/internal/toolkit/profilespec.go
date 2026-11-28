@@ -197,6 +197,21 @@ func ProfileShapeData() map[Profile]ProfileSpec {
 	// per instance is inherited from the Minimal overlay.
 	lite.Storage = map[string]StorageProfile{"postgresql": {SizeGi: 2}, "nats": {SizeGi: 1}}
 
+	// ManagementFleet: management plane only; external PG/NATS and no local
+	// cluster-agent/CNI provider. Business clusters are imported RuntimeTargets.
+	mgmtFleet := lite
+	mgmtFleet.Name, mgmtFleet.Topology, mgmtFleet.Backings = ProfileManagementFleet, "management-fleet", BackingExternal
+	mgmtFleet.Components = cloneInts(lite.Components)
+	delete(mgmtFleet.Components, "cluster-agent")
+	delete(mgmtFleet.Components, "cilium-provider")
+	mgmtFleet.Storage = map[string]StorageProfile{}
+	mgmtFleet.Capabilities = nil
+	for _, capability := range lite.Capabilities {
+		if capability != CapAgent && capability != CapCNI {
+			mgmtFleet.Capabilities = append(mgmtFleet.Capabilities, capability)
+		}
+	}
+
 	// StandardHA: merge + standard-ha.yaml (larger cores, plugin-worker replicated).
 	standard := lite
 	standard.Name, standard.Level = ProfileStandardHA, LevelStandard
@@ -224,11 +239,12 @@ func ProfileShapeData() map[Profile]ProfileSpec {
 	}
 
 	return map[Profile]ProfileSpec{
-		ProfileMinimal:    minimal,
-		ProfileLiteHA:     lite,
-		ProfileFused3:     fused,
-		ProfileStandardHA: standard,
-		ProfileEnterprise: pro,
+		ProfileMinimal:         minimal,
+		ProfileLiteHA:          lite,
+		ProfileFused3:          fused,
+		ProfileManagementFleet: mgmtFleet,
+		ProfileStandardHA:      standard,
+		ProfileEnterprise:      pro,
 	}
 }
 

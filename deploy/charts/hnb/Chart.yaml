@@ -72,6 +72,9 @@ dependencies:
   - name: runtime-target-lifecycle-provider
     version: 0.1.0
     condition: runtime-target-lifecycle-provider.enabled
+  - name: storage-retained-volume-provider
+    version: 0.1.0
+    condition: storage-retained-volume-provider.enabled
   - name: portal
     version: 0.1.0
     condition: portal.enabled

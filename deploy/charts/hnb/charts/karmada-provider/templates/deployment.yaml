@@ -76,7 +76,7 @@ spec:
         - name: karmada-kubeconfig
           secret:
             secretName: {{ .Values.karmada.kubeconfigSecret | quote }}
-            defaultMode: 0400
+            defaultMode: 0440
             items:
               - key: {{ .Values.karmada.kubeconfigKey | default "kubeconfig" | quote }}
                 path: kubeconfig

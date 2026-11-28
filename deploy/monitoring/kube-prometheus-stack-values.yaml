@@ -1,0 +1,89 @@
+# Production-oriented kube-prometheus-stack values for HNB.
+# Replace storageClassName, object storage and the HNB webhook Secret before use.
+prometheus:
+  prometheusSpec:
+    replicas: 2
+    retention: 15d
+    retentionSize: 80GB
+    resources:
+      requests: {cpu: 500m, memory: 1Gi}
+      limits: {cpu: "2", memory: 4Gi}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: REPLACE_ME
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 100Gi
+    # Scrape HNB pods that carry prometheus.io/scrape annotations.
+    additionalScrapeConfigs:
+      - job_name: hnb-annotated-pods
+        kubernetes_sd_configs:
+          - role: pod
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            action: keep
+            regex: "true"
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            action: replace
+            regex: (.+):(?:\d+);(.+)
+            replacement: $1:$2
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+
+alertmanager:
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      receiver: hnb-alertmanager
+      group_by: [alertname, namespace, target_id]
+      group_wait: 10s
+      group_interval: 5m
+      repeat_interval: 4h
+    receivers:
+      - name: hnb-alertmanager
+        webhook_configs:
+          - url: http://alert-manager.hnb-system.svc.cluster.local:8080/api/v1/alerts/alertmanager
+            send_resolved: true
+            http_config:
+              authorization:
+                type: Bearer
+                credentials_file: /etc/alertmanager/secrets/hnb-alertmanager-webhook/token
+  alertmanagerSpec:
+    replicas: 3
+    retention: 120h
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 500m, memory: 256Mi}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: REPLACE_ME
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 10Gi
+    secrets: [hnb-alertmanager-webhook]
+
+grafana:
+  replicas: 2
+  persistence:
+    enabled: true
+    storageClassName: REPLACE_ME
+    size: 10Gi
+  admin:
+    existingSecret: hnb-grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 512Mi}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -21,8 +23,8 @@ import (
 func runCollect(_ context.Context, env *Env, args []string) Result {
 	fs := flag.NewFlagSet("collect", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var runDir, output, reasonCodes, remediationRef, consoleURL, consoleTokenFile string
-	var consoleTimeout time.Duration
+	var runDir, output, reasonCodes, remediationRef, consoleURL, consoleTokenFile, uploadURL string
+	var consoleTimeout, retention time.Duration
 	fs.StringVar(&runDir, "run-dir", "", "private install run directory")
 	fs.StringVar(&output, "output", "", "output archive path (exclusive create, 0600)")
 	fs.StringVar(&reasonCodes, "reason-codes", "", "comma-separated reason codes to include")
@@ -30,6 +32,8 @@ func runCollect(_ context.Context, env *Env, args []string) Result {
 	fs.StringVar(&consoleURL, "console-url", "", "console API HTTPS origin for tenant diagnostics facts")
 	fs.StringVar(&consoleTokenFile, "console-token-file", "", "private file holding the console bearer token")
 	fs.DurationVar(&consoleTimeout, "console-timeout", 10*time.Second, "console diagnostics request timeout")
+	fs.DurationVar(&retention, "retention", 30*24*time.Hour, "bundle retention before expiry (max 90d)")
+	fs.StringVar(&uploadURL, "upload-url", "", "HTTPS pre-signed URL for bundle transfer")
 	if err := fs.Parse(args); err != nil {
 		return fail(ReasonInvalidConfig, err.Error())
 	}
@@ -45,12 +49,22 @@ func runCollect(_ context.Context, env *Env, args []string) Result {
 	if (consoleURL == "") != (consoleTokenFile == "") {
 		return fail(ReasonInvalidConfig, "--console-url and --console-token-file must be supplied together")
 	}
+	if retention <= 0 || retention > 90*24*time.Hour {
+		return fail(ReasonInvalidConfig, "--retention must be between 1ns and 90d")
+	}
+	if uploadURL != "" {
+		parsed, err := url.Parse(uploadURL)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+			return fail(ReasonInvalidConfig, "--upload-url must be an HTTPS URL without userinfo")
+		}
+	}
+	now := time.Now().UTC()
 
 	bundleID, err := newBundleID()
 	if err != nil {
 		return fail(ReasonOutputFailed, "cannot generate bundle identity")
 	}
-	collector := &toolkit.DiagnosticCollector{BundleID: bundleID, CollectedAt: time.Now().UTC()}
+	collector := &toolkit.DiagnosticCollector{BundleID: bundleID, CollectedAt: now, RetainUntil: now.Add(retention)}
 
 	// Install run facts (phases, digests) when a run directory is supplied.
 	if runDir != "" {
@@ -116,10 +130,43 @@ func runCollect(_ context.Context, env *Env, args []string) Result {
 		return fail(ReasonOutputFailed, err.Error())
 	}
 	identity := collector.Identity()
-	fmt.Fprintf(env.Stdout, "bundle=%s contentDigest=%s collectedAt=%s redacted=%v entries=%d\n",
+	if uploadURL != "" {
+		if err := uploadBundle(uploadURL, output, identity.ContentDigest, identity.RetainUntil); err != nil {
+			return fail(ReasonOutputFailed, err.Error())
+		}
+	}
+	fmt.Fprintf(env.Stdout, "bundle=%s contentDigest=%s collectedAt=%s retainUntil=%s redacted=%v entries=%d\n",
 		identity.BundleID, identity.ContentDigest, identity.CollectedAt.Format(time.RFC3339),
-		identity.Redacted, len(identity.EntryPaths))
+		identity.RetainUntil.Format(time.RFC3339), identity.Redacted, len(identity.EntryPaths))
 	return success("")
+
+}
+
+func uploadBundle(endpoint, archive, digest string, retainUntil time.Time) error {
+	data, err := os.ReadFile(archive)
+	if err != nil {
+		return fmt.Errorf("cannot read diagnostics archive for upload")
+	}
+	request, err := http.NewRequest(http.MethodPut, endpoint, bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("diagnostics upload request is invalid")
+	}
+	request.Header.Set("Content-Type", "application/gzip")
+	request.Header.Set("X-HNB-Bundle-Digest", digest)
+	request.Header.Set("X-HNB-Retain-Until", retainUntil.UTC().Format(time.RFC3339))
+	client := &http.Client{Timeout: 30 * time.Second}
+	if platformClientOverride != nil {
+		client = platformClientOverride
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return fmt.Errorf("diagnostics upload failed")
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return fmt.Errorf("diagnostics upload returned HTTP %d", response.StatusCode)
+	}
+	return nil
 }
 
 func fetchDiagnosticsFacts(baseURL, tokenFile string, timeout time.Duration) (json.RawMessage, error) {

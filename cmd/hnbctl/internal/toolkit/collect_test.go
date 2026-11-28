@@ -132,7 +132,8 @@ func TestCollectReportsBundleIdentityDeterministically(t *testing.T) {
 	}
 	identity := first.Identity()
 	if identity.SchemaVersion != "diagnostic-bundle/v1" || identity.BundleID != "bundle-1" ||
-		identity.RunID != "run-1" || !identity.Redacted || identity.CollectedAt.IsZero() {
+		identity.RunID != "run-1" || !identity.Redacted || identity.CollectedAt.IsZero() ||
+		identity.Classification != "internal" || !identity.RetainUntil.After(identity.CollectedAt) {
 		t.Fatalf("incomplete bundle identity: %+v", identity)
 	}
 	if identity.ContentDigest == "" || len(identity.EntryPaths) != 2 {

@@ -1,0 +1,22 @@
+replicaCount: 1
+image:
+  repository: hnb/storage-retained-volume-provider
+  digest: ""
+  pullPolicy: ""
+providerId: storage.retained-volume.kubernetes
+targetId: ""
+kubeconfig:
+  existingSecret: ""
+  key: kubeconfig
+identity:
+  existingManifestSecret: ""
+  manifestKey: manifest.json
+  issuer: ""
+listenAddress: ":18083"
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
