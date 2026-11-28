@@ -1,6 +1,6 @@
 /**
  * 备份恢复领域类型（备份策略 / 备份任务 / 恢复任务 / 备份存储仓库）。
- * 后端端点暂缺，由 service adapter + fixture 提供（生产空态）。
+ * 列表读取 cluster-scoped BFF read model；写操作仍由 fixture/未开放路径承接。
  */
 
 /** 备份策略 */

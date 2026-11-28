@@ -3,7 +3,7 @@
  * BackupTasksTab — 备份任务管理。
  * 列表：备份文件名称/源集群/所属备份策略/开始时间/结束时间/状态/备份进度/执行类型/操作。
  */
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { HNBTable, StatusBadge } from '@hnb/ui-kit'
 import type { HNBTableColumn } from '@hnb/ui-kit'
@@ -11,6 +11,7 @@ import { getBackupTasks } from '../api/backupApi'
 import { usePluginContext } from '../composables/usePluginContext'
 import type { BackupTask } from '../types/backup'
 
+const props = defineProps<{ clusterId: string }>()
 const { t } = useI18n()
 const pluginCtx = usePluginContext()
 
@@ -60,7 +61,11 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    items.value = await getBackupTasks('', { keyword: keyword.value })
+    if (!props.clusterId) {
+      items.value = []
+      return
+    }
+    items.value = await getBackupTasks(props.clusterId, { keyword: keyword.value })
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
     items.value = []
@@ -70,6 +75,7 @@ async function load(): Promise<void> {
 }
 
 onMounted(load)
+watch(() => props.clusterId, load)
 </script>
 
 <template>

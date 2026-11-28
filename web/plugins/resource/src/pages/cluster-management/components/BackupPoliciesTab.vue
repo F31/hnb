@@ -4,7 +4,7 @@
  * 列表：名称/集群/状态/备份方式/下次备份时间/创建时间/操作；
  * 顶部「创建备份策略」；操作：执行备份/编辑/删除。
  */
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { HNBTable, StatusBadge, HNBConfirmation, HNBButton, HNBTableActions } from '@hnb/ui-kit'
 import type { HNBTableColumn, HNBTableAction } from '@hnb/ui-kit'
@@ -20,6 +20,7 @@ import { usePluginContext } from '../composables/usePluginContext'
 import ClusterDrawer from './ClusterDrawer.vue'
 import type { BackupPolicy } from '../types/backup'
 
+const props = defineProps<{ clusterId: string }>()
 const { t } = useI18n()
 const pluginCtx = usePluginContext()
 const permissionStore = getClusterPermissionStore()
@@ -92,7 +93,11 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    items.value = await getBackupPolicies('', { keyword: keyword.value })
+    if (!props.clusterId) {
+      items.value = []
+      return
+    }
+    items.value = await getBackupPolicies(props.clusterId, { keyword: keyword.value })
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
     items.value = []
@@ -178,6 +183,7 @@ async function onConfirmDelete(): Promise<void> {
 }
 
 onMounted(load)
+watch(() => props.clusterId, load)
 </script>
 
 <template>

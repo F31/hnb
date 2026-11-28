@@ -3,7 +3,7 @@
  * BackupRepositoriesTab — 备份存储仓库。
  * 顶部「创建备份存储仓库」；列表：名称/集群/访问地址/地域/存储桶/可用性/强制路径风格/操作。
  */
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { HNBTable, StatusBadge, HNBButton, HNBTableActions } from '@hnb/ui-kit'
 import type { HNBTableColumn, HNBTableAction } from '@hnb/ui-kit'
@@ -13,6 +13,7 @@ import { usePluginContext } from '../composables/usePluginContext'
 import ClusterDrawer from './ClusterDrawer.vue'
 import type { BackupRepository } from '../types/backup'
 
+const props = defineProps<{ clusterId: string }>()
 const { t } = useI18n()
 const pluginCtx = usePluginContext()
 const permissionStore = getClusterPermissionStore()
@@ -74,7 +75,11 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    items.value = await getBackupRepositories('', { keyword: keyword.value })
+    if (!props.clusterId) {
+      items.value = []
+      return
+    }
+    items.value = await getBackupRepositories(props.clusterId, { keyword: keyword.value })
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
     items.value = []
@@ -123,6 +128,7 @@ async function onDrawerConfirm(): Promise<void> {
 }
 
 onMounted(load)
+watch(() => props.clusterId, load)
 </script>
 
 <template>

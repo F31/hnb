@@ -3,16 +3,18 @@
  * RestoreTasksTab — 恢复任务管理。
  * 顶部「执行恢复任务」；列表：名称/目标集群/目标命名空间/恢复的文件/状态/恢复进度/描述/创建时间/操作。
  */
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { HNBTable, StatusBadge, HNBButton, HNBTableActions } from '@hnb/ui-kit'
 import type { HNBTableColumn, HNBTableAction } from '@hnb/ui-kit'
-import { createRestoreTask, getRestoreTasks } from '../api/backupApi'
+import { createRestoreTask, getRestoreTasks, planRestore } from '../api/backupApi'
+import type { BackupRestorePlan } from '../api/backupApi'
 import { getClusterPermissionStore } from '../api/clusterApi'
 import { usePluginContext } from '../composables/usePluginContext'
 import ClusterDrawer from './ClusterDrawer.vue'
 import type { RestoreTask } from '../types/backup'
 
+const props = defineProps<{ clusterId: string }>()
 const { t } = useI18n()
 const pluginCtx = usePluginContext()
 const permissionStore = getClusterPermissionStore()
@@ -21,6 +23,9 @@ const items = ref<RestoreTask[]>([])
 const loading = ref(true)
 const error = ref('')
 const keyword = ref('')
+const planResult = ref<BackupRestorePlan | null>(null)
+const planError = ref('')
+const planBusy = ref(false)
 
 const canUpdate = computed(() => permissionStore.hasPermission('cluster:update') || permissionStore.hasPermission('*'))
 
@@ -63,17 +68,47 @@ const columns = computed<HNBTableColumn<RestoreTask>[]>(() => [
     key: 'actions',
     title: t('resource.clusterMgmt.col.actions'),
     render: (r) => {
-      const actions: HNBTableAction[] = [{ label: t('resource.clusterMgmt.backup.restore.action.view'), key: 'view' }]
-      return h(HNBTableActions, { actions, onAction: () => pluginCtx.notify(t('resource.clusterMgmt.placeholder.notEnabled')) })
+      const actions: HNBTableAction[] = [
+        { label: t('resource.clusterMgmt.backup.restore.action.plan'), key: 'plan' },
+        { label: t('resource.clusterMgmt.backup.restore.action.view'), key: 'view' },
+      ]
+      return h(HNBTableActions, {
+        actions,
+        onAction: (key: string) => {
+          if (key === 'plan') void showPlan(r)
+          else pluginCtx.notify(t('resource.clusterMgmt.placeholder.notEnabled'))
+        },
+      })
     },
   },
 ])
+
+async function showPlan(task: RestoreTask): Promise<void> {
+  if (!task.restoredFile) {
+    planError.value = t('resource.clusterMgmt.backup.restore.planMissingFile')
+    return
+  }
+  planBusy.value = true
+  planError.value = ''
+  planResult.value = null
+  try {
+    planResult.value = await planRestore(props.clusterId, task.restoredFile, ['etcd', 'postgres', 'nats', 'harbor'], task.targetNamespace || 'default')
+  } catch (err) {
+    planError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    planBusy.value = false
+  }
+}
 
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    items.value = await getRestoreTasks('', { keyword: keyword.value })
+    if (!props.clusterId) {
+      items.value = []
+      return
+    }
+    items.value = await getRestoreTasks(props.clusterId, { keyword: keyword.value })
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
     items.value = []
@@ -122,6 +157,7 @@ async function onDrawerConfirm(): Promise<void> {
 }
 
 onMounted(load)
+watch(() => props.clusterId, load)
 </script>
 
 <template>
@@ -147,7 +183,22 @@ onMounted(load)
       </div>
     </div>
 
-    <p v-if="loading" class="panel-status" role="status">{{ t('resource.clusterMgmt.common.loading') }}</p>
+    <section v-if="planError || planResult" class="restore-plan" :aria-label="t('resource.clusterMgmt.backup.restore.planTitle')">
+      <h3>{{ t('resource.clusterMgmt.backup.restore.planTitle') }}</h3>
+      <p v-if="planError" class="panel-status error" role="alert">{{ planError }}</p>
+      <template v-if="planResult">
+        <p class="plan-status" :class="planResult.status">{{ t(`resource.clusterMgmt.backup.plan.${planResult.status}`) }}</p>
+        <p class="plan-file">{{ planResult.backupFile }} → {{ planResult.targetNamespace }}</p>
+        <ul class="plan-checks">
+          <li v-for="check in planResult.checks" :key="check.id" :class="check.status">{{ check.message }}</li>
+        </ul>
+        <ol class="plan-steps">
+          <li v-for="step in planResult.steps" :key="step.id"><strong>{{ step.component }}</strong>: {{ step.description }}</li>
+        </ol>
+      </template>
+    </section>
+
+    <p v-if="loading || planBusy" class="panel-status" role="status">{{ t('resource.clusterMgmt.common.loading') }}</p>
     <div v-else-if="error" class="panel-status error" role="alert">{{ error }}</div>
     <HNBTable
       v-else
@@ -189,6 +240,15 @@ onMounted(load)
 
 <style scoped>
 .backup-tab-panel { display: flex; flex-direction: column; gap: 10px; }
+.restore-plan { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--hnb-color-border, #e2e7ef); border-radius: var(--hnb-radius-md, 6px); background: var(--hnb-color-bg-elevated, #f6f8fb); }
+.restore-plan h3 { margin: 0; font-size: 15px; }
+.plan-status { margin: 0; font-size: 13px; font-weight: 600; }
+.plan-status.ready { color: var(--hnb-color-success, #14804a); }
+.plan-status.blocked { color: var(--hnb-color-danger, #c0392b); }
+.plan-file { margin: 0; font-size: 13px; color: var(--hnb-color-text-secondary, #5b6675); }
+.plan-checks { margin: 0; padding-left: 18px; font-size: 13px; }
+.plan-checks .blocked { color: var(--hnb-color-danger, #c0392b); }
+.plan-steps { margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.6; }
 .panel-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .toolbar-right { display: flex; gap: 8px; flex-wrap: wrap; }
 .keyword-input {
