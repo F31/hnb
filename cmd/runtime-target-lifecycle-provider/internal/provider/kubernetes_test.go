@@ -945,3 +945,28 @@ func TestKubernetesManagerCordonAndUncordonNode(t *testing.T) {
 		t.Fatalf("node not uncordoned: %+v %v", got, err)
 	}
 }
+
+func TestParseAddNodesPreservesLabels(t *testing.T) {
+	nodes, err := parseAddNodes(map[string]any{"nodes": []any{map[string]any{
+		"name": "worker-1", "role": "worker",
+		"labels": map[string]any{"topology.kubernetes.io/zone": "az-1", "hnb.io/workload-host": "true"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 1 || nodes[0].Labels["topology.kubernetes.io/zone"] != "az-1" || nodes[0].Labels["hnb.io/workload-host"] != "true" {
+		t.Fatalf("nodes = %+v", nodes)
+	}
+}
+
+func TestParseAddNodesPreservesTaints(t *testing.T) {
+	nodes, err := parseAddNodes(map[string]any{"nodes": []any{map[string]any{
+		"name": "worker-1", "role": "worker", "taints": []any{"dedicated=hnb:NoSchedule"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 1 || len(nodes[0].Taints) != 1 || nodes[0].Taints[0] != "dedicated=hnb:NoSchedule" {
+		t.Fatalf("nodes = %+v", nodes)
+	}
+}

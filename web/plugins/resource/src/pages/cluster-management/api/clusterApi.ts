@@ -387,6 +387,8 @@ export function buildAddNodesIntent(
   cluster: ClusterSummary,
   sshSecretRef: SecretReference,
   nodes: string[],
+  labels?: Record<string, string>,
+  taints?: string[],
 ): RuntimeIntentEnvelope {
   if (cluster.kind !== 'kubernetes') {
     throw new Error('node add is only supported for KubernetesTarget')
@@ -404,7 +406,12 @@ export function buildAddNodesIntent(
       expectedVersion: cluster.expectedVersion,
       sshSecretRef,
       parameters: {
-        nodes: nodes.map((name) => ({ name, role: 'worker' as const })),
+        nodes: nodes.map((name) => ({
+          name,
+          role: 'worker' as const,
+          ...(labels && Object.keys(labels).length ? { labels } : {}),
+          ...(taints && taints.length ? { taints } : {}),
+        })),
       },
     },
   }
@@ -544,4 +551,21 @@ export async function listWizardUsers(): Promise<WizardUserOption[]> {
     { params: { page: 1, pageSize: 200 } },
   )
   return (res.items ?? []).map((u) => ({ id: u.id, username: u.username }))
+}
+
+export interface FleetSummary {
+  totalClusters: number
+  kubernetesClusters: number
+  edgeClusters: number
+  nodesTotal: number
+  nodesReady: number
+  nodesNotReady: number
+  agentsConnected: number
+  providersDegraded: number
+  atRisk: Array<{ clusterId: string; name: string; reasons: string[] }>
+}
+
+export async function getFleetSummary(): Promise<FleetSummary> {
+  const payload = await client().get<FleetSummary & { data?: FleetSummary }>('/api/v1/fleet/summary')
+  return payload.data ?? payload
 }

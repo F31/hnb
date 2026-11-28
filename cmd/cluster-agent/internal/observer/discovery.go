@@ -110,8 +110,9 @@ type nodeList struct {
 				OSImage        string `json:"osImage"`
 			} `json:"nodeInfo"`
 			Allocatable struct {
-				CPU    string `json:"cpu"`
-				Memory string `json:"memory"`
+				CPU              string `json:"cpu"`
+				Memory           string `json:"memory"`
+				EphemeralStorage string `json:"ephemeral-storage"`
 			} `json:"allocatable"`
 			Conditions []struct {
 				Type   string `json:"type"`
@@ -121,12 +122,30 @@ type nodeList struct {
 	} `json:"items"`
 }
 
+type podList struct {
+	Items []struct {
+		Spec struct {
+			NodeName string `json:"nodeName"`
+		} `json:"spec"`
+	} `json:"items"`
+}
+
 // DiscoverNodes returns the current node inventory. nodeId is the target-stable
 // node name; uid is preserved as a secondary identifier when available.
 func (d *KubeDiscovery) DiscoverNodes(ctx context.Context, observedAt time.Time) ([]Node, error) {
 	var list nodeList
 	if err := d.getJSON(ctx, "/api/v1/nodes", &list); err != nil {
 		return nil, err
+	}
+	var pods podList
+	if err := d.getJSON(ctx, "/api/v1/pods", &pods); err != nil {
+		return nil, err
+	}
+	podCounts := map[string]int64{}
+	for _, pod := range pods.Items {
+		if pod.Spec.NodeName != "" {
+			podCounts[pod.Spec.NodeName]++
+		}
 	}
 	nodes := make([]Node, 0, len(list.Items))
 	for _, item := range list.Items {
@@ -147,8 +166,10 @@ func (d *KubeDiscovery) DiscoverNodes(ctx context.Context, observedAt time.Time)
 			Architecture:      item.Status.NodeInfo.Architecture,
 			Labels:            item.Metadata.Labels,
 			Resources: map[string]int64{
-				"cpuMillis":   parseCPUToMillis(item.Status.Allocatable.CPU),
-				"memoryBytes": parseBytes(item.Status.Allocatable.Memory),
+				"cpuMillis":             parseCPUToMillis(item.Status.Allocatable.CPU),
+				"memoryBytes":           parseBytes(item.Status.Allocatable.Memory),
+				"ephemeralStorageBytes": parseBytes(item.Status.Allocatable.EphemeralStorage),
+				"podCount":              podCounts[item.Metadata.Name],
 			},
 		}
 		nodes = append(nodes, node)

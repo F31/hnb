@@ -55,3 +55,23 @@ describe('buildAddNodesIntent', () => {
     expect(() => buildAddNodesIntent(cluster({ expectedVersion: undefined }), sshRef, ['worker-3'])).toThrow(/expectedVersion/)
   })
 })
+
+describe('buildAddNodesIntent labels', () => {
+  it('adds bounded node labels to each worker', () => {
+    const intent = buildAddNodesIntent(cluster(), sshRef, ['worker-3'], {
+      'topology.kubernetes.io/zone': 'az-1',
+      'hnb.io/workload-host': 'true',
+    })
+    expect(((intent.spec.parameters?.nodes as Array<{ labels: Record<string, string> }>)[0].labels)).toEqual({
+      'topology.kubernetes.io/zone': 'az-1',
+      'hnb.io/workload-host': 'true',
+    })
+  })
+})
+
+describe('buildAddNodesIntent taints', () => {
+  it('adds node taints to each worker', () => {
+    const intent = buildAddNodesIntent(cluster(), sshRef, ['worker-3'], {}, ['dedicated=hnb:NoSchedule'])
+    expect(((intent.spec.parameters?.nodes as unknown as Array<{ taints?: string[] }>)[0].taints)).toEqual(['dedicated=hnb:NoSchedule'])
+  })
+})

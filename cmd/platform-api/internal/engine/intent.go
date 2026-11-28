@@ -35,6 +35,8 @@ const (
 	IntentAddNodesRuntimeTarget        IntentKind = "AddNodesRuntimeTarget"
 	IntentManageNode                   IntentKind = "ManageNode"
 	IntentApplyNetworkPolicy           IntentKind = "ApplyNetworkPolicy"
+	IntentApplyClusterwidePolicy       IntentKind = "ApplyClusterwidePolicy"
+	IntentDeleteClusterwidePolicy      IntentKind = "DeleteClusterwidePolicy"
 	IntentDeleteNetworkPolicy          IntentKind = "DeleteNetworkPolicy"
 	IntentRollbackNetworkPolicy        IntentKind = "RollbackNetworkPolicy"
 	IntentExpandPersistentVolumeClaim  IntentKind = "ExpandPersistentVolumeClaim"
@@ -76,6 +78,8 @@ var intentKindValid = map[IntentKind]bool{
 	IntentAddNodesRuntimeTarget:        true,
 	IntentManageNode:                   true,
 	IntentApplyNetworkPolicy:           true,
+	IntentApplyClusterwidePolicy:       true,
+	IntentDeleteClusterwidePolicy:      true,
 	IntentDeleteNetworkPolicy:          true,
 	IntentRollbackNetworkPolicy:        true,
 	IntentExpandPersistentVolumeClaim:  true,
@@ -112,7 +116,8 @@ func requiresReleaseID(kind IntentKind) bool {
 	case IntentCreateKubernetesTarget, IntentImportRuntimeTarget,
 		IntentUpgradeRuntimeTarget, IntentDeleteRuntimeTarget,
 		IntentAddNodesRuntimeTarget, IntentManageNode,
-		IntentApplyNetworkPolicy, IntentDeleteNetworkPolicy, IntentRollbackNetworkPolicy,
+		IntentApplyNetworkPolicy, IntentApplyClusterwidePolicy, IntentDeleteClusterwidePolicy,
+		IntentDeleteNetworkPolicy, IntentRollbackNetworkPolicy,
 		IntentApplyStorageClass, IntentDeleteStorageClass, IntentCreatePersistentVolumeClaim,
 		IntentCreatePersistentVolume, IntentDeletePersistentVolume,
 		IntentApplyGateway, IntentDeleteGateway, IntentRollbackGateway,
@@ -176,6 +181,9 @@ func validateScalarParameters(kind IntentKind, parameters map[string]any) error 
 			continue
 		}
 		if kind == IntentAddNodesRuntimeTarget && key == "nodes" {
+			continue
+		}
+		if kind == IntentApplyClusterwidePolicy && key == "policy" {
 			continue
 		}
 		if kind == IntentManageNode && key == "replacement" {
@@ -308,7 +316,8 @@ func IsClusterIntentKind(kind IntentKind) bool {
 	return kind == IntentCreateKubernetesTarget || kind == IntentImportRuntimeTarget ||
 		kind == IntentUpgradeRuntimeTarget || kind == IntentDeleteRuntimeTarget ||
 		kind == IntentAddNodesRuntimeTarget || kind == IntentManageNode ||
-		kind == IntentApplyNetworkPolicy || kind == IntentDeleteNetworkPolicy || kind == IntentRollbackNetworkPolicy ||
+		kind == IntentApplyNetworkPolicy || kind == IntentApplyClusterwidePolicy || kind == IntentDeleteClusterwidePolicy ||
+		kind == IntentDeleteNetworkPolicy || kind == IntentRollbackNetworkPolicy ||
 		kind == IntentCreatePersistentVolumeClaim || kind == IntentCreatePersistentVolume ||
 		IsStorageClassIntentKind(kind) || IsGatewayIntentKind(kind) || IsPVCExpansionIntentKind(kind) || IsVolumeSnapshotIntentKind(kind) || IsStorageDeleteIntentKind(kind)
 }
@@ -796,7 +805,7 @@ func validateClusterIntentSpec(intent *RuntimeIntent) error {
 			}
 			intent.Spec.CloudCoreEndpoint = normalized
 		}
-	case IntentUpgradeRuntimeTarget, IntentDeleteRuntimeTarget, IntentAddNodesRuntimeTarget, IntentManageNode, IntentApplyNetworkPolicy, IntentDeleteNetworkPolicy, IntentRollbackNetworkPolicy,
+	case IntentUpgradeRuntimeTarget, IntentDeleteRuntimeTarget, IntentAddNodesRuntimeTarget, IntentManageNode, IntentApplyNetworkPolicy, IntentApplyClusterwidePolicy, IntentDeleteClusterwidePolicy, IntentDeleteNetworkPolicy, IntentRollbackNetworkPolicy,
 		IntentApplyStorageClass, IntentDeleteStorageClass, IntentCreatePersistentVolumeClaim,
 		IntentCreatePersistentVolume, IntentDeletePersistentVolume,
 		IntentApplyGateway, IntentDeleteGateway, IntentRollbackGateway, IntentApplyHTTPRoute, IntentDeleteHTTPRoute, IntentRollbackHTTPRoute,
@@ -835,6 +844,14 @@ func validateClusterIntentSpec(intent *RuntimeIntent) error {
 				return &ValidationError{Field: "spec.targetKind", Reason: "network policy requires KubernetesTarget"}
 			}
 			if err := validateNetworkPolicyManagement(intent.Kind, intent.Spec.Parameters); err != nil {
+				return err
+			}
+		}
+		if intent.Kind == IntentApplyClusterwidePolicy || intent.Kind == IntentDeleteClusterwidePolicy {
+			if intent.Spec.TargetKind != "KubernetesTarget" {
+				return &ValidationError{Field: "spec.targetKind", Reason: "clusterwide policy requires KubernetesTarget"}
+			}
+			if err := validateClusterwidePolicy(intent.Kind, intent.Spec.Parameters); err != nil {
 				return err
 			}
 		}
@@ -1008,6 +1025,34 @@ func validatePersistentVolumeDelete(parameters map[string]any) error {
 		return &ValidationError{Field: "spec.parameters", Reason: "only action, name, expectedUID, and dataRetentionAcknowledged are accepted"}
 	}
 	return nil
+}
+
+var nodeTaintPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]+(=[A-Za-z0-9._-]*)?:(NoSchedule|PreferNoSchedule|NoExecute)$`)
+
+func validNodeLabelKey(value string) bool {
+	if value == "" || len(value) > 253 {
+		return false
+	}
+	for _, char := range value {
+		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || char == '-' || char == '_' || char == '.' || char == '/' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func validNodeLabelValue(value string) bool {
+	if value == "" || len(value) > 63 {
+		return false
+	}
+	for _, char := range value {
+		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || char == '-' || char == '_' || char == '.' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func validateResourceMetadata(values map[string]string, rejectHNB bool) error {
@@ -1211,6 +1256,48 @@ func validateGatewayManagement(kind IntentKind, parameters map[string]any) error
 	rules, ok := parameters["rules"].([]any)
 	if !ok || len(rules) == 0 || len(rules) > 16 {
 		return &ValidationError{Field: "spec.parameters.rules", Reason: "must contain 1 to 16 entries"}
+	}
+	return nil
+}
+
+func validateClusterwidePolicy(kind IntentKind, parameters map[string]any) error {
+	action, _ := parameters["action"].(string)
+	name, _ := parameters["name"].(string)
+	if action != "apply" && action != "delete" {
+		return &ValidationError{Field: "spec.parameters.action", Reason: "must be apply or delete"}
+	}
+	if (kind == IntentApplyClusterwidePolicy && action != "apply") || (kind == IntentDeleteClusterwidePolicy && action != "delete") {
+		return &ValidationError{Field: "spec.parameters.action", Reason: "does not match intent kind"}
+	}
+	if !nodeAdditionNamePattern.MatchString(name) || len(name) > 253 {
+		return &ValidationError{Field: "spec.parameters.name", Reason: "must be a DNS-1123 subdomain"}
+	}
+	if action == "apply" {
+		if len(parameters) != 3 {
+			return &ValidationError{Field: "spec.parameters", Reason: "apply accepts action, name and policy only"}
+		}
+		policy, ok := parameters["policy"].(map[string]any)
+		if !ok || len(policy) == 0 {
+			return &ValidationError{Field: "spec.parameters.policy", Reason: "must be a non-empty object"}
+		}
+		allowed := map[string]bool{"endpointSelector": true, "ingress": true, "egress": true, "ingressDeny": true, "egressDeny": true, "enableDefaultDeny": true, "nodeSelector": true, "description": true}
+		for key := range policy {
+			if !allowed[key] {
+				return &ValidationError{Field: "spec.parameters.policy." + key, Reason: "unsupported clusterwide policy field"}
+			}
+		}
+		encoded, err := json.Marshal(policy)
+		if err != nil || len(encoded) > 64<<10 {
+			return &ValidationError{Field: "spec.parameters.policy", Reason: "must be valid JSON no larger than 64KiB"}
+		}
+		return nil
+	}
+	if len(parameters) != 3 {
+		return &ValidationError{Field: "spec.parameters", Reason: "delete accepts action, name and expectedUID only"}
+	}
+	uid, _ := parameters["expectedUID"].(string)
+	if uid == "" || len(uid) > 128 {
+		return &ValidationError{Field: "spec.parameters.expectedUID", Reason: "required"}
 	}
 	return nil
 }
@@ -1437,13 +1524,42 @@ func validateNodeAdditions(parameters map[string]any) error {
 		if !ok {
 			return &ValidationError{Field: fmt.Sprintf("spec.parameters.nodes[%d]", index), Reason: "must be a node object"}
 		}
-		if len(object) != 2 {
-			return &ValidationError{Field: fmt.Sprintf("spec.parameters.nodes[%d]", index), Reason: "node objects accept only name and role"}
+		if len(object) < 2 || len(object) > 4 {
+			return &ValidationError{Field: fmt.Sprintf("spec.parameters.nodes[%d]", index), Reason: "node objects accept only name, role, labels and taints"}
+		}
+		for key := range object {
+			if key != "name" && key != "role" && key != "labels" && key != "taints" {
+				return &ValidationError{Field: fmt.Sprintf("spec.parameters.nodes[%d]", index), Reason: "node objects accept only name, role, labels and taints"}
+			}
 		}
 		name, nameOK := object["name"].(string)
 		role, roleOK := object["role"].(string)
 		if !nameOK || !roleOK {
 			return &ValidationError{Field: fmt.Sprintf("spec.parameters.nodes[%d]", index), Reason: "node name and role are required strings"}
+		}
+		if rawTaints, ok := object["taints"]; ok {
+			taints, ok := rawTaints.([]any)
+			if !ok || len(taints) > 16 {
+				return &ValidationError{Field: fmt.Sprintf("spec.parameters.nodes[%d].taints", index), Reason: "must be an array with at most 16 taints"}
+			}
+			for taintIndex, rawTaint := range taints {
+				taint, ok := rawTaint.(string)
+				if !ok || !nodeTaintPattern.MatchString(taint) {
+					return &ValidationError{Field: fmt.Sprintf("spec.parameters.nodes[%d].taints[%d]", index, taintIndex), Reason: "must use key=value:Effect with a supported effect"}
+				}
+			}
+		}
+		if rawLabels, ok := object["labels"]; ok {
+			labels, ok := rawLabels.(map[string]any)
+			if !ok || len(labels) > 16 {
+				return &ValidationError{Field: fmt.Sprintf("spec.parameters.nodes[%d].labels", index), Reason: "must be an object with at most 16 labels"}
+			}
+			for key, rawValue := range labels {
+				value, ok := rawValue.(string)
+				if !ok || !validNodeLabelKey(key) || !validNodeLabelValue(value) {
+					return &ValidationError{Field: fmt.Sprintf("spec.parameters.nodes[%d].labels[%s]", index, key), Reason: "invalid Kubernetes node label"}
+				}
+			}
 		}
 		if !nodeAdditionNamePattern.MatchString(name) || len(name) > 253 {
 			return &ValidationError{Field: fmt.Sprintf("spec.parameters.nodes[%d].name", index), Reason: "must be an RFC-1123 subdomain node name"}

@@ -650,3 +650,25 @@ func TestBFFPersistentVolumeIntentValidation(t *testing.T) {
 		t.Fatal("PV delete without data retention acknowledgement accepted")
 	}
 }
+
+func TestBFFClusterwidePolicyValidation(t *testing.T) {
+	targetID := "018f6c2a-4a64-7b58-9cc3-9f70462f36c2"
+	apply := bffIntentEnvelope{Kind: "ApplyClusterwidePolicy", Spec: bffIntentSpec{
+		TargetID: targetID, TargetKind: "KubernetesTarget", ExpectedVersion: 3,
+		Parameters: map[string]any{"action": "apply", "name": "allow-web", "policy": map[string]any{"endpointSelector": map[string]any{"matchLabels": map[string]any{"app": "web"}}}},
+	}}
+	if err := validateBFFClusterIntent(apply); err != nil {
+		t.Fatalf("valid clusterwide policy rejected: %v", err)
+	}
+	apply.Spec.Parameters["expectedUID"] = "unexpected"
+	if err := validateBFFClusterIntent(apply); err == nil {
+		t.Fatal("apply with delete-only field accepted")
+	}
+	deleteEnvelope := bffIntentEnvelope{Kind: "DeleteClusterwidePolicy", Spec: bffIntentSpec{
+		TargetID: targetID, TargetKind: "KubernetesTarget", ExpectedVersion: 3,
+		Parameters: map[string]any{"action": "delete", "name": "allow-web", "expectedUID": "uid-a"},
+	}}
+	if err := validateBFFClusterIntent(deleteEnvelope); err != nil {
+		t.Fatalf("valid clusterwide delete rejected: %v", err)
+	}
+}

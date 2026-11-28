@@ -179,6 +179,9 @@ func nodeList(spec []NodeSpec) []map[string]any {
 		if len(n.Labels) > 0 {
 			entry["labels"] = n.Labels
 		}
+		if len(n.Taints) > 0 {
+			entry["taints"] = n.Taints
+		}
 		out = append(out, entry)
 	}
 	return out

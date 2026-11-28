@@ -250,6 +250,12 @@ func (m *KubernetesManager) Apply(ctx context.Context, execution ExecutionContex
 			return Result{}, err
 		}
 		provisionOutputs = outputs
+	case "clusterwide-policy":
+		outputs, err := m.manageClusterwidePolicy(ctx, execution, input)
+		if err != nil {
+			return Result{}, err
+		}
+		provisionOutputs = outputs
 	case "storage-class":
 		outputs, err := m.manageStorageClass(ctx, execution, input)
 		if err != nil {
@@ -542,11 +548,39 @@ func parseAddNodes(params map[string]any) ([]provision.NodeSpec, error) {
 		if name == "" || role != string(provision.RoleWorker) {
 			return nil, fmt.Errorf("nodes[%d] requires a name and the worker role", i)
 		}
+		labels := map[string]string{}
+		taints := []string{}
+		if raw, ok := obj["taints"]; ok {
+			rawTaints, ok := raw.([]any)
+			if !ok || len(rawTaints) > 16 {
+				return nil, fmt.Errorf("nodes[%d].taints must be an array", i)
+			}
+			for _, rawTaint := range rawTaints {
+				taint, ok := rawTaint.(string)
+				if !ok || taint == "" {
+					return nil, fmt.Errorf("nodes[%d].taints entries must be strings", i)
+				}
+				taints = append(taints, taint)
+			}
+		}
+		if raw, ok := obj["labels"]; ok {
+			rawMap, ok := raw.(map[string]any)
+			if !ok || len(rawMap) > 16 {
+				return nil, fmt.Errorf("nodes[%d].labels must be an object", i)
+			}
+			for key, value := range rawMap {
+				text, ok := value.(string)
+				if !ok || text == "" {
+					return nil, fmt.Errorf("nodes[%d].labels[%s] must be a non-empty string", i, key)
+				}
+				labels[key] = text
+			}
+		}
 		if seen[name] {
 			return nil, fmt.Errorf("nodes[%d]: duplicate node name %q", i, name)
 		}
 		seen[name] = true
-		nodes = append(nodes, provision.NodeSpec{ID: name, Host: name, Role: provision.RoleWorker})
+		nodes = append(nodes, provision.NodeSpec{ID: name, Host: name, Role: provision.RoleWorker, Labels: labels, Taints: taints})
 	}
 	return nodes, nil
 }

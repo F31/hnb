@@ -3,6 +3,7 @@ package provision
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -332,6 +333,21 @@ func JoinScript(spec ProvisionSpec, node NodeSpec, token, caHash string) string 
 		"kubeadm join %s --token %s --discovery-token-ca-cert-hash %s --node-name %s",
 		spec.Endpoint(), token, caHash, sanitizeNodeName(node),
 	)
+	if len(node.Labels) > 0 {
+		keys := make([]string, 0, len(node.Labels))
+		for key := range node.Labels {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, key := range keys {
+			parts = append(parts, key+"="+node.Labels[key])
+		}
+		cmd += " --node-labels=" + strings.Join(parts, ",")
+	}
+	if len(node.Taints) > 0 {
+		cmd += " --taints=" + strings.Join(node.Taints, ",")
+	}
 	if node.Role == RoleControlPlane {
 		cmd += " --control-plane"
 	}

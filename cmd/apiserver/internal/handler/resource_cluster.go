@@ -135,22 +135,27 @@ type clusterListAggregate struct {
 }
 
 type clusterNode struct {
-	NodeID            string `json:"nodeId"`
-	Name              string `json:"name"`
-	Role              string `json:"role"`
-	Status            string `json:"status"`
-	IPAddress         string `json:"ipAddress,omitempty"`
-	OS                string `json:"os"`
-	Arch              string `json:"arch"`
-	CPUAllocatable    string `json:"cpuAllocatable"`
-	MemoryAllocatable string `json:"memoryAllocatable"`
-	CPUMillis         int64  `json:"cpuMillis,omitempty"`
-	MemoryBytes       int64  `json:"memoryBytes,omitempty"`
-	KubeletVersion    string `json:"kubeletVersion"`
-	CreatedAt         string `json:"createdAt,omitempty"`
-	LastHeartbeatAt   string `json:"lastHeartbeatAt"`
-	LastKnownStateAt  string `json:"lastKnownStateAt,omitempty"`
-	Freshness         string `json:"freshness,omitempty"`
+	NodeID                string `json:"nodeId"`
+	Name                  string `json:"name"`
+	Role                  string `json:"role"`
+	Status                string `json:"status"`
+	IPAddress             string `json:"ipAddress,omitempty"`
+	OS                    string `json:"os"`
+	Arch                  string `json:"arch"`
+	CPUAllocatable        string `json:"cpuAllocatable"`
+	MemoryAllocatable     string `json:"memoryAllocatable"`
+	CPUMillis             int64  `json:"cpuMillis,omitempty"`
+	MemoryBytes           int64  `json:"memoryBytes,omitempty"`
+	PodCount              int64  `json:"podCount"`
+	EphemeralStorageBytes int64  `json:"ephemeralStorageBytes"`
+	KubeletVersion        string `json:"kubeletVersion"`
+	Zone                  string `json:"zone,omitempty"`
+	WorkloadHost          bool   `json:"workloadHost"`
+	Fused                 bool   `json:"fused"`
+	CreatedAt             string `json:"createdAt,omitempty"`
+	LastHeartbeatAt       string `json:"lastHeartbeatAt"`
+	LastKnownStateAt      string `json:"lastKnownStateAt,omitempty"`
+	Freshness             string `json:"freshness,omitempty"`
 }
 
 type clusterNodeListPayload struct {
@@ -699,8 +704,10 @@ func (h *ResourceClusterHandler) ListClusterNodes(w http.ResponseWriter, r *http
 			continue
 		}
 		var capacity struct {
-			CPUMillis   int64 `json:"cpuMillis"`
-			MemoryBytes int64 `json:"memoryBytes"`
+			CPUMillis             int64 `json:"cpuMillis"`
+			MemoryBytes           int64 `json:"memoryBytes"`
+			PodCount              int64 `json:"podCount"`
+			EphemeralStorageBytes int64 `json:"ephemeralStorageBytes"`
 		}
 		if len(capacityRaw) > 0 {
 			_ = json.Unmarshal(capacityRaw, &capacity)
@@ -739,23 +746,29 @@ func (h *ResourceClusterHandler) ListClusterNodes(w http.ResponseWriter, r *http
 				nodeFreshness = "stale"
 			}
 		}
+		workloadHost := labels["hnb.io/workload-host"] == "true"
 		items = append(items, clusterNode{
-			NodeID:            nodeID,
-			Name:              name,
-			Role:              nodeRole,
-			Status:            nodeStatus,
-			IPAddress:         ip,
-			OS:                osName,
-			Arch:              arch,
-			CPUAllocatable:    cpu,
-			MemoryAllocatable: memory,
-			CPUMillis:         capacity.CPUMillis,
-			MemoryBytes:       capacity.MemoryBytes,
-			KubeletVersion:    kubelet,
-			CreatedAt:         formatTimePtr(timePtr(created)),
-			LastHeartbeatAt:   formatTimePtr(timePtr(heartbeat)),
-			LastKnownStateAt:  formatTimePtr(timePtr(lastKnown)),
-			Freshness:         nodeFreshness,
+			NodeID:                nodeID,
+			Name:                  name,
+			Role:                  nodeRole,
+			Status:                nodeStatus,
+			IPAddress:             ip,
+			OS:                    osName,
+			Arch:                  arch,
+			CPUAllocatable:        cpu,
+			MemoryAllocatable:     memory,
+			CPUMillis:             capacity.CPUMillis,
+			MemoryBytes:           capacity.MemoryBytes,
+			PodCount:              capacity.PodCount,
+			EphemeralStorageBytes: capacity.EphemeralStorageBytes,
+			KubeletVersion:        kubelet,
+			Zone:                  labels["topology.kubernetes.io/zone"],
+			WorkloadHost:          workloadHost,
+			Fused:                 workloadHost && role == "control_plane",
+			CreatedAt:             formatTimePtr(timePtr(created)),
+			LastHeartbeatAt:       formatTimePtr(timePtr(heartbeat)),
+			LastKnownStateAt:      formatTimePtr(timePtr(lastKnown)),
+			Freshness:             nodeFreshness,
 		})
 	}
 	if items == nil {
@@ -1129,6 +1142,8 @@ var clusterIntentKinds = map[string]bool{
 	"AddNodesRuntimeTarget":       true,
 	"ManageNode":                  true,
 	"ApplyNetworkPolicy":          true,
+	"ApplyClusterwidePolicy":      true,
+	"DeleteClusterwidePolicy":     true,
 	"DeleteNetworkPolicy":         true,
 	"RollbackNetworkPolicy":       true,
 	"ApplyStorageClass":           true,
@@ -1403,7 +1418,7 @@ func validateBFFClusterIntent(envelope bffIntentEnvelope) error {
 	case "ImportRuntimeTarget":
 		return nil
 	case "UpgradeRuntimeTarget", "DeleteRuntimeTarget", "AddNodesRuntimeTarget", "ManageNode", "ApplyNetworkPolicy", "DeleteNetworkPolicy", "RollbackNetworkPolicy",
-		"ApplyStorageClass", "DeleteStorageClass", "CreatePersistentVolumeClaim", "CreatePersistentVolume", "DeletePersistentVolume",
+		"ApplyStorageClass", "DeleteStorageClass", "ApplyClusterwidePolicy", "DeleteClusterwidePolicy", "CreatePersistentVolumeClaim", "CreatePersistentVolume", "DeletePersistentVolume",
 		"ApplyGateway", "DeleteGateway", "RollbackGateway", "ApplyHTTPRoute", "DeleteHTTPRoute", "RollbackHTTPRoute",
 		"ExpandPersistentVolumeClaim", "CreateVolumeSnapshot", "RestoreVolumeSnapshot", "ClonePersistentVolumeClaim",
 		"DeleteVolumeSnapshot", "DeletePersistentVolumeClaim":
@@ -1513,6 +1528,14 @@ func validateBFFClusterIntent(envelope bffIntentEnvelope) error {
 				return errors.New(envelope.Kind + " requires KubernetesTarget")
 			}
 			if err := validateBFFNetworkPolicy(envelope.Kind, envelope.Spec.Parameters); err != nil {
+				return err
+			}
+		}
+		if envelope.Kind == "ApplyClusterwidePolicy" || envelope.Kind == "DeleteClusterwidePolicy" {
+			if envelope.Spec.TargetKind != "KubernetesTarget" {
+				return errors.New(envelope.Kind + " requires KubernetesTarget")
+			}
+			if err := validateBFFClusterwidePolicy(envelope.Kind, envelope.Spec.Parameters); err != nil {
 				return err
 			}
 		}
@@ -1721,6 +1744,32 @@ func validateBFFGateway(kind string, parameters map[string]any) error {
 	rules, ok := parameters["rules"].([]any)
 	if !ok || len(rules) == 0 || len(rules) > 16 {
 		return errors.New("spec.parameters.rules must contain 1 to 16 entries")
+	}
+	return nil
+}
+
+func validateBFFClusterwidePolicy(kind string, parameters map[string]any) error {
+	action, _ := parameters["action"].(string)
+	name, _ := parameters["name"].(string)
+	if action != "apply" && action != "delete" {
+		return errors.New("clusterwide policy action must be apply or delete")
+	}
+	if (kind == "ApplyClusterwidePolicy" && action != "apply") || (kind == "DeleteClusterwidePolicy" && action != "delete") {
+		return errors.New("clusterwide policy action does not match kind")
+	}
+	if name == "" || len(name) > 253 {
+		return errors.New("clusterwide policy name is required")
+	}
+	if action == "apply" {
+		policy, ok := parameters["policy"].(map[string]any)
+		if !ok || len(policy) == 0 || len(parameters) != 3 {
+			return errors.New("clusterwide policy apply requires action, name and policy")
+		}
+		return nil
+	}
+	uid, _ := parameters["expectedUID"].(string)
+	if uid == "" || len(uid) > 128 || len(parameters) != 3 {
+		return errors.New("clusterwide policy delete requires action, name and expectedUID")
 	}
 	return nil
 }

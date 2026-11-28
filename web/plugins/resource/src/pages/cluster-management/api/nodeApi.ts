@@ -1,6 +1,6 @@
 /**
  * 节点详情 service adapter（restore-cluster-detail-console node-detail）。
- * 页面只依赖 typed 函数；开发 fixture，生产返回空态/空序列。
+ * 页面只依赖 typed 函数；开发 fixture，生产读取节点 Read Model、实时 Pod 和 Prometheus 设备清单。
  */
 import type {
   NodeDetail,
@@ -106,15 +106,21 @@ export async function getNodeDetail(clusterId: string, nodeId: string): Promise<
 }
 
 /** 节点磁盘列表 */
-export async function getNodeDisks(_clusterId: string, _nodeId: string): Promise<NodeDisk[]> {
+export async function getNodeDisks(clusterId: string, nodeId: string): Promise<NodeDisk[]> {
   if (USE_FIXTURES) return nodeDisksFixture
-  return []
+  const payload = await getClusterApiClient().get<{ items?: NodeDisk[]; data?: { items?: NodeDisk[] } }>(
+    `/api/v1/resources/clusters/${encodeURIComponent(clusterId)}/nodes/${encodeURIComponent(nodeId)}/disks`,
+  )
+  return payload.data?.items ?? payload.items ?? []
 }
 
 /** 节点网卡列表 */
-export async function getNodeNics(_clusterId: string, _nodeId: string): Promise<NodeNic[]> {
+export async function getNodeNics(clusterId: string, nodeId: string): Promise<NodeNic[]> {
   if (USE_FIXTURES) return nodeNicsFixture
-  return []
+  const payload = await getClusterApiClient().get<{ items?: NodeNic[]; data?: { items?: NodeNic[] } }>(
+    `/api/v1/resources/clusters/${encodeURIComponent(clusterId)}/nodes/${encodeURIComponent(nodeId)}/nics`,
+  )
+  return payload.data?.items ?? payload.items ?? []
 }
 
 /** 节点容器组列表（分页 + 关键词；生产走 tunnel proxy 的实时 Pod 列表） */
@@ -232,4 +238,68 @@ export async function getNodeMonitoringMetrics(
     diskWriteLatency: generateGroup('diskWriteLatency', range, [{ name: pluginT('resource.clusterMgmt.nodeDetail.monitoring.chart.diskWriteLatency'), unit: 'ms', base: 6.8, amplitude: 0.4 }]),
     partitionUsage: generateGroup('partitionUsage', range, diskMountPoints.map((m, i) => ({ name: m, unit: '%', base: i === 0 ? 62.4 : 41.7, amplitude: 0.1 }))),
   }
+}
+
+export interface NodeUpgradePlanStep {
+  order: number
+  nodeId: string
+  name: string
+  role: string
+  zone?: string
+  currentVersion: string
+  targetVersion: string
+  action: string
+}
+
+export interface NodeUpgradePlan {
+  targetVersion: string
+  status: 'ready' | 'blocked' | 'in-sync' | string
+  maxUnavailable: number
+  steps: NodeUpgradePlanStep[]
+  checks: Array<{ id: string; status: string; message: string }>
+  warnings: string[]
+}
+
+export async function getNodeUpgradePlan(clusterId: string, targetVersion: string): Promise<NodeUpgradePlan> {
+  const payload = await getClusterApiClient().get<NodeUpgradePlan & { data?: NodeUpgradePlan }>(
+    `/api/v1/resources/clusters/${encodeURIComponent(clusterId)}/nodes/upgrade-plan`,
+    { params: { targetVersion } },
+  )
+  return payload.data ?? payload
+}
+
+export interface NodeDrainPreflight {
+  node: string
+  status: 'ready' | 'blocked' | string
+  pods: number
+  evictable: number
+  blockers: Array<{ namespace: string; pod: string; reason: string }>
+  warnings: string[]
+}
+
+export async function getNodeDrainPreflight(clusterId: string, nodeId: string): Promise<NodeDrainPreflight> {
+  const payload = await getClusterApiClient().get<NodeDrainPreflight & { data?: NodeDrainPreflight }>(
+    `/api/v1/resources/clusters/${encodeURIComponent(clusterId)}/nodes/${encodeURIComponent(nodeId)}/drain-preflight`,
+  )
+  return payload.data ?? payload
+}
+
+export interface NodeMaintenancePolicy {
+  maxUnavailable: number
+  drainTimeoutSeconds: number
+  requirePdbAcknowledgement: boolean
+}
+
+export async function getNodeMaintenancePolicy(clusterId: string): Promise<NodeMaintenancePolicy> {
+  const payload = await getClusterApiClient().get<NodeMaintenancePolicy & { data?: NodeMaintenancePolicy }>(
+    `/api/v1/resources/clusters/${encodeURIComponent(clusterId)}/maintenance-policy`,
+  )
+  return payload.data ?? payload
+}
+
+export async function updateNodeMaintenancePolicy(clusterId: string, policy: NodeMaintenancePolicy): Promise<NodeMaintenancePolicy> {
+  const payload = await getClusterApiClient().put<NodeMaintenancePolicy & { data?: NodeMaintenancePolicy }>(
+    `/api/v1/resources/clusters/${encodeURIComponent(clusterId)}/maintenance-policy`, policy,
+  )
+  return payload.data ?? payload
 }

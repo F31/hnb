@@ -129,6 +129,11 @@ export interface ClusterNodeInfo {
   memoryAllocatable: string
   cpuMillis?: number
   memoryBytes?: number
+  podCount?: number
+  ephemeralStorageBytes?: number
+  zone?: string
+  workloadHost?: boolean
+  fused?: boolean
   kubeletVersion: string
   createdAt?: string
   lastHeartbeatAt: string
@@ -341,9 +346,14 @@ export interface NodeSummary {
   status: string
   managementIp?: string
   clusterIp?: string
+  zone?: string
+  workloadHost?: boolean
+  fused?: boolean
   nodeGroup?: string
   cpuCores: number
   memoryGiB: number
+  podCount?: number
+  ephemeralStorageBytes?: number
   gpuResource?: string
   vramGiB?: number
   createdAt: string

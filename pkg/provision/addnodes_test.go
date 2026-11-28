@@ -253,3 +253,24 @@ func TestAddNodesSSHKeyErrors(t *testing.T) {
 		t.Fatalf("expected ssh-key step error, got %v", err)
 	}
 }
+
+func TestJoinScriptEmitsNodeLabelsInStableOrder(t *testing.T) {
+	spec := addNodesSpec("worker-1")
+	spec.Nodes[0].Labels = map[string]string{
+		"topology.kubernetes.io/zone": "az-1",
+		"hnb.io/workload-host":        "true",
+	}
+	script := JoinScript(ProvisionSpec{ControlPlaneEndpoint: spec.ControlPlaneEndpoint, DesiredVersion: spec.DesiredVersion}, spec.Nodes[0], "abcdef.0123456789abcdef", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	want := "--node-labels=hnb.io/workload-host=true,topology.kubernetes.io/zone=az-1"
+	if !strings.Contains(script, want) {
+		t.Fatalf("join script missing %q:\n%s", want, script)
+	}
+}
+
+func TestJoinScriptEmitsTaints(t *testing.T) {
+	node := NodeSpec{ID: "worker-1", Host: "worker-1", Role: RoleWorker, Taints: []string{"dedicated=hnb:NoSchedule"}}
+	script := JoinScript(ProvisionSpec{ControlPlaneEndpoint: "10.0.0.10:6443", DesiredVersion: "v1.31.4"}, node, "abcdef.0123456789abcdef", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if !strings.Contains(script, "--taints=dedicated=hnb:NoSchedule") {
+		t.Fatalf("join script missing taints:\n%s", script)
+	}
+}

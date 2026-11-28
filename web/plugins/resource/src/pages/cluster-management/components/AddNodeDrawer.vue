@@ -29,6 +29,9 @@ const { t } = useI18n()
 const { staleChallenge, staleActionLabel, submit, resolveStaleConfirm } = useStaleSubmit()
 
 const rawNodes = ref('')
+const zone = ref('')
+const workloadHost = ref(false)
+const rawTaints = ref('')
 const sshPrivateKey = ref('')
 const busy = ref(false)
 const error = ref('')
@@ -52,6 +55,9 @@ const nodeNamePattern = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-
 
 function reset(): void {
   rawNodes.value = ''
+  zone.value = ''
+  workloadHost.value = false
+  rawTaints.value = ''
   sshPrivateKey.value = ''
   busy.value = false
   error.value = ''
@@ -120,10 +126,17 @@ async function submitNodeAdd(): Promise<void> {
       name: `${cluster.displayName}-node-add-${Date.now()}`,
       value: api.base64Encode(sshPrivateKey.value),
     })
+    const labels = {
+      ...(zone.value.trim() ? { 'topology.kubernetes.io/zone': zone.value.trim() } : {}),
+      ...(workloadHost.value ? { 'hnb.io/workload-host': 'true' } : {}),
+    }
+    const taints = rawTaints.value.split(/[,\n]+/).map((value) => value.trim()).filter(Boolean)
     const envelope = api.buildAddNodesIntent(
       cluster,
       api.toSecretReference(registration),
       nodeNames.value,
+      labels,
+      taints,
     )
     const result = await submit(envelope, t('resource.clusterMgmt.nodeList.action.add'))
     if (result === 'cancelled') return
@@ -161,6 +174,18 @@ function close(): void {
           :placeholder="t('resource.clusterMgmt.nodeList.addNode.namesPlaceholder')"
         />
         <small>{{ t('resource.clusterMgmt.nodeList.addNode.namesHint') }}</small>
+      </label>
+      <label class="field">
+        <span>{{ t('resource.clusterMgmt.nodeList.addNode.zone') }}</span>
+        <input v-model.trim="zone" :placeholder="t('resource.clusterMgmt.nodeList.addNode.zonePlaceholder')" />
+      </label>
+      <label class="field checkbox-field">
+        <input v-model="workloadHost" type="checkbox" />
+        <span>{{ t('resource.clusterMgmt.nodeList.addNode.workloadHost') }}</span>
+      </label>
+      <label class="field">
+        <span>{{ t('resource.clusterMgmt.nodeList.addNode.taints') }}</span>
+        <input v-model.trim="rawTaints" :placeholder="t('resource.clusterMgmt.nodeList.addNode.taintsPlaceholder')" />
       </label>
       <label class="field">
         <span>{{ t('resource.clusterMgmt.nodeList.addNode.sshKey') }}</span>

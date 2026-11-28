@@ -9,7 +9,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { HNBTable, HNBTableActions, HNBSelectInput, StatusBadge } from '@hnb/ui-kit'
 import type { HNBTableColumn, HNBTablePagination, HNBTableAction } from '@hnb/ui-kit'
-import { getNodeList } from './api/nodeApi'
+import { getNodeDrainPreflight, getNodeList, getNodeMaintenancePolicy, getNodeUpgradePlan, updateNodeMaintenancePolicy } from './api/nodeApi'
+import type { NodeDrainPreflight, NodeMaintenancePolicy, NodeUpgradePlan } from './api/nodeApi'
 import { getCluster, hasClusterPermission, buildManageNodeIntent, type ManageNodeAction } from './api/clusterApi'
 import { createOperationPoller } from './api/operationApi'
 import ClusterDetailLayout from './components/ClusterDetailLayout.vue'
@@ -44,6 +45,19 @@ const actionBusy = ref('')
 const actionError = ref('')
 const actionOperationID = ref('')
 const actionStatus = ref('')
+const upgradePlanOpen = ref(false)
+const upgradeTarget = ref('')
+const upgradePlan = ref<NodeUpgradePlan | null>(null)
+const upgradeError = ref('')
+const upgradeBusy = ref(false)
+const drainPreflight = ref<NodeDrainPreflight | null>(null)
+const drainPreflightError = ref('')
+const drainPreflightBusy = ref(false)
+const policyOpen = ref(false)
+const policy = ref<NodeMaintenancePolicy>({ maxUnavailable: 1, drainTimeoutSeconds: 600, requirePdbAcknowledgement: true })
+const policyError = ref('')
+const policyBusy = ref(false)
+const policySaved = ref(false)
 const actionOperationPath = computed(() =>
   actionOperationID.value ? `/resource/operations/${encodeURIComponent(actionOperationID.value)}` : '',
 )
@@ -103,6 +117,8 @@ const columns = computed<HNBTableColumn<NodeSummary>[]>(() => [
   },
   { key: 'managementIp', title: t('resource.clusterMgmt.nodeDetail.field.managementIp'), render: (row) => row.managementIp || '--' },
   { key: 'clusterIp', title: t('resource.clusterMgmt.nodeDetail.field.clusterIp'), render: (row) => row.clusterIp || '--' },
+  { key: 'zone', title: t('resource.clusterMgmt.nodeList.colZone'), render: (row) => row.zone || '--' },
+  { key: 'podCount', title: t('resource.clusterMgmt.nodeList.colPods'), render: (row) => row.podCount ?? '--' },
   { key: 'nodeGroup', title: t('resource.clusterMgmt.nodeList.colNodeGroup'), render: (row) => row.nodeGroup || '--' },
   { key: 'createdAt', title: t('resource.clusterMgmt.nodeList.colCreatedAt'), render: (row) => row.createdAt || '--' },
   {
@@ -117,6 +133,7 @@ const columns = computed<HNBTableColumn<NodeSummary>[]>(() => [
           { label: t('resource.clusterMgmt.nodeList.action.cordon'), key: 'cordon' },
           { label: t('resource.clusterMgmt.nodeList.action.uncordon'), key: 'uncordon' },
           { label: t('resource.clusterMgmt.nodeList.action.drain'), key: 'drain' },
+          { label: t('resource.clusterMgmt.nodeList.action.drainPreflight'), key: 'drain-preflight' },
         )
       }
       if (canManageLifecycle.value) {
@@ -134,6 +151,10 @@ const columns = computed<HNBTableColumn<NodeSummary>[]>(() => [
           }
           if (key === 'remove' || key === 'replace') {
             openLifecycle(row, key)
+            return
+          }
+          if (key === 'drain-preflight') {
+            void runDrainPreflight(row)
             return
           }
           void runNodeAction(row, key as ManageNodeAction)
@@ -192,6 +213,69 @@ function openLifecycle(node: NodeSummary, mode: 'remove' | 'replace'): void {
   lifecycleOpen.value = true
 }
 
+async function openPolicy(): Promise<void> {
+  policyOpen.value = true
+  policyError.value = ''
+  policySaved.value = false
+  try {
+    policy.value = await getNodeMaintenancePolicy(clusterId)
+  } catch (err) {
+    policyError.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
+async function savePolicy(): Promise<void> {
+  policyBusy.value = true
+  policyError.value = ''
+  policySaved.value = false
+  try {
+    policy.value = await updateNodeMaintenancePolicy(clusterId, policy.value)
+    policySaved.value = true
+  } catch (err) {
+    policyError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    policyBusy.value = false
+  }
+}
+
+function openUpgradePlan(): void {
+  upgradePlanOpen.value = true
+  upgradePlan.value = null
+  upgradeError.value = ''
+  upgradeTarget.value = ''
+}
+
+async function buildUpgradePlan(): Promise<void> {
+  if (!upgradeTarget.value.trim()) {
+    upgradeError.value = t('resource.clusterMgmt.nodeList.upgradePlan.versionRequired')
+    return
+  }
+  upgradeBusy.value = true
+  upgradeError.value = ''
+  upgradePlan.value = null
+  try {
+    upgradePlan.value = await getNodeUpgradePlan(clusterId, upgradeTarget.value.trim())
+  } catch (err) {
+    upgradeError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    upgradeBusy.value = false
+  }
+}
+
+async function runDrainPreflight(node: NodeSummary): Promise<void> {
+  if (drainPreflightBusy.value || !node.id) return
+  drainPreflightBusy.value = true
+  drainPreflightError.value = ''
+  drainPreflight.value = null
+  try {
+    drainPreflight.value = await getNodeDrainPreflight(clusterId, node.id)
+  } catch (err) {
+    drainPreflightError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    drainPreflightBusy.value = false
+  }
+}
+
 async function runNodeAction(node: NodeSummary, action: ManageNodeAction): Promise<void> {
   if (actionBusy.value || !cluster.value) return
   const nodeName = node.name || node.id
@@ -228,9 +312,15 @@ onMounted(load)
   <ClusterDetailLayout>
     <div class="node-list-page">
       <div class="list-toolbar">
-        <div>
+        <div class="toolbar-left">
           <button v-if="canAddNode" class="primary-button" type="button" @click="addNodeOpen = true">
             {{ t('resource.clusterMgmt.nodeList.action.add') }}
+          </button>
+          <button v-if="cluster?.kind === 'kubernetes'" class="secondary-button" type="button" @click="openUpgradePlan">
+            {{ t('resource.clusterMgmt.nodeList.upgradePlan.action') }}
+          </button>
+          <button v-if="canManageNodes" class="secondary-button" type="button" @click="openPolicy">
+            {{ t('resource.clusterMgmt.nodeList.policy.action') }}
           </button>
         </div>
         <div class="toolbar-right">
@@ -263,6 +353,56 @@ onMounted(load)
         </router-link>
       </p>
       <p v-if="actionError" class="panel-status error" role="alert">{{ actionError }}</p>
+      <section v-if="policyOpen" class="upgrade-plan-panel" :aria-label="t('resource.clusterMgmt.nodeList.policy.title')">
+        <h3>{{ t('resource.clusterMgmt.nodeList.policy.title') }}</h3>
+        <div class="upgrade-plan-controls">
+          <label>{{ t('resource.clusterMgmt.nodeList.policy.maxUnavailable') }}<input v-model.number="policy.maxUnavailable" type="number" min="1" max="1" class="keyword-input" /></label>
+          <label>{{ t('resource.clusterMgmt.nodeList.policy.drainTimeout') }}<input v-model.number="policy.drainTimeoutSeconds" type="number" min="60" max="86400" class="keyword-input" /></label>
+          <label class="policy-check"><input v-model="policy.requirePdbAcknowledgement" type="checkbox" />{{ t('resource.clusterMgmt.nodeList.policy.pdbAck') }}</label>
+        </div>
+        <p v-if="policyError" class="panel-status error" role="alert">{{ policyError }}</p>
+        <p v-if="policySaved" class="panel-status">{{ t('resource.clusterMgmt.nodeList.policy.saved') }}</p>
+        <div class="upgrade-plan-controls">
+          <button type="button" class="primary-button" :disabled="policyBusy" @click="savePolicy">{{ t('resource.clusterMgmt.nodeList.policy.save') }}</button>
+          <button type="button" class="secondary-button" @click="policyOpen = false">{{ t('resource.clusterMgmt.nodeList.upgradePlan.close') }}</button>
+        </div>
+      </section>
+      <section v-if="drainPreflightBusy || drainPreflight || drainPreflightError" class="upgrade-plan-panel" :aria-label="t('resource.clusterMgmt.nodeList.drainPreflight.title')">
+        <h3>{{ t('resource.clusterMgmt.nodeList.drainPreflight.title') }}</h3>
+        <p v-if="drainPreflightBusy" class="panel-status" role="status">{{ t('resource.clusterMgmt.common.loading') }}</p>
+        <p v-if="drainPreflightError" class="panel-status error" role="alert">{{ drainPreflightError }}</p>
+        <template v-if="drainPreflight">
+          <p class="plan-status" :class="drainPreflight.status">{{ drainPreflight.status }} · {{ drainPreflight.node }} · pods {{ drainPreflight.pods }} · evictable {{ drainPreflight.evictable }}</p>
+          <ul class="plan-checks">
+            <li v-for="blocker in drainPreflight.blockers" :key="blocker.namespace + '/' + blocker.pod" class="blocked">{{ blocker.namespace }}/{{ blocker.pod }}: {{ blocker.reason }}</li>
+          </ul>
+          <ul class="plan-warnings">
+            <li v-for="warning in drainPreflight.warnings" :key="warning">{{ warning }}</li>
+          </ul>
+        </template>
+        <div><button type="button" class="secondary-button" @click="drainPreflight = null; drainPreflightError = ''">{{ t('resource.clusterMgmt.nodeList.upgradePlan.close') }}</button></div>
+      </section>
+      <section v-if="upgradePlanOpen" class="upgrade-plan-panel" :aria-label="t('resource.clusterMgmt.nodeList.upgradePlan.title')">
+        <div class="upgrade-plan-controls">
+          <h3>{{ t('resource.clusterMgmt.nodeList.upgradePlan.title') }}</h3>
+          <input v-model.trim="upgradeTarget" class="keyword-input" :placeholder="t('resource.clusterMgmt.nodeList.upgradePlan.versionPlaceholder')" />
+          <button class="primary-button" type="button" :disabled="upgradeBusy" @click="buildUpgradePlan">{{ t('resource.clusterMgmt.nodeList.upgradePlan.build') }}</button>
+          <button class="secondary-button" type="button" @click="upgradePlanOpen = false">{{ t('resource.clusterMgmt.nodeList.upgradePlan.close') }}</button>
+        </div>
+        <p v-if="upgradeError" class="panel-status error" role="alert">{{ upgradeError }}</p>
+        <template v-if="upgradePlan">
+          <p class="plan-status" :class="upgradePlan.status">{{ upgradePlan.status }}</p>
+          <ul class="plan-checks">
+            <li v-for="check in upgradePlan.checks" :key="check.id" :class="check.status">{{ check.message }}</li>
+          </ul>
+          <ol class="plan-steps">
+            <li v-for="step in upgradePlan.steps" :key="step.order"><strong>{{ step.order }}. {{ step.name }}</strong> ({{ step.role }}): {{ step.action }}</li>
+          </ol>
+          <ul class="plan-warnings">
+            <li v-for="warning in upgradePlan.warnings" :key="warning">{{ warning }}</li>
+          </ul>
+        </template>
+      </section>
       <HNBTable
         v-else
         :columns="columns"
@@ -299,7 +439,20 @@ onMounted(load)
 <style scoped>
 .node-list-page { display: flex; flex-direction: column; gap: 10px; }
 .list-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.toolbar-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .toolbar-right { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.upgrade-plan-panel { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--hnb-color-border, #e2e7ef); border-radius: var(--hnb-radius-md, 6px); background: var(--hnb-color-bg-elevated, #f6f8fb); }
+.upgrade-plan-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.upgrade-plan-controls h3 { margin: 0 auto 0 0; font-size: 15px; }
+.plan-status { margin: 0; font-size: 13px; font-weight: 600; }
+.plan-status.ready { color: var(--hnb-color-success, #14804a); }
+.plan-status.blocked { color: var(--hnb-color-danger, #c0392b); }
+.plan-status.in-sync { color: var(--hnb-color-text-secondary, #5b6675); }
+.plan-checks, .plan-warnings { margin: 0; padding-left: 18px; font-size: 13px; }
+.plan-checks .blocked { color: var(--hnb-color-danger, #c0392b); }
+.policy-check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.plan-warnings { color: var(--hnb-color-text-secondary, #5b6675); }
+.plan-steps { margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.6; }
 .field-label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--hnb-color-text-secondary, #5b6675); }
 .keyword-input {
   padding: 6px 10px;

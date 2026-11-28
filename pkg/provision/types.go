@@ -48,6 +48,8 @@ type NodeSpec struct {
 	Role NodeRole `json:"role"`
 	// Labels are applied to the kubelet node (optional).
 	Labels map[string]string `json:"labels,omitempty"`
+	// Taints are applied to the kubelet node (optional).
+	Taints []string `json:"taints,omitempty"`
 }
 
 // EffectivePort returns the SSH port with defaults applied.

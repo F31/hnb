@@ -68,6 +68,51 @@ describe('nodeApi', () => {
     expect(detail).toBeNull()
   })
 
+  it('生产路径节点磁盘读取 BFF inventory', async () => {
+    const clusterApi = await import('../api/clusterApi')
+    clusterApi.setClusterApiClient({ get: async () => ({ items: [{ name: '/dev/sda1', type: 'ssd', model: 'Example', capacity: '100.0 GiB', mountPoint: '/' }] }) } as never)
+    const mod = await import('../api/nodeApi')
+    const disks = await mod.getNodeDisks('c1', 'n1')
+    expect(disks).toEqual([{ name: '/dev/sda1', type: 'ssd', model: 'Example', capacity: '100.0 GiB', mountPoint: '/' }])
+  })
+
+  it('生产路径节点网卡读取 BFF inventory', async () => {
+    const clusterApi = await import('../api/clusterApi')
+    clusterApi.setClusterApiClient({ get: async () => ({ items: [{ name: 'eth0', mac: 'aa:bb:cc:dd:ee:ff', status: 'available', type: 'full', ip: '10.0.0.12', speed: '1 Gbps' }] }) } as never)
+    const mod = await import('../api/nodeApi')
+    const nics = await mod.getNodeNics('c1', 'n1')
+    expect(nics[0]?.ip).toBe('10.0.0.12')
+  })
+
+  it('生产路径滚动升级计划读取 dry-run API', async () => {
+    const clusterApi = await import('../api/clusterApi')
+    clusterApi.setClusterApiClient({ get: async () => ({ status: 'ready', targetVersion: 'v1.36.0', steps: [], checks: [], warnings: [] }) } as never)
+    const mod = await import('../api/nodeApi')
+    const plan = await mod.getNodeUpgradePlan('c1', 'v1.36.0')
+    expect(plan.status).toBe('ready')
+    expect(plan.targetVersion).toBe('v1.36.0')
+  })
+
+  it('生产路径 Drain 预检读取 blocked blockers', async () => {
+    const clusterApi = await import('../api/clusterApi')
+    clusterApi.setClusterApiClient({ get: async () => ({ status: 'blocked', node: 'node-a', pods: 2, evictable: 0, blockers: [{ namespace: 'default', pod: 'api-0', reason: 'PDB' }], warnings: [] }) } as never)
+    const mod = await import('../api/nodeApi')
+    const preflight = await mod.getNodeDrainPreflight('c1', 'n1')
+    expect(preflight.status).toBe('blocked')
+    expect(preflight.blockers[0]?.pod).toBe('api-0')
+  })
+
+  it('生产路径维护策略读写', async () => {
+    const clusterApi = await import('../api/clusterApi')
+    const put = async (_path: string, body: unknown) => body
+    clusterApi.setClusterApiClient({ get: async () => ({ maxUnavailable: 1, drainTimeoutSeconds: 600, requirePdbAcknowledgement: true }), put } as never)
+    const mod = await import('../api/nodeApi')
+    const policy = await mod.getNodeMaintenancePolicy('c1')
+    expect(policy.drainTimeoutSeconds).toBe(600)
+    const updated = await mod.updateNodeMaintenancePolicy('c1', { ...policy, drainTimeoutSeconds: 900 })
+    expect(updated.drainTimeoutSeconds).toBe(900)
+  })
+
   it('生产路径映射实时容器组并保留 YAML 文档', async () => {
     const clusterApi = await import('../api/clusterApi')
     clusterApi.setClusterApiClient({
