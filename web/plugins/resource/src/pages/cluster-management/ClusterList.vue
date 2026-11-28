@@ -43,6 +43,7 @@ const page = ref(routeNumber('page', 1))
 const pageSize = ref(routeNumber('pageSize', 20) === 50 ? 50 : 20)
 const total = ref(0)
 const summary = ref<ClusterListAggregate | undefined>()
+const fleet = ref<api.FleetSummary | null>(null)
 let filterTimer: ReturnType<typeof setTimeout> | null = null
 
 const selected = ref<string[]>([])
@@ -85,21 +86,26 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const res = await api.listClusters({
-      page: page.value,
-      pageSize: pageSize.value,
-      keyword: query.value,
-      kind: kindFilter.value,
-      status: statusFilter.value,
-    })
+    const [res, fleetRes] = await Promise.all([
+      api.listClusters({
+        page: page.value,
+        pageSize: pageSize.value,
+        keyword: query.value,
+        kind: kindFilter.value,
+        status: statusFilter.value,
+      }),
+      api.getFleetSummary().catch(() => null),
+    ])
     clusters.value = res.items
     total.value = res.total
     summary.value = res.summary
+    fleet.value = fleetRes
     selected.value = selected.value.filter((id) => res.items.some((c) => c.clusterId === id))
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
     clusters.value = []
     summary.value = undefined
+    fleet.value = null
   } finally {
     loading.value = false
   }
@@ -312,6 +318,14 @@ const selectedAll = computed<boolean>({
         {{ t('resource.clusterMgmt.action.register') }}
       </button>
     </header>
+
+    <section v-if="!loading && !error && fleet" class="fleet-strip" :aria-label="t('resource.clusterMgmt.fleet.title')">
+      <span><strong>{{ fleet.totalClusters }}</strong> {{ t('resource.clusterMgmt.fleet.clusters') }}</span>
+      <span><strong>{{ fleet.nodesReady }}/{{ fleet.nodesTotal }}</strong> {{ t('resource.clusterMgmt.fleet.nodesReady') }}</span>
+      <span><strong>{{ fleet.agentsConnected }}</strong> {{ t('resource.clusterMgmt.fleet.agents') }}</span>
+      <span :class="{ warn: fleet.providersDegraded > 0 }"><strong>{{ fleet.providersDegraded }}</strong> {{ t('resource.clusterMgmt.fleet.degradedProviders') }}</span>
+      <span :class="{ danger: fleet.atRisk.length > 0 }"><strong>{{ fleet.atRisk.length }}</strong> {{ t('resource.clusterMgmt.fleet.atRisk') }}</span>
+    </section>
 
     <ClusterSummaryCards v-if="!loading && !error" :data="clusters" :summary="summary" />
 
@@ -542,6 +556,10 @@ const selectedAll = computed<boolean>({
   gap: var(--hnb-space-md);
   color: var(--hnb-color-text-primary);
 }
+.fleet-strip { display: flex; flex-wrap: wrap; gap: 18px; padding: 10px 12px; border: 1px solid var(--hnb-color-border, #e2e7ef); border-radius: var(--hnb-radius-md, 6px); color: var(--hnb-color-text-secondary, #5b6675); font-size: 13px; }
+.fleet-strip strong { color: var(--hnb-color-text-primary, #12172a); }
+.fleet-strip .warn strong { color: var(--hnb-color-warning, #b54708); }
+.fleet-strip .danger strong { color: var(--hnb-color-danger, #c0392b); }
 .page-header {
   display: flex;
   align-items: flex-start;
@@ -769,6 +787,10 @@ const selectedAll = computed<boolean>({
 }
 .stale-ack input { width: 16px; height: 16px; accent-color: var(--hnb-color-primary); }
 @media (max-width: 768px) {
-  .page-header { flex-direction: column; }
+  .fleet-strip { display: flex; flex-wrap: wrap; gap: 18px; padding: 10px 12px; border: 1px solid var(--hnb-color-border, #e2e7ef); border-radius: var(--hnb-radius-md, 6px); color: var(--hnb-color-text-secondary, #5b6675); font-size: 13px; }
+.fleet-strip strong { color: var(--hnb-color-text-primary, #12172a); }
+.fleet-strip .warn strong { color: var(--hnb-color-warning, #b54708); }
+.fleet-strip .danger strong { color: var(--hnb-color-danger, #c0392b); }
+.page-header { flex-direction: column; }
 }
 </style>
