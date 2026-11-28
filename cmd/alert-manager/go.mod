@@ -3,6 +3,7 @@ module github.com/F31/hnb/cmd/alert-manager
 go 1.24.0
 
 require (
+	github.com/F31/hnb/pkg/providerruntime v0.0.0
 	github.com/F31/hnb/pkg/alert v0.0.0-00010101000000-000000000000
 	github.com/F31/hnb/pkg/messaging v0.0.0-00010101000000-000000000000
 	github.com/lib/pq v1.10.9
@@ -30,3 +31,5 @@ replace (
 	github.com/F31/hnb/pkg/alert => ../../pkg/alert
 	github.com/F31/hnb/pkg/messaging => ../../pkg/messaging
 )
+
+replace github.com/F31/hnb/pkg/providerruntime => ../../pkg/providerruntime

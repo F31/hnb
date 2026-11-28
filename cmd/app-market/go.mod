@@ -3,6 +3,7 @@ module github.com/F31/hnb/cmd/app-market
 go 1.24.0
 
 require (
+	github.com/F31/hnb/pkg/providerruntime v0.0.0
 	github.com/F31/hnb/pkg/appstore v0.0.0-00010101000000-000000000000
 	github.com/F31/hnb/pkg/db v0.0.0-00010101000000-000000000000
 	github.com/F31/hnb/pkg/iam v0.0.0-00010101000000-000000000000
@@ -36,3 +37,5 @@ replace (
 	github.com/F31/hnb/pkg/iam => ../../pkg/iam
 	github.com/F31/hnb/pkg/messaging => ../../pkg/messaging
 )
+
+replace github.com/F31/hnb/pkg/providerruntime => ../../pkg/providerruntime

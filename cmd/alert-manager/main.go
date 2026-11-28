@@ -4,10 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -19,6 +17,7 @@ import (
 	"github.com/F31/hnb/cmd/alert-manager/internal/config"
 	"github.com/F31/hnb/pkg/alert"
 	"github.com/F31/hnb/pkg/messaging"
+	"github.com/F31/hnb/pkg/providerruntime"
 )
 
 func main() {
@@ -57,8 +56,8 @@ func main() {
 	// Subscribe to NATS alert events
 	subscribeNATS(nc, manager)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
 	registerReadinessMetrics()
 	mux := http.NewServeMux()
@@ -87,35 +86,44 @@ func main() {
 		json.NewEncoder(w).Encode(map[string]string{"status": "acknowledged"})
 	})
 
-	httpServer := &http.Server{Addr: cfg.ListenAddr, Handler: mux}
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-
-	go func() {
-		<-sigCh
-		fmt.Println()
-		log.Println("shutting down...")
-		httpServer.Shutdown(context.Background())
-		cancel()
-	}()
-
-	go reconciler.Start(ctx)
 	var email emailSender
 	if cfg.SMTPAddr != "" {
 		email = newSMTPEmailSender(cfg.SMTPAddr, cfg.SMTPUsername, cfg.SMTPPassword, cfg.SMTPTLSMode)
 	}
-	go newNotificationDispatcher(db, cfg.NotificationInterval, email, cfg.SMTPFrom).Run(ctx)
-	go newSLOSnapshotter(db, cfg.SLOSnapshotInterval).Run(ctx)
-	go newSilenceSyncer(db, cfg.AlertmanagerAPIURL, cfg.AlertmanagerTenantID, cfg.AlertmanagerAPIUser, cfg.AlertmanagerAPIPass, cfg.SilenceSyncInterval).Run(ctx)
-	go runReadinessMetrics(ctx, db, nc.IsConnected, 15*time.Second)
-	go alert.NewOpsEvaluator(db, manager, cfg.OpsAlertInterval).
-		WithNATSStatus(nc.IsConnected).
-		WithHarborHealth(cfg.HarborHealthURL).Run(ctx)
-
-	log.Printf("alert-manager listening on %s", cfg.ListenAddr)
-	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("serve: %v", err)
+	roles := []providerruntime.Role{
+		providerruntime.RoleFunc{RoleName: "alert-manager-http", RunFunc: func(ctx context.Context) error {
+			return providerruntime.RunHTTPServer(ctx, "alert-manager", cfg.ListenAddr, mux)
+		}},
+		providerruntime.RoleFunc{RoleName: "alert-manager-reconciler", RunFunc: func(ctx context.Context) error {
+			reconciler.Start(ctx)
+			return nil
+		}},
+		providerruntime.RoleFunc{RoleName: "alert-notification-dispatcher", RunFunc: func(ctx context.Context) error {
+			newNotificationDispatcher(db, cfg.NotificationInterval, email, cfg.SMTPFrom).Run(ctx)
+			return nil
+		}},
+		providerruntime.RoleFunc{RoleName: "alert-slo-snapshotter", RunFunc: func(ctx context.Context) error {
+			newSLOSnapshotter(db, cfg.SLOSnapshotInterval).Run(ctx)
+			return nil
+		}},
+		providerruntime.RoleFunc{RoleName: "alert-silence-syncer", RunFunc: func(ctx context.Context) error {
+			newSilenceSyncer(db, cfg.AlertmanagerAPIURL, cfg.AlertmanagerTenantID, cfg.AlertmanagerAPIUser, cfg.AlertmanagerAPIPass, cfg.SilenceSyncInterval).Run(ctx)
+			return nil
+		}},
+		providerruntime.RoleFunc{RoleName: "alert-readiness-metrics", RunFunc: func(ctx context.Context) error {
+			runReadinessMetrics(ctx, db, nc.IsConnected, 15*time.Second)
+			return nil
+		}},
+		providerruntime.RoleFunc{RoleName: "alert-ops-evaluator", RunFunc: func(ctx context.Context) error {
+			alert.NewOpsEvaluator(db, manager, cfg.OpsAlertInterval).
+				WithNATSStatus(nc.IsConnected).
+				WithHarborHealth(cfg.HarborHealthURL).Run(ctx)
+			return nil
+		}},
+	}
+	log.Printf("alert-manager starting on %s", cfg.ListenAddr)
+	if err := providerruntime.RunRoles(ctx, roles...); err != nil {
+		log.Fatalf("alert-manager failed: %v", err)
 	}
 	log.Println("alert-manager stopped")
 }

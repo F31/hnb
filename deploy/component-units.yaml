@@ -51,6 +51,8 @@ units:
     chart: alert-manager
     binary: cmd/alert-manager
     status: active
+    runtime: provider-runtime
+    runtimeRoles: [http, reconciler, notification, slo-snapshot, silence-sync, readiness-metrics, ops-evaluator]
   - id: extension-controller
     kind: control-plane
     tier: T1
@@ -65,6 +67,8 @@ units:
     chart: app-market
     binary: cmd/app-market
     status: active
+    runtime: provider-runtime
+    runtimeRoles: [http, metrics, recycle-sweep, security-scan]
   - id: plugin-worker
     kind: control-plane
     tier: T1

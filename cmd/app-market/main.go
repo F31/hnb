@@ -33,6 +33,7 @@ import (
 	dbpkg "github.com/F31/hnb/pkg/db"
 	"github.com/F31/hnb/pkg/iam"
 	"github.com/F31/hnb/pkg/messaging"
+	"github.com/F31/hnb/pkg/providerruntime"
 )
 
 const (
@@ -1178,62 +1179,6 @@ func main() {
 		w.WriteHeader(http.StatusAccepted)
 	})
 
-	// Background sweep worker
-	go func() {
-		ticker := time.NewTicker(60 * time.Second)
-		defer ticker.Stop()
-		for range ticker.C {
-			entries, err := recycleRepo.SweepPending(time.Now())
-			if err != nil {
-				log.Printf("[app-market] recycle sweep: %v", err)
-				continue
-			}
-			for _, e := range entries {
-				if err := recycleRepo.MarkDeleting(e.ID, e.TenantID); err != nil {
-					log.Printf("[app-market] recycle sweep mark deleting: %v", err)
-					continue
-				}
-				if err := recycleRepo.MarkDeleted(e.ID, e.TenantID); err != nil {
-					log.Printf("[app-market] recycle sweep mark deleted: %v", err)
-				}
-			}
-		}
-	}()
-
-	// Security scan worker
-	go func() {
-		ticker := time.NewTicker(10 * time.Second)
-		defer ticker.Stop()
-		for range ticker.C {
-			reports, err := securityRepo.ClaimQueued(5)
-			if err != nil {
-				log.Printf("[app-market] scan worker claim: %v", err)
-				continue
-			}
-			scanner := security.NewScannerFromHarbor(cfg.HarborURL, cfg.HarborUser, cfg.HarborPass)
-			for _, report := range reports {
-				_ = securityRepo.UpdateReportState(report.ID, report.TenantID, "running", nil, nil, "")
-				artifact, err := artifactRepo.Get(report.ArtifactID, report.TenantID)
-				if err != nil {
-					_ = securityRepo.UpdateReportState(report.ID, report.TenantID, "failed", nil, nil, err.Error())
-					continue
-				}
-				findings, err := scanner.Scan(context.Background(), artifact.RegistryURL, artifact.Digest)
-				if err != nil {
-					_ = securityRepo.UpdateReportState(report.ID, report.TenantID, "failed", nil, nil, err.Error())
-					continue
-				}
-				for i := range findings.Findings {
-					cnt, _ := securityRepo.CountAffectedImages(report.TenantID, findings.Findings[i].CVE)
-					findings.Findings[i].AffectedImages = cnt + 1
-				}
-				summaryJSON, _ := json.Marshal(findings.SeveritySummary)
-				findingsJSON, _ := json.Marshal(findings.Findings)
-				_ = securityRepo.UpdateReportState(report.ID, report.TenantID, "completed", summaryJSON, findingsJSON, "")
-			}
-		}
-	}()
-
 	// Security routes
 	scanner := security.NewScanner(cfg.TrivyEndpoint)
 	mux.HandleFunc("GET /api/v1/security/profiles", func(w http.ResponseWriter, r *http.Request) {
@@ -1603,27 +1548,82 @@ func main() {
 		json.NewEncoder(w).Encode(map[string]string{"status": "syncing"})
 	})
 
-	// Metrics
-	go func() {
-		log.Printf("[metrics] serving on %s/metrics", cfg.MetricsAddr)
-		http.ListenAndServe(cfg.MetricsAddr, promhttp.Handler())
-	}()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
-	httpServer := &http.Server{Addr: cfg.ListenAddr, Handler: dbpkg.WithHealth(appMarketHTTPHandler(verifier, mux), db, nc.IsConnected)}
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-
-	go func() {
-		<-sigCh
-		fmt.Println()
-		log.Println("shutting down...")
-		httpServer.Shutdown(context.Background())
-	}()
-
-	log.Printf("app-market listening on %s", cfg.ListenAddr)
-	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("serve: %v", err)
+	roles := []providerruntime.Role{
+		providerruntime.RoleFunc{RoleName: "app-market-http", RunFunc: func(ctx context.Context) error {
+			return providerruntime.RunHTTPServer(ctx, "app-market", cfg.ListenAddr, dbpkg.WithHealth(appMarketHTTPHandler(verifier, mux), db, nc.IsConnected))
+		}},
+		providerruntime.RoleFunc{RoleName: "app-market-metrics", RunFunc: func(ctx context.Context) error {
+			return providerruntime.RunHTTPServer(ctx, "app-market-metrics", cfg.MetricsAddr, promhttp.Handler())
+		}},
+		providerruntime.RoleFunc{RoleName: "app-market-recycle-sweep", RunFunc: func(ctx context.Context) error {
+			ticker := time.NewTicker(60 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return nil
+				case <-ticker.C:
+					entries, err := recycleRepo.SweepPending(time.Now())
+					if err != nil {
+						log.Printf("[app-market] recycle sweep: %v", err)
+						continue
+					}
+					for _, e := range entries {
+						if err := recycleRepo.MarkDeleting(e.ID, e.TenantID); err != nil {
+							log.Printf("[app-market] recycle sweep mark deleting: %v", err)
+							continue
+						}
+						if err := recycleRepo.MarkDeleted(e.ID, e.TenantID); err != nil {
+							log.Printf("[app-market] recycle sweep mark deleted: %v", err)
+						}
+					}
+				}
+			}
+		}},
+		providerruntime.RoleFunc{RoleName: "app-market-security-scan", RunFunc: func(ctx context.Context) error {
+			ticker := time.NewTicker(10 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return nil
+				case <-ticker.C:
+					reports, err := securityRepo.ClaimQueued(5)
+					if err != nil {
+						log.Printf("[app-market] scan worker claim: %v", err)
+						continue
+					}
+					scanner := security.NewScannerFromHarbor(cfg.HarborURL, cfg.HarborUser, cfg.HarborPass)
+					for _, report := range reports {
+						_ = securityRepo.UpdateReportState(report.ID, report.TenantID, "running", nil, nil, "")
+						artifact, err := artifactRepo.Get(report.ArtifactID, report.TenantID)
+						if err != nil {
+							_ = securityRepo.UpdateReportState(report.ID, report.TenantID, "failed", nil, nil, err.Error())
+							continue
+						}
+						findings, err := scanner.Scan(ctx, artifact.RegistryURL, artifact.Digest)
+						if err != nil {
+							_ = securityRepo.UpdateReportState(report.ID, report.TenantID, "failed", nil, nil, err.Error())
+							continue
+						}
+						for i := range findings.Findings {
+							cnt, _ := securityRepo.CountAffectedImages(report.TenantID, findings.Findings[i].CVE)
+							findings.Findings[i].AffectedImages = cnt + 1
+						}
+						summaryJSON, _ := json.Marshal(findings.SeveritySummary)
+						findingsJSON, _ := json.Marshal(findings.Findings)
+						_ = securityRepo.UpdateReportState(report.ID, report.TenantID, "completed", summaryJSON, findingsJSON, "")
+					}
+				}
+			}
+		}},
+	}
+	log.Printf("app-market starting on %s", cfg.ListenAddr)
+	if err := providerruntime.RunRoles(ctx, roles...); err != nil {
+		log.Fatalf("app-market failed: %v", err)
 	}
 	log.Println("app-market stopped")
 }
