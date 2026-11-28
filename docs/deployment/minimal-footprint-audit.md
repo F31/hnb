@@ -54,7 +54,6 @@ requests/limits 为**单个主容器**；`—` 表示该组合不启用。副本
 | [cluster-router](../../deploy/charts/hnb/charts/cluster-router/values.yaml) | 2 | 2 | 1 | 1 | 100 / 128 | 250 / 256 | — |
 | [edge-provider](../../deploy/charts/hnb/charts/edge-provider/values.yaml) | 1 | — | — | — | 200 / 256 | 500 / 512 | — |
 | [extension-controller](../../deploy/charts/hnb/charts/extension-controller/values.yaml) | 1 | 1 | 1 | 1 | 100 / 128 | 250 / 256 | — |
-| [gateway-provider](../../deploy/charts/hnb/charts/gateway-provider/values.yaml) | 1 | 1 | 1 | — | 100 / 128 | 250 / 256 | — |
 | [gslb-controller](../../deploy/charts/hnb/charts/gslb-controller/values.yaml) | 1 | — | — | — | 200 / 256 | 500 / 512 | — |
 | [karmada-provider](../../deploy/charts/hnb/charts/karmada-provider/values.yaml) | 1 | — | — | — | 200 / 256 | 500 / 512 | — |
 | [kubernetes-provider](../../deploy/charts/hnb/charts/kubernetes-provider/values.yaml) | 1 | 1 | 1 | — | 100 / 128 | 250 / 256 | — |
@@ -124,7 +123,7 @@ Startup 减少的 9 个组件可以分组核算，收益不可重复相加：
 | 按需组 | 组件 | 启用新增 requests |
 |---|---|---:|
 | runtime | runtime-target-lifecycle-provider、kubernetes-provider | 200m / 256Mi |
-| network | network-registry、network-provider、gateway-provider | 250m / 288Mi |
+| network | network-registry、network-provider、hnb-core-provider | 250m / 288Mi |
 | agent | cluster-agent、rbac-syncer | 100m / 128Mi |
 | alerts | alert-manager | 50m / 64Mi |
 | plugins | plugin-worker | 100m / 128Mi |

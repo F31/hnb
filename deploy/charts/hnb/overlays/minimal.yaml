@@ -28,7 +28,11 @@ extension-controller: *service
 app-market: *service
 plugin-worker: *service
 runtime-target-lifecycle-provider: *service
-gateway-provider: *service
+hnb-core-provider:
+  enabled: true
+  providerRoles: gateway
+  resources:
+    requests: {cpu: 75m, memory: 96Mi}
 kubernetes-provider: *service
 rbac-syncer: &light
   enabled: true
@@ -48,4 +52,3 @@ portal:
 karmada-provider: {enabled: false}
 edge-provider: {enabled: false}
 gslb-controller: {enabled: false}
-storage-retained-volume-provider: {enabled: false}

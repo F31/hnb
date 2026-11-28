@@ -1,0 +1,155 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Chart.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Chart.Name }}
+    spec:
+      {{- if contains "storage" .Values.providerRoles }}
+      {{- if or (not .Values.storage.targetId) (not .Values.storage.kubeconfigSecret) (not .Values.identity.existingManifestSecret) (not .Values.identity.issuer) }}
+      {{- fail "hnb-core-provider storage role requires storage.targetId, storage.kubeconfigSecret, identity.existingManifestSecret and identity.issuer" }}
+      {{- end }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: {{ .Chart.Name }}
+          image: {{ if .Values.global.imageRegistry }}{{ .Values.global.imageRegistry }}/{{ end }}{{ .Values.image.repository }}@{{ required "hnb-core-provider.image.digest is required" .Values.image.digest }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" }}
+          env:
+            - name: PROVIDER_ROLES
+              value: {{ .Values.providerRoles | quote }}
+            - name: METRICS_LISTEN_ADDRESS
+              value: {{ .Values.metricsListenAddress | quote }}
+            {{- if contains "gateway" .Values.providerRoles }}
+            - name: NATS_URL
+              value: {{ .Values.nats.url | default $.Values.global.nats.url | quote }}
+            - name: NATS_TLS_CERT_FILE
+              value: /var/run/hnb-nats/tls.crt
+            - name: NATS_TLS_KEY_FILE
+              value: /var/run/hnb-nats/tls.key
+            - name: NATS_TLS_CA_FILE
+              value: /var/run/hnb-nats/ca.crt
+            {{- if .Values.gateway.kubeconfigSecret }}
+            - name: GATEWAY_KUBECONFIG
+              value: /var/run/hnb-gateway/{{ .Values.gateway.kubeconfigKey }}
+            {{- end }}
+            - name: GATEWAY_ADAPTER
+              value: {{ .Values.gateway.adapter | default "cilium" | quote }}
+            {{- if .Values.nats.existingAccountSecret }}
+            - name: NATS_USER_FILE
+              value: /var/run/nats-account/user
+            - name: NATS_PASSWORD_FILE
+              value: /var/run/nats-account/password
+            {{- end }}
+            {{- end }}
+            {{- if contains "storage" .Values.providerRoles }}
+            - name: STORAGE_PROVIDER_ID
+              value: {{ .Values.storage.providerId | quote }}
+            - name: STORAGE_TARGET_ID
+              value: {{ .Values.storage.targetId | quote }}
+            - name: STORAGE_KUBECONFIG_FILE
+              value: /var/run/hnb-storage/{{ .Values.storage.kubeconfigKey }}
+            - name: STORAGE_LISTEN_ADDRESS
+              value: {{ .Values.storage.listenAddress | quote }}
+            - name: API_TOKEN_ISSUER
+              value: {{ .Values.identity.issuer | quote }}
+            - name: API_TOKEN_AUDIENCE
+              value: {{ .Values.storage.providerId | quote }}
+            - name: API_TOKEN_KEY_MANIFEST_FILE
+              value: /var/run/hnb-identity/{{ .Values.identity.manifestKey }}
+            {{- end }}
+          ports:
+            - containerPort: 8080
+              name: metrics
+            {{- if contains "storage" .Values.providerRoles }}
+            - containerPort: 18083
+              name: storage
+            {{- end }}
+          readinessProbe:
+            httpGet: {path: /readyz, port: metrics}
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            {{- if contains "gateway" .Values.providerRoles }}
+            {{- if .Values.gateway.kubeconfigSecret }}
+            - name: gateway-kubeconfig
+              mountPath: /var/run/hnb-gateway
+              readOnly: true
+            {{- end }}
+            - name: nats-client-tls
+              mountPath: /var/run/hnb-nats
+              readOnly: true
+            {{- if .Values.nats.existingAccountSecret }}
+            - name: nats-account
+              mountPath: /var/run/nats-account
+              readOnly: true
+            {{- end }}
+            {{- end }}
+            {{- if contains "storage" .Values.providerRoles }}
+            - name: storage-kubeconfig
+              mountPath: /var/run/hnb-storage
+              readOnly: true
+            - name: identity-keys
+              mountPath: /var/run/hnb-identity
+              readOnly: true
+            {{- end }}
+      volumes:
+        {{- if contains "gateway" .Values.providerRoles }}
+        {{- if .Values.gateway.kubeconfigSecret }}
+        - name: gateway-kubeconfig
+          secret:
+            secretName: {{ .Values.gateway.kubeconfigSecret | quote }}
+            defaultMode: 0440
+        {{- end }}
+        - name: nats-client-tls
+          secret:
+            secretName: {{ required "hnb-core-provider.nats.existingClientTLSSecret is required" .Values.nats.existingClientTLSSecret }}
+            defaultMode: 0440
+        {{- if .Values.nats.existingAccountSecret }}
+        - name: nats-account
+          secret:
+            secretName: {{ .Values.nats.existingAccountSecret }}
+            defaultMode: 0440
+            items:
+              - key: user
+                path: user
+              - key: password
+                path: password
+        {{- end }}
+        {{- end }}
+        {{- if contains "storage" .Values.providerRoles }}
+        - name: storage-kubeconfig
+          secret:
+            secretName: {{ .Values.storage.kubeconfigSecret | quote }}
+            defaultMode: 0440
+        - name: identity-keys
+          secret:
+            secretName: {{ .Values.identity.existingManifestSecret | quote }}
+            defaultMode: 0440
+        {{- end }}

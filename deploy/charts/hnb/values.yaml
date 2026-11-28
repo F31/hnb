@@ -55,8 +55,20 @@ cloudnative-pg:
 # Candidate components: opt in with verified images and required Secret refs.
 plugin-worker:
   enabled: false
-storage-retained-volume-provider:
+hnb-core-provider:
   enabled: false
+  replicaCount: 1
+  image:
+    repository: hnb/hnb-core-provider
+  nats:
+    existingClientTLSSecret: nats-gateway-provider-client-tls
+  resources:
+    requests:
+      cpu: 75m
+      memory: 96Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 runtime-target-lifecycle-provider:
   enabled: false
 portal:
@@ -167,20 +179,6 @@ cluster-agent:
       cpu: 100m
       memory: 128Mi
 
-gateway-provider:
-  enabled: true
-  replicaCount: 1
-  image:
-    repository: hnb/gateway-provider
-  nats:
-    existingClientTLSSecret: nats-gateway-provider-client-tls
-  resources:
-    requests:
-      cpu: 100m
-      memory: 128Mi
-    limits:
-      cpu: 250m
-      memory: 256Mi
 
 
 

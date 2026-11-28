@@ -58,10 +58,6 @@ class WholeChartDigestTests(unittest.TestCase):
                 entry["allowedNamespaces"] = ["fixture-runtime"]
             if name == "karmada-provider":
                 entry["karmada"] = {**raw.get("karmada", {}), "kubeconfigSecret": "fixture-karmada"}
-            if name == "storage-retained-volume-provider":
-                entry["targetId"] = "11111111-1111-4111-8111-111111111111"
-                entry["kubeconfig"] = {**raw.get("kubeconfig", {}), "existingSecret": "fixture-kubeconfig"}
-                entry["identity"] = {**raw.get("identity", {}), "existingManifestSecret": "fixture-manifest", "issuer": "https://issuer.hnb.test"}
             if name == "operation-worker":
                 entry["serviceTokenFiles"] = ["fixture-provider.token"]
                 entry["sandbox"] = {**raw.get("sandbox", {}), "digest": DIGEST}
@@ -105,6 +101,10 @@ class WholeChartDigestTests(unittest.TestCase):
                     entry[key] = {**raw[key], **{k: v for k, v in value.items() if k in raw[key]}}
                 else:
                     entry[key] = value
+            if name == "hnb-core-provider":
+                entry["gateway"] = {**entry.get("gateway", {}), "kubeconfigSecret": "fixture-gateway-kubeconfig"}
+                entry["storage"] = {**entry.get("storage", {}), "targetId": "11111111-1111-4111-8111-111111111111", "kubeconfigSecret": "fixture-storage-kubeconfig"}
+                entry["identity"] = {**entry.get("identity", {}), "existingManifestSecret": "fixture-manifest", "issuer": "https://issuer.hnb.test"}
             doc[name] = entry
         return doc
 
@@ -316,7 +316,7 @@ class WholeChartDigestTests(unittest.TestCase):
                         self.assertNotIn("value", env)
                         self.assertEqual(env["valueFrom"]["secretKeyRef"],
                                          {"name": "plane-db", "key": "connection"})
-        self.assertGreaterEqual(checked, 16)
+        self.assertGreaterEqual(checked, 15)
 
     def test_legacy_inline_database_dsn_remains_supported(self):
         def legacy(doc):

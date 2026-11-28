@@ -26,7 +26,7 @@ extension-controller、app-market、cluster-router、tunnel-server、portal；�
 | overlay | 新增独立组件 | 启用时机 |
 |---|---|---|
 | `capability-runtime.yaml` | runtime-target-lifecycle-provider、kubernetes-provider | 需要创建/管理运行目标和执行 Kubernetes Operation |
-| `capability-network.yaml` | network-registry、network-provider、gateway-provider | 需要网络与 Gateway 配置 |
+| `capability-network.yaml` | network-registry、network-provider、hnb-core-provider | 需要网络与 Gateway 配置 |
 | `capability-agent.yaml` | cluster-agent、rbac-syncer | 需要目标接入与 Kubernetes RBAC 同步 |
 | `capability-alerts.yaml` | alert-manager | 需要告警评估与通知 |
 | `capability-plugins.yaml` | plugin-worker | 需要插件执行 |

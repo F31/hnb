@@ -104,12 +104,12 @@
 
 | 表 | Owner | 可写 | 只读 | 禁止访问 |
 |---|---|---|---|---|
-| `gateway_classes` | gateway-engine | `gateway-provider` | `apiserver` | — |
-| `gateways` | gateway-engine | `gateway-provider` | `apiserver` | — |
-| `gateway_profiles` | gateway-engine | `gateway-provider` | `apiserver` | — |
-| `http_routes` | gateway-engine | `gateway-provider` | `apiserver` | — |
-| `reference_grants` | gateway-engine | `gateway-provider` | `apiserver` | — |
-| `gateway_capability_snapshots` | gateway-engine | `gateway-provider` | — | 所有其他服务 |
+| `gateway_classes` | gateway-engine | `hnb-core-provider` | `apiserver` | — |
+| `gateways` | gateway-engine | `hnb-core-provider` | `apiserver` | — |
+| `gateway_profiles` | gateway-engine | `hnb-core-provider` | `apiserver` | — |
+| `http_routes` | gateway-engine | `hnb-core-provider` | `apiserver` | — |
+| `reference_grants` | gateway-engine | `hnb-core-provider` | `apiserver` | — |
+| `gateway_capability_snapshots` | gateway-engine | `hnb-core-provider` | — | 所有其他服务 |
 
 ## 9. 多集群（017）
 

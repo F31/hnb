@@ -88,12 +88,6 @@ units:
     binary: cmd/network-provider
     status: active
     drivers: [cilium, calico, kube-ovn]
-  - id: gateway-provider
-    kind: provider
-    tier: T1
-    chart: gateway-provider
-    binary: cmd/gateway-provider
-    status: active
   - id: kubernetes-provider
     kind: provider
     tier: T1
@@ -106,12 +100,13 @@ units:
     chart: runtime-target-lifecycle-provider
     binary: cmd/runtime-target-lifecycle-provider
     status: active
-  - id: storage-retained-volume-provider
+  - id: hnb-core-provider
     kind: provider
     tier: T1
-    chart: storage-retained-volume-provider
-    binary: cmd/storage-retained-volume-provider
+    chart: hnb-core-provider
+    binary: cmd/hnb-core-provider
     status: active
+    roles: [gateway, storage]
   - id: karmada-provider
     kind: provider
     tier: T2
@@ -168,6 +163,6 @@ units:
 
 groups:
   - id: hnb-core-providers
-    status: planned
-    roles: [network-provider, gateway-provider, storage-retained-volume-provider]
-    note: Small profiles may run these roles in one binary; HA profiles may split them.
+    status: active
+    roles: [hnb-core-provider]
+    note: Gateway and retained-volume storage roles share one runtime; HA profiles may split them.

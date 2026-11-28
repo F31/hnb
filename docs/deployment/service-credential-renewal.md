@@ -218,7 +218,7 @@ projected-token rotation no longer requires a pod restart.
 
 ## Retained-volume provider
 
-`cmd/storage-retained-volume-provider` is a dedicated provider for
+`cmd/hnb-core-provider` (storage role) is the retained-volume provider for
 `storage.retained-volume.*` steps. It validates the typed workflow evidence,
 requires a provider-owned kubeconfig bound to one `TARGET_ID`, clears a stale
 PV `claimRef` only for `Released`/`Retain` volumes, and reports

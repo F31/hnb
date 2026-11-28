@@ -152,7 +152,7 @@ func minimalShape() ProfileSpec {
 		Components: map[string]int{
 			"alert-manager": 1, "apiserver": 1, "app-market": 1, "network-provider": 1,
 			"cluster-agent": 1, "cluster-router": 1, "extension-controller": 1,
-			"gateway-provider": 1, "kubernetes-provider": 1, "network-registry": 1,
+			"hnb-core-provider": 1, "kubernetes-provider": 1, "network-registry": 1,
 			"operation-worker": 1, "platform-api": 1, "plugin-worker": 1, "portal": 1,
 			"rbac-syncer": 1, "runtime-target-lifecycle-provider": 1, "tunnel-server": 1,
 		},
@@ -165,7 +165,7 @@ func minimalShape() ProfileSpec {
 			"platform-api": {CPU: "100m", Memory: "192Mi"}, "tunnel-server": {CPU: "75m", Memory: "96Mi"},
 			"cluster-router": {CPU: "75m", Memory: "96Mi"}, "extension-controller": {CPU: "75m", Memory: "96Mi"},
 			"app-market": {CPU: "75m", Memory: "96Mi"}, "plugin-worker": {CPU: "75m", Memory: "96Mi"},
-			"runtime-target-lifecycle-provider": {CPU: "75m", Memory: "96Mi"}, "gateway-provider": {CPU: "75m", Memory: "96Mi"},
+			"runtime-target-lifecycle-provider": {CPU: "75m", Memory: "96Mi"}, "hnb-core-provider": {CPU: "75m", Memory: "96Mi"},
 			"kubernetes-provider": {CPU: "75m", Memory: "96Mi"}, "rbac-syncer": {CPU: "25m", Memory: "48Mi"},
 			"alert-manager": {CPU: "25m", Memory: "48Mi"}, "cluster-agent": {CPU: "25m", Memory: "48Mi"},
 			"network-registry": {CPU: "25m", Memory: "48Mi"}, "network-provider": {CPU: "75m", Memory: "96Mi"},

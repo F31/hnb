@@ -13,10 +13,11 @@ ENV GOPROXY=${GOPROXY} \
     GOWORK=off
 WORKDIR /src
 COPY . .
-WORKDIR /src/cmd/gateway-provider
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gateway-provider .
+WORKDIR /src/cmd/hnb-core-provider
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/hnb-core-provider .
 
 FROM scratch
-COPY --from=build /out/gateway-provider /gateway-provider
+COPY --from=build /out/hnb-core-provider /hnb-core-provider
 USER 65532:65532
-ENTRYPOINT ["/gateway-provider"]
+EXPOSE 8080 18083
+ENTRYPOINT ["/hnb-core-provider"]

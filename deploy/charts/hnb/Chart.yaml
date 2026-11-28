@@ -24,9 +24,6 @@ dependencies:
   - name: cluster-agent
     version: 0.1.0
     condition: cluster-agent.enabled
-  - name: gateway-provider
-    version: 0.1.0
-    condition: gateway-provider.enabled
   - name: network-provider
     version: 0.1.0
     condition: network-provider.enabled
@@ -63,9 +60,9 @@ dependencies:
   - name: runtime-target-lifecycle-provider
     version: 0.1.0
     condition: runtime-target-lifecycle-provider.enabled
-  - name: storage-retained-volume-provider
+  - name: hnb-core-provider
     version: 0.1.0
-    condition: storage-retained-volume-provider.enabled
+    condition: hnb-core-provider.enabled
   - name: portal
     version: 0.1.0
     condition: portal.enabled

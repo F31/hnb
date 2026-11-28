@@ -1,0 +1,6 @@
+apiVersion: v2
+name: hnb-core-provider
+description: Multi-role provider runtime for gateway and retained-volume storage
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

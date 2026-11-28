@@ -8,6 +8,11 @@ spec:
   selector:
     app.kubernetes.io/name: {{ .Chart.Name }}
   ports:
-    - name: http
+    - name: metrics
+      port: 8080
+      targetPort: metrics
+    {{- if contains "storage" .Values.providerRoles }}
+    - name: storage
       port: 18083
-      targetPort: http
+      targetPort: storage
+    {{- end }}

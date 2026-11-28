@@ -144,7 +144,7 @@ StorageClass 由参考应用配置确定。真实环境的 CPU/SSD/网络延迟�
 | **B2 版本兼容** | 能证明兼容的 v1 增量优先；确有破坏性才并行引入新主版本 | 保持路径/operationId/字段语义；分别检查请求、响应、事件及生成 SDK。新增响应枚举也可能影响客户端；`x-extensible-enum` 是工具扩展，不替代消费者审查。门禁绿是必要条件，不是兼容性的充分证明。 |
 | **B3 入网与交换** | 新增单次 enrollment、受信续期、撤销与 reenroll profile，参考 Token Exchange 的 actor/audience/scope 思路 | API 仍需明确鉴权方式、原子消费/幂等恢复、PoP 绑定、事件与错误。若要 RFC 8693 互通须完整实现标准 token endpoint/grant/错误语义；本轮不强制新建 OAuth 授权服务器。 |
 | **B4 应用绑定** | 优先扩展现有 CompositionRelease、资源绑定与读模型 | 单一 owner 保存 release/target/namespace/UID/revision/PVC/SecretReference/Operation/观测水位；仅在缺失实体时增表，不造第二调度器/事实源。 |
-| **B5 typed actions / 入口** | Service、PVC、挂载引用及 Gateway/HTTPRoute 逐动作类型化；首选 Gateway API | 复用现有 gateway-provider、CSI 与实际 controller；不强制移除已有 Ingress，不把 Gateway API 等同外部 LB/DNS/TLS 已就绪。先固定一种实现/版本再开动作，禁止任意 YAML 或客户端提供执行步骤。 |
+| **B5 typed actions / 入口** | Service、PVC、挂载引用及 Gateway/HTTPRoute 逐动作类型化；首选 Gateway API | 复用现有 hnb-core-provider gateway role、CSI 与实际 controller；不强制移除已有 Ingress，不把 Gateway API 等同外部 LB/DNS/TLS 已就绪。先固定一种实现/版本再开动作，禁止任意 YAML 或客户端提供执行步骤。 |
 | **B6 观测条件** | 在目标/应用读模型增量加入 `conditions`，保留需要的兼容摘要 | `type/status(True/False/Unknown)/reason/message/observedGeneration/lastTransitionTime`，按 type 唯一；缺条件按 Unknown，版本陈旧不能 Ready。Ready 从相关条件与引用计算，不是任意 True 的合取。Operation/审批/凭据终态与状态机保留。 |
 | **B7 目录与实际态** | 统一目录 + 已选能力 + 依赖闭包，复用 release lock/config/run | 分开 releaseVersion/profile/composition/backing/config digest/evidence；四档全能力按条件可装，不自动全装。升档/同档软件升级保留实际选择和兼容配置、身份与数据，固定源摘要并检查漂移。 |
 | **B8 原因与错误** | 延续已有 Problem Details 与稳定 code 字典，参考 RFC 9457 | 保留现有 `UPPER_SNAKE_CASE` API code，不为跟随 K8s 风格重命名；新增 Condition.reason 可用 PascalCase 并维护显式映射，message 可本地化。OAuth 标准端点若引入，保留其标准错误格式。 |

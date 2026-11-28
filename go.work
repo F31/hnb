@@ -9,9 +9,9 @@ use (
 	cmd/cluster-router
 	cmd/edge-provider
 	cmd/extension-controller
-	cmd/gateway-provider
 	cmd/gslb-controller
 	cmd/hnbctl
+	cmd/hnb-core-provider
 	cmd/karmada-provider
 	cmd/kubernetes-provider
 	cmd/network-provider
@@ -23,7 +23,6 @@ use (
 	cmd/provider-conformance
 	cmd/rbac-syncer
 	cmd/runtime-target-lifecycle-provider
-	cmd/storage-retained-volume-provider
 	cmd/tunnel-server
 	pkg/alert
 	pkg/appstore
@@ -32,6 +31,7 @@ use (
 	pkg/db
 	pkg/extension
 	pkg/gslb
+	pkg/gateway
 	pkg/iam
 	pkg/integration
 	pkg/kms
@@ -40,6 +40,7 @@ use (
 	pkg/observability
 	pkg/provision
 	pkg/router
+	pkg/storage
 	pkg/storagemetrics
 	pkg/tunnel
 	staging/api

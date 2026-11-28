@@ -8,7 +8,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2"
 
-	"github.com/F31/hnb/cmd/gateway-provider/internal/engine/gateway"
+	"github.com/F31/hnb/pkg/gateway"
 )
 
 type GatewayReconciler struct {

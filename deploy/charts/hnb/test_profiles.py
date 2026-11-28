@@ -157,7 +157,7 @@ class ProfileTests(unittest.TestCase):
                 "app-market", "cluster-router", "tunnel-server", "portal", "postgresql", "nats"}
         capabilities = {
             "capability-runtime": {"runtime-target-lifecycle-provider", "kubernetes-provider"},
-            "capability-network": {"network-registry", "network-provider", "gateway-provider"},
+            "capability-network": {"network-registry", "network-provider", "hnb-core-provider"},
             "capability-agent": {"cluster-agent", "rbac-syncer"},
             "capability-alerts": {"alert-manager"},
             "capability-plugins": {"plugin-worker"},

@@ -76,7 +76,7 @@ authorization {
       permissions: { publish: ["hnb.market.>", "$JS.API.>"], subscribe: ["hnb.market.>", "_INBOX.>"] }
     }
     {
-      user: "gateway-provider"
+      user: "hnb-core-provider"
       permissions: { publish: ["hnb.gateway.>", "$JS.API.>"], subscribe: ["hnb.gateway.>", "_INBOX.>"] }
     }
     {

@@ -12,8 +12,8 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
-	"github.com/F31/hnb/cmd/gateway-provider/internal/engine/gateway"
-	"github.com/F31/hnb/cmd/gateway-provider/internal/metrics"
+	"github.com/F31/hnb/pkg/gateway"
+	"github.com/F31/hnb/pkg/gateway/metrics"
 )
 
 type Worker struct {

@@ -25,7 +25,7 @@ func Load() (*Config, error) {
 		NATSCertFile:   getEnv("NATS_TLS_CERT", ""),
 		NATSKeyFile:    getEnv("NATS_TLS_KEY", ""),
 		NATSCAFile:     getEnv("NATS_TLS_CA", ""),
-		Kubeconfig:     getEnv("KUBECONFIG", ""),
+		Kubeconfig:     getEnv("GATEWAY_KUBECONFIG", getEnv("KUBECONFIG", "")),
 		GatewayAdapter: getEnv("GATEWAY_ADAPTER", "istio"),
 	}
 
