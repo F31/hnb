@@ -38,7 +38,6 @@ import (
 const (
 	uploadSessionTTL        = 3600
 	uploadSessionPrefix     = "upload-"
-	harborProject           = "hnb"
 	uploadChunkSize         = 8 * 1024 * 1024
 	uploadConcurrency       = 4
 	uploadMaxRetries        = 3
@@ -98,12 +97,15 @@ var appMarketRoutes = []iam.RouteMetadata{
 	{Method: http.MethodPatch, Pattern: "/api/v1/releases/{id}", ResourceKind: "release", ResourceIDParam: "id", Action: iam.ActionUpdate},
 	{Method: http.MethodDelete, Pattern: "/api/v1/releases/{id}", ResourceKind: "release", ResourceIDParam: "id", Action: iam.ActionDelete},
 	{Method: http.MethodPost, Pattern: "/api/v1/releases/{id}/publish", ResourceKind: "release", ResourceIDParam: "id", Action: iam.ActionExecute},
+	{Method: http.MethodPost, Pattern: "/api/v1/releases/{id}/promote", ResourceKind: "release", ResourceIDParam: "id", Action: iam.ActionExecute},
+	{Method: http.MethodPost, Pattern: "/api/v1/releases/{id}/yank", ResourceKind: "release", ResourceIDParam: "id", Action: iam.ActionExecute},
 	{Method: http.MethodGet, Pattern: "/api/v1/releases/{id}/artifacts", ResourceKind: "release", ResourceIDParam: "id", Action: iam.ActionRead},
 	{Method: http.MethodPost, Pattern: "/api/v1/releases/{id}/artifacts/{artifactId}", ResourceKind: "release", ResourceIDParam: "id", Action: iam.ActionUpdate},
 	{Method: http.MethodDelete, Pattern: "/api/v1/releases/{id}/artifacts/{artifactId}", ResourceKind: "release", ResourceIDParam: "id", Action: iam.ActionUpdate},
 	{Method: http.MethodPost, Pattern: "/api/v1/applications", ResourceKind: "application", Action: iam.ActionCreate},
 	{Method: http.MethodDelete, Pattern: "/api/v1/applications/{id}", ResourceKind: "application", ResourceIDParam: "id", Action: iam.ActionDelete},
 	{Method: http.MethodGet, Pattern: "/api/v1/applications", ResourceKind: "application", Action: iam.ActionList},
+	{Method: http.MethodPost, Pattern: "/api/v1/applications/plan", ResourceKind: "application", Action: iam.ActionRead},
 	{Method: http.MethodGet, Pattern: "/api/v1/applications/groups", ResourceKind: "application", Action: iam.ActionList},
 	{Method: http.MethodPost, Pattern: "/api/v1/applications/groups", ResourceKind: "application", Action: iam.ActionCreate},
 	{Method: http.MethodGet, Pattern: "/api/v1/applications/groups/{id}", ResourceKind: "application", ResourceIDParam: "id", Action: iam.ActionRead},
@@ -660,6 +662,31 @@ func main() {
 		json.NewEncoder(w).Encode(map[string]string{"status": "published"})
 	})
 
+	mux.HandleFunc("POST /api/v1/releases/{id}/promote", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Name        string `json:"name"`
+			ChannelType string `json:"channelType"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Name == "" || input.ChannelType == "" {
+			http.Error(w, "channel name and type are required", http.StatusBadRequest)
+			return
+		}
+		channel, err := relRepo.Promote(r.PathValue("id"), trustedContext(r).TenantID, input.Name, appstore.ChannelType(input.ChannelType))
+		if err != nil {
+			writeMarketRepoError(w, err)
+			return
+		}
+		json.NewEncoder(w).Encode(channel)
+	})
+
+	mux.HandleFunc("POST /api/v1/releases/{id}/yank", func(w http.ResponseWriter, r *http.Request) {
+		if err := relRepo.Yank(r.PathValue("id"), trustedContext(r).TenantID); err != nil {
+			writeMarketRepoError(w, err)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]string{"status": "withdrawn"})
+	})
+
 	mux.HandleFunc("GET /api/v1/releases/{id}/artifacts", func(w http.ResponseWriter, r *http.Request) {
 		releaseID := r.PathValue("id")
 		tenantID := trustedContext(r).TenantID
@@ -672,7 +699,7 @@ func main() {
 			writeMarketRepoError(w, err)
 			return
 		}
-		json.NewEncoder(w).Encode(artifacts)
+		json.NewEncoder(w).Encode(releaseArtifactViews(artifacts))
 	})
 
 	mux.HandleFunc("POST /api/v1/releases/{id}/artifacts/{artifactId}", func(w http.ResponseWriter, r *http.Request) {
@@ -693,6 +720,49 @@ func main() {
 	})
 
 	// Applications (install/upgrade/uninstall)
+	mux.HandleFunc("POST /api/v1/applications/plan", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Action        string `json:"action"`
+			ReleaseID     string `json:"releaseId"`
+			ApplicationID string `json:"applicationId"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			http.Error(w, "invalid body", http.StatusBadRequest)
+			return
+		}
+		action := normalizeApplicationAction(input.Action)
+		tenantID := trustedContext(r).TenantID
+		var release *appstore.Release
+		var application *appstore.Application
+		var artifacts []appstore.Artifact
+		var err error
+		if action == "install" || action == "upgrade" {
+			release, err = relRepo.Get(input.ReleaseID, tenantID)
+			if err != nil {
+				writeMarketRepoError(w, err)
+				return
+			}
+			artifacts, err = artifactRepo.ListByRelease(release.ID, tenantID)
+			if err != nil {
+				writeMarketRepoError(w, err)
+				return
+			}
+		}
+		if action == "upgrade" || action == "uninstall" {
+			application, err = appRepo.Get(input.ApplicationID, tenantID)
+			if err != nil {
+				writeMarketRepoError(w, err)
+				return
+			}
+		}
+		plan, err := buildApplicationPlan(action, release, application, artifacts)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		json.NewEncoder(w).Encode(plan)
+	})
+
 	mux.HandleFunc("POST /api/v1/applications", func(w http.ResponseWriter, r *http.Request) {
 		var app appstore.Application
 		if err := json.NewDecoder(r.Body).Decode(&app); err != nil {
@@ -1347,12 +1417,17 @@ func main() {
 			}
 		}
 
-		repoName := resolveArtifactRepository(oci, req.Filename)
+		project := harborProjectForTenant(tenantID)
+		repoName := resolveArtifactRepositoryForProject(oci, req.Filename, project)
 		robotID := 0
 		robotName := ""
 		robotToken := ""
 		if robotClient != nil {
-			robot, err := robotClient.CreateRobot(r.Context(), uploadSessionPrefix+sessionID[:8], harborProject, uploadSessionTTL)
+			if err := robotClient.EnsureProject(r.Context(), project); err != nil {
+				http.Error(w, "tenant Harbor project is unavailable", http.StatusBadGateway)
+				return
+			}
+			robot, err := robotClient.CreateRobot(r.Context(), uploadSessionPrefix+sessionID[:8], project, uploadSessionTTL)
 			if err != nil {
 				log.Printf("[app-market] create robot failed; continuing with transfer gateway only: %v", err)
 			} else {
@@ -1551,6 +1626,54 @@ func main() {
 		log.Fatalf("serve: %v", err)
 	}
 	log.Println("app-market stopped")
+}
+
+type releaseArtifactView struct {
+	appstore.Artifact
+	OCI      *appstore.OCIMetadata `json:"oci,omitempty"`
+	OCIError string                `json:"ociError,omitempty"`
+}
+
+func releaseArtifactViews(artifacts []appstore.Artifact) []releaseArtifactView {
+	views := make([]releaseArtifactView, 0, len(artifacts))
+	for _, artifact := range artifacts {
+		view := releaseArtifactView{Artifact: artifact}
+		oci, err := appstore.DescribeArtifact(artifact)
+		if err != nil {
+			view.OCIError = err.Error()
+		} else {
+			view.OCI = &oci
+		}
+		views = append(views, view)
+	}
+	return views
+}
+
+func harborProjectForTenant(tenantID string) string {
+	value := strings.ToLower(strings.TrimSpace(tenantID))
+	value = strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
+			return r
+		}
+		return '-'
+	}, value)
+	value = strings.Trim(value, "-")
+	if value == "" {
+		value = "default"
+	}
+	if len(value) > 48 {
+		value = value[:48]
+	}
+	sum := sha256.Sum256([]byte(tenantID))
+	return "hnb-" + value + "-" + hex.EncodeToString(sum[:4])
+}
+
+func resolveArtifactRepositoryForProject(oci *storage.OCIStorage, filename, project string) string {
+	repository := resolveArtifactRepository(oci, filename)
+	if index := strings.Index(repository, "/"); index >= 0 {
+		return project + repository[index:]
+	}
+	return project + "/" + repository
 }
 
 func resolveArtifactRepository(oci *storage.OCIStorage, filename string) string {

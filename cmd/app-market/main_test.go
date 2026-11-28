@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/F31/hnb/pkg/appstore"
+	"github.com/F31/hnb/pkg/appstore/storage"
 	"github.com/F31/hnb/pkg/appstore/store"
 	"github.com/F31/hnb/pkg/iam"
 	"github.com/google/uuid"
@@ -244,4 +245,47 @@ func signAppTestToken(t *testing.T, key *ecdsa.PrivateKey, claims iam.AccessToke
 	r.FillBytes(signature[:32])
 	s.FillBytes(signature[32:])
 	return unsigned + "." + base64.RawURLEncoding.EncodeToString(signature)
+}
+
+func TestHarborProjectForTenantIsStableAndSafe(t *testing.T) {
+	project := harborProjectForTenant("Tenant/Prod:001")
+	if project != harborProjectForTenant("Tenant/Prod:001") {
+		t.Fatal("tenant project mapping is not deterministic")
+	}
+	if project == harborProjectForTenant("tenant-prod-001") {
+		t.Fatal("different tenants collided")
+	}
+	for _, r := range project {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			t.Fatalf("unsafe Harbor project name %q", project)
+		}
+	}
+	if len(project) > 63 || !strings.HasPrefix(project, "hnb-") {
+		t.Fatalf("invalid Harbor project name %q", project)
+	}
+}
+
+func TestArtifactRepositoryUsesTenantProject(t *testing.T) {
+	project := harborProjectForTenant("tenant-a")
+	oci := storage.NewOCIStorage(storage.StorageConfig{RegistryURL: "https://harbor.example"})
+	if got := resolveArtifactRepositoryForProject(oci, "chart-1.2.3.tgz", project); got != project+"/charts" {
+		t.Fatalf("repository = %q", got)
+	}
+	if got := resolveArtifactRepositoryForProject(oci, "archive.bin", project); got != project+"/generic" {
+		t.Fatalf("repository = %q", got)
+	}
+}
+
+func TestReleaseArtifactViewsExposeCanonicalOCI(t *testing.T) {
+	digest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	views := releaseArtifactViews([]appstore.Artifact{
+		{ID: "a1", Name: "chart", ArtifactType: appstore.ArtHelmChart, Repository: "hnb-tenant/charts", Digest: digest},
+		{ID: "a2", Name: "bad", Repository: "../bad", Digest: digest},
+	})
+	if len(views) != 2 || views[0].OCI == nil || views[0].OCI.Kind != appstore.OCIKindHelm || views[0].ID != "a1" {
+		t.Fatalf("valid artifact view = %+v", views)
+	}
+	if views[1].OCI != nil || views[1].OCIError == "" {
+		t.Fatalf("invalid artifact view = %+v", views[1])
+	}
 }

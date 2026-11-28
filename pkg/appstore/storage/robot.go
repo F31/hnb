@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 type RobotClient struct {
@@ -53,6 +54,31 @@ func (c *RobotClient) do(req *http.Request) (*http.Response, error) {
 		req.SetBasicAuth(c.username, c.password)
 	}
 	return c.client.Do(req)
+}
+
+func (c *RobotClient) EnsureProject(ctx context.Context, project string) error {
+	project = strings.TrimSpace(project)
+	if project == "" {
+		return fmt.Errorf("harbor project name is required")
+	}
+	payload, _ := json.Marshal(map[string]any{"project_name": project, "public": false})
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.harborURL+"/api/v2.0/projects", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := c.do(request)
+	if err != nil {
+		return fmt.Errorf("harbor project ensure: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusOK || response.StatusCode == http.StatusCreated || response.StatusCode == http.StatusConflict {
+		return nil
+	}
+	if response.StatusCode == http.StatusForbidden {
+		return fmt.Errorf("harbor project permission denied")
+	}
+	return fmt.Errorf("harbor project ensure failed: status=%d", response.StatusCode)
 }
 
 func (c *RobotClient) CreateRobot(ctx context.Context, name, project string, durationSeconds int) (*RobotResponse, error) {

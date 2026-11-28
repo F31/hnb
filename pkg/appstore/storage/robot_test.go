@@ -136,3 +136,34 @@ func TestDeleteRobot_ReportsCleanupFailure(t *testing.T) {
 		t.Fatal("expected cleanup failure error")
 	}
 }
+
+func TestEnsureProjectCreatesOrAcceptsExisting(t *testing.T) {
+	for _, status := range []int{http.StatusCreated, http.StatusConflict} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || r.URL.Path != "/api/v2.0/projects" {
+				t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+			}
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["project_name"] != "hnb-tenant" || body["public"] != false {
+				t.Fatalf("unexpected project body: %v err=%v", body, err)
+			}
+			w.WriteHeader(status)
+		}))
+		client := NewRobotClient(StorageConfig{RegistryURL: server.URL})
+		if err := client.EnsureProject(context.Background(), "hnb-tenant"); err != nil {
+			t.Fatalf("EnsureProject status %d: %v", status, err)
+		}
+		server.Close()
+	}
+}
+
+func TestEnsureProjectFailsClosed(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	client := NewRobotClient(StorageConfig{RegistryURL: server.URL})
+	if err := client.EnsureProject(context.Background(), "hnb-tenant"); err == nil {
+		t.Fatal("forbidden project creation accepted")
+	}
+}

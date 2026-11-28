@@ -397,6 +397,63 @@ func (r *ReleaseRepo) Publish(id, tenantID string) error {
 	return requireAffected(result, err)
 }
 
+func (r *ReleaseRepo) Promote(releaseID, tenantID, channelName string, channelType appstore.ChannelType) (*appstore.Channel, error) {
+	if channelName == "" {
+		return nil, fmt.Errorf("channel name is required")
+	}
+	if _, ok := appstore.ChannelOrder[channelType]; !ok {
+		return nil, fmt.Errorf("unsupported channel type %q", channelType)
+	}
+	var productID, status string
+	if err := r.db.QueryRow(`SELECT r.product_id, r.status FROM releases r
+		JOIN products p ON p.id=r.product_id JOIN publishers pub ON pub.id=p.publisher_id
+		WHERE r.id=$1 AND pub.tenant_id=$2`, releaseID, tenantID).Scan(&productID, &status); err != nil {
+		return nil, err
+	}
+	if status != string(appstore.RelPublished) {
+		return nil, fmt.Errorf("only published releases can be promoted")
+	}
+	var current appstore.ChannelType
+	err := r.db.QueryRow(`SELECT channel_type FROM channels WHERE product_id=$1 AND name=$2`, productID, channelName).Scan(&current)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if err == nil && current != channelType && !appstore.CanPromote(current, channelType) {
+		return nil, fmt.Errorf("cannot promote channel from %s to %s", current, channelType)
+	}
+	channel := &appstore.Channel{ProductID: productID, Name: channelName, ChannelType: channelType,
+		ReleaseID: releaseID, PromotionOrder: appstore.ChannelOrder[channelType]}
+	if err := r.db.QueryRow(`INSERT INTO channels (product_id, name, channel_type, release_id, promotion_order)
+		VALUES ($1,$2,$3,$4,$5)
+		ON CONFLICT (product_id, name) DO UPDATE SET channel_type=EXCLUDED.channel_type,
+			release_id=EXCLUDED.release_id, promotion_order=EXCLUDED.promotion_order, updated_at=now()
+		RETURNING id, created_at, updated_at`, productID, channelName, channelType, releaseID, channel.PromotionOrder).
+		Scan(&channel.ID, &channel.CreatedAt, &channel.UpdatedAt); err != nil {
+		return nil, err
+	}
+	return channel, nil
+}
+
+func (r *ReleaseRepo) Yank(releaseID, tenantID string) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`UPDATE releases r SET status='withdrawn'
+		WHERE r.id=$1 AND r.status='published' AND EXISTS (
+			SELECT 1 FROM products p JOIN publishers pub ON pub.id=p.publisher_id
+			WHERE p.id=r.product_id AND pub.tenant_id=$2
+		)`, releaseID, tenantID)
+	if err := requireAffected(result, err); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE channels SET release_id=NULL, updated_at=now() WHERE release_id=$1`, releaseID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (r *ReleaseRepo) Update(rel *appstore.Release, tenantID string) error {
 	refs, err := extractReleaseArtifactRefs(rel.Manifest)
 	if err != nil {
@@ -416,7 +473,7 @@ func (r *ReleaseRepo) Update(rel *appstore.Release, tenantID string) error {
 	}
 	defer tx.Rollback()
 	result, err := tx.Exec(`UPDATE releases r SET version=$3, release_notes=NULLIF($4,''), manifest=$5, manifest_digest=$6, status=$7
-		WHERE r.id=$1 AND EXISTS (
+		WHERE r.id=$1 AND r.status='draft' AND EXISTS (
 			SELECT 1 FROM products p JOIN publishers pub ON pub.id=p.publisher_id
 			WHERE p.id=r.product_id AND pub.tenant_id=$2
 		)`, rel.ID, tenantID, rel.Version, rel.ReleaseNotes, manifestJSON, rel.ManifestDigest, string(rel.Status))
@@ -435,7 +492,7 @@ func (r *ReleaseRepo) Update(rel *appstore.Release, tenantID string) error {
 }
 
 func (r *ReleaseRepo) Delete(id, tenantID string) error {
-	result, err := r.db.Exec(`DELETE FROM releases r WHERE r.id=$1 AND EXISTS (
+	result, err := r.db.Exec(`DELETE FROM releases r WHERE r.id=$1 AND r.status='draft' AND EXISTS (
 		SELECT 1 FROM products p JOIN publishers pub ON pub.id=p.publisher_id
 		WHERE p.id=r.product_id AND pub.tenant_id=$2
 	)`, id, tenantID)

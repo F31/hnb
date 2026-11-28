@@ -312,3 +312,76 @@ func assertTenantSQL(t *testing.T, capture *captureConnector, fragment string) {
 		t.Fatalf("query tenant argument missing: %+v", capture.args)
 	}
 }
+
+func TestReleaseRepoPromoteUsesChannelPipeline(t *testing.T) {
+	now := time.Now()
+	connector := &scriptedConnector{queries: []scriptedResult{
+		{columns: []string{"product_id", "status"}, values: []driver.Value{"product-a", "published"}},
+		{columns: []string{"channel_type"}, values: []driver.Value{"staging"}},
+		{columns: []string{"id", "created_at", "updated_at"}, values: []driver.Value{"channel-a", now, now}},
+	}}
+	db := sql.OpenDB(connector)
+	defer db.Close()
+	channel, err := NewReleaseRepo(db).Promote("release-a", "tenant-a", "stable", appstore.ChanStable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if channel.ID != "channel-a" || channel.ChannelType != appstore.ChanStable || channel.PromotionOrder != appstore.ChannelOrder[appstore.ChanStable] {
+		t.Fatalf("channel = %+v", channel)
+	}
+	if !strings.Contains(connector.queryText[2], "ON CONFLICT (product_id, name)") {
+		t.Fatalf("promote did not upsert channel: %s", connector.queryText[2])
+	}
+}
+
+func TestReleaseRepoPromoteRejectsInvalidTransition(t *testing.T) {
+	connector := &scriptedConnector{queries: []scriptedResult{
+		{columns: []string{"product_id", "status"}, values: []driver.Value{"product-a", "published"}},
+		{columns: []string{"channel_type"}, values: []driver.Value{"stable"}},
+	}}
+	db := sql.OpenDB(connector)
+	defer db.Close()
+	if _, err := NewReleaseRepo(db).Promote("release-a", "tenant-a", "dev", appstore.ChanDev); err == nil {
+		t.Fatal("stable -> dev promotion accepted")
+	}
+	if len(connector.queryText) != 2 {
+		t.Fatalf("invalid promotion wrote a channel: %v", connector.queryText)
+	}
+}
+
+func TestReleaseRepoYankWithdrawsAndClearsChannels(t *testing.T) {
+	connector := &scriptedConnector{}
+	db := sql.OpenDB(connector)
+	defer db.Close()
+	if err := NewReleaseRepo(db).Yank("release-a", "tenant-a"); err != nil {
+		t.Fatal(err)
+	}
+	if !connector.committed || len(connector.execs) != 2 {
+		t.Fatalf("yank not transactional: committed=%v execs=%v", connector.committed, connector.execs)
+	}
+	if !strings.Contains(connector.execs[0], "status='withdrawn'") || !strings.Contains(connector.execs[1], "release_id=NULL") {
+		t.Fatalf("yank queries = %v", connector.execs)
+	}
+}
+
+func TestReleaseRepoMutationsAreDraftOnly(t *testing.T) {
+	db, capture := captureDB()
+	defer db.Close()
+	if err := NewReleaseRepo(db).Delete("release-a", "tenant-a"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("delete error = %v", err)
+	}
+	if !strings.Contains(capture.query, "r.status='draft'") {
+		t.Fatalf("release delete is not draft-only: %s", capture.query)
+	}
+
+	connector := &scriptedConnector{}
+	db = sql.OpenDB(connector)
+	defer db.Close()
+	release := &appstore.Release{ID: "release-a", ProductID: "product-a", Version: "1", Manifest: map[string]any{}, Status: appstore.RelDraft}
+	if err := NewReleaseRepo(db).Update(release, "tenant-a"); err != nil {
+		t.Fatal(err)
+	}
+	if len(connector.execs) == 0 || !strings.Contains(connector.execs[0], "r.status='draft'") {
+		t.Fatalf("release update is not draft-only: %v", connector.execs)
+	}
+}
