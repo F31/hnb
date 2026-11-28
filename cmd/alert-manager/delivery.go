@@ -26,10 +26,12 @@ type notificationDispatcher struct {
 	interval  time.Duration
 	email     emailSender
 	emailFrom string
+	workerID  string
 }
 
 func newNotificationDispatcher(db *sql.DB, interval time.Duration, email emailSender, emailFrom string) *notificationDispatcher {
-	return &notificationDispatcher{db: db, client: newWebhookClient(), interval: interval, email: email, emailFrom: emailFrom}
+	return &notificationDispatcher{db: db, client: newWebhookClient(), interval: interval, email: email, emailFrom: emailFrom,
+		workerID: fmt.Sprintf("alert-notifier-%d", time.Now().UnixNano())}
 }
 
 func (d *notificationDispatcher) Run(ctx context.Context) {
@@ -38,7 +40,7 @@ func (d *notificationDispatcher) Run(ctx context.Context) {
 	}
 	ticker := time.NewTicker(d.interval)
 	defer ticker.Stop()
-	_, _ = d.db.ExecContext(ctx, `UPDATE notification_jobs SET state='pending' WHERE state='sending' AND updated_at < now() - interval '10 minutes'`)
+	_, _ = d.db.ExecContext(ctx, `UPDATE notification_jobs SET state='pending', locked_by=NULL, locked_until=NULL WHERE state='sending' AND updated_at < now() - interval '10 minutes'`)
 	for {
 		select {
 		case <-ctx.Done():
@@ -71,15 +73,28 @@ func (d *notificationDispatcher) dispatch(ctx context.Context) error {
 	if d.email != nil {
 		channelTypes += ", 'email'"
 	}
+	if _, err := d.db.ExecContext(ctx, fmt.Sprintf(`
+		UPDATE notification_jobs j SET state='sending', locked_by=$1,
+		       locked_until=now() + interval '5 minutes', updated_at=now()
+		WHERE j.id IN (
+			SELECT candidate.id FROM notification_jobs candidate
+			JOIN notification_channels n ON n.id = candidate.channel_id AND n.enabled
+			WHERE candidate.state = 'pending' AND candidate.scheduled_at <= now() AND n.type IN (%s)
+			ORDER BY candidate.priority DESC, candidate.created_at
+			LIMIT 20
+			FOR UPDATE SKIP LOCKED
+		)`, channelTypes), d.workerID); err != nil {
+		return err
+	}
 	rows, err := d.db.QueryContext(ctx, fmt.Sprintf(`
 		SELECT j.id, j.alert_id, j.channel_id, n.type, n.config_ref,
 		       a.tenant_id, a.severity, a.state, a.summary, a.labels, a.first_seen_at, a.resolved_at
 		FROM notification_jobs j
 		JOIN notification_channels n ON n.id = j.channel_id AND n.enabled
 		JOIN alert_instances a ON a.id = j.alert_id
-		WHERE j.state = 'pending' AND j.scheduled_at <= now() AND n.type IN (%s)
+		WHERE j.state = 'sending' AND j.locked_by = $1 AND n.type IN (%s)
 		ORDER BY j.priority DESC, j.created_at
-		LIMIT 20`, channelTypes))
+		LIMIT 20`, channelTypes), d.workerID)
 	if err != nil {
 		return err
 	}
@@ -189,7 +204,7 @@ func (d *notificationDispatcher) finishDelivery(ctx context.Context, deliveryID,
 		log.Printf("[notification] update delivery %s: %v", deliveryID, err)
 	}
 	_, err = d.db.ExecContext(ctx, `
-		UPDATE notification_jobs SET state=$2, scheduled_at=CASE WHEN $3 THEN $4 ELSE scheduled_at END, updated_at=now() WHERE id=$1`,
+		UPDATE notification_jobs SET state=$2, scheduled_at=CASE WHEN $3 THEN $4 ELSE scheduled_at END, locked_by=NULL, locked_until=NULL, updated_at=now() WHERE id=$1`,
 		jobID, jobState, retry, retryAt)
 	if err != nil {
 		log.Printf("[notification] update job %s: %v", jobID, err)

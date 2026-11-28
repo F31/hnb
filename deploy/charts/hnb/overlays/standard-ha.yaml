@@ -7,6 +7,7 @@ operation-worker: *core
 platform-api: *core
 tunnel-server: *core
 cluster-router: *core
+alert-manager: {replicaCount: 3}
 plugin-worker:
   replicaCount: 3
   resources: {requests: {cpu: 500m, memory: 512Mi}, limits: {cpu: "1", memory: 1Gi}}

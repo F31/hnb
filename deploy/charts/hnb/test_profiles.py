@@ -355,7 +355,7 @@ if __name__ == "__main__":
         self.assertEqual(ha.returncode, 0, ha.stderr)
         docs = list(yaml.safe_load_all(ha.stdout))
         pdbs = {d["metadata"]["name"]: d for d in docs if d and d["kind"] == "PodDisruptionBudget"}
-        for name in ("apiserver", "platform-api", "operation-worker", "tunnel-server", "cluster-router", "portal"):
+        for name in ("apiserver", "platform-api", "operation-worker", "tunnel-server", "cluster-router", "portal", "alert-manager"):
             self.assertIn(name, pdbs)
             self.assertEqual(pdbs[name]["spec"]["maxUnavailable"], 1)
             self.assertEqual(pdbs[name]["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"], name)

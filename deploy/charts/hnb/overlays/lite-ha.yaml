@@ -8,3 +8,4 @@ platform-api: {replicaCount: 3}
 tunnel-server: {replicaCount: 3}
 cluster-router: {replicaCount: 3}
 portal: {replicaCount: 3}
+alert-manager: {replicaCount: 3}
