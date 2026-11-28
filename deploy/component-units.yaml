@@ -81,13 +81,6 @@ units:
     chart: rbac-syncer
     binary: cmd/rbac-syncer
     status: active
-  - id: network-provider
-    kind: provider
-    tier: T1
-    chart: network-provider
-    binary: cmd/network-provider
-    status: active
-    drivers: [cilium, calico, kube-ovn]
   - id: kubernetes-provider
     kind: provider
     tier: T1
@@ -106,7 +99,8 @@ units:
     chart: hnb-core-provider
     binary: cmd/hnb-core-provider
     status: active
-    roles: [gateway, storage]
+    roles: [network, gateway, storage]
+    drivers: [cilium, calico, kube-ovn]
   - id: karmada-provider
     kind: provider
     tier: T2

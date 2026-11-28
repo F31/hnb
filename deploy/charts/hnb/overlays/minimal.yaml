@@ -30,7 +30,7 @@ plugin-worker: *service
 runtime-target-lifecycle-provider: *service
 hnb-core-provider:
   enabled: true
-  providerRoles: gateway
+  providerRoles: network,gateway
   resources:
     requests: {cpu: 75m, memory: 96Mi}
 kubernetes-provider: *service
@@ -42,7 +42,6 @@ rbac-syncer: &light
 alert-manager: *light
 cluster-agent: *light
 network-registry: *light
-network-provider: *service
 portal:
   enabled: true
   replicaCount: 1

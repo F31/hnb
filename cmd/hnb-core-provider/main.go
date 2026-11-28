@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"net/http"
@@ -19,8 +20,11 @@ import (
 	gatewayconfig "github.com/F31/hnb/pkg/gateway/config"
 	gatewaynats "github.com/F31/hnb/pkg/gateway/nats"
 	"github.com/F31/hnb/pkg/iam"
+	"github.com/F31/hnb/pkg/kms"
 	"github.com/F31/hnb/pkg/messaging"
+	"github.com/F31/hnb/pkg/network"
 	"github.com/F31/hnb/pkg/storage/retained"
+	_ "github.com/lib/pq"
 )
 
 func main() {
@@ -31,6 +35,11 @@ func main() {
 	if roles["gateway"] {
 		if err := startGateway(ctx); err != nil {
 			log.Fatalf("gateway role: %v", err)
+		}
+	}
+	if roles["network"] {
+		if err := startNetwork(ctx); err != nil {
+			log.Fatalf("network role: %v", err)
 		}
 	}
 	if roles["storage"] {
@@ -76,6 +85,57 @@ func startGateway(ctx context.Context) error {
 			log.Printf("gateway worker stopped: %v", err)
 		}
 		nc.Close()
+	}()
+	return nil
+}
+
+func startNetwork(ctx context.Context) error {
+	dsn := os.Getenv("DB_DSN")
+	if dsn == "" {
+		return errors.New("DB_DSN is required for the network role")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		return err
+	}
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return err
+	}
+	var cipher kms.Decrypter
+	key, keyErr := kms.MasterKeyFromHex(getEnv("HNB_MASTER_KEY", ""))
+	if keyErr != nil {
+		_ = db.Close()
+		return errors.New("HNB_MASTER_KEY is required for the network role")
+	}
+	cipher, err = kms.NewAESGCM(key)
+	if err != nil {
+		_ = db.Close()
+		return err
+	}
+	nc, err := messaging.ConnectNATSFromEnv(getEnv("NATS_URL", "nats://localhost:4222"))
+	if err != nil {
+		_ = db.Close()
+		return err
+	}
+	providers := map[string]network.NetworkProvider{
+		"cilium":   network.NewCiliumProvider(getEnv("HELM_PATH", "helm")),
+		"calico":   network.NewCalicoProvider(getEnv("HELM_PATH", "helm")),
+		"kube-ovn": network.NewKubeOVNProvider(getEnv("HELM_PATH", "helm")),
+	}
+	resolver := network.NewPGCredentialResolver(db, cipher, getEnv("NETWORK_KUBECONFIG_DIR", "/var/run/hnb-network"))
+	w, err := network.NewWorker(nc, providers, getEnv("NETWORK_SUBJECT", "hnb.network.>"), resolver)
+	if err != nil {
+		nc.Close()
+		_ = db.Close()
+		return err
+	}
+	go func() {
+		defer nc.Close()
+		defer db.Close()
+		if err := w.Start(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("network worker stopped: %v", err)
+		}
 	}()
 	return nil
 }
@@ -155,6 +215,8 @@ func roleSet(value string) map[string]bool {
 		switch strings.TrimSpace(role) {
 		case "gateway":
 			roles["gateway"] = true
+		case "network":
+			roles["network"] = true
 		case "storage":
 			roles["storage"] = true
 		}

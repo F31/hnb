@@ -77,7 +77,7 @@ authorization {
     }
     {
       user: "hnb-core-provider"
-      permissions: { publish: ["hnb.gateway.>", "$JS.API.>"], subscribe: ["hnb.gateway.>", "_INBOX.>"] }
+      permissions: { publish: ["hnb.gateway.>", "hnb.network.*.*.result", "$JS.API.>", "$JS.ACK.>"], subscribe: ["hnb.gateway.>", "hnb.network.>", "_INBOX.>"] }
     }
     {
       user: "apiserver"
@@ -100,10 +100,6 @@ authorization {
         publish: ["_INBOX.>"]
         subscribe: ["hnb.extension.provider.>", "_INBOX.>"]
       }
-    }
-    {
-      user: "network-provider"
-      permissions: { publish: ["hnb.network.*.*.result", "$JS.API.>", "$JS.ACK.>"], subscribe: ["hnb.network.>", "_INBOX.>"] }
     }
     {
       user: "network-registry"

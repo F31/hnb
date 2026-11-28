@@ -316,7 +316,7 @@ class WholeChartDigestTests(unittest.TestCase):
                         self.assertNotIn("value", env)
                         self.assertEqual(env["valueFrom"]["secretKeyRef"],
                                          {"name": "plane-db", "key": "connection"})
-        self.assertGreaterEqual(checked, 15)
+        self.assertGreaterEqual(checked, 14)
 
     def test_legacy_inline_database_dsn_remains_supported(self):
         def legacy(doc):
@@ -372,7 +372,7 @@ class WholeChartDigestTests(unittest.TestCase):
                     self.assertEqual(volume["secret"]["defaultMode"], 0o440,
                                      doc["metadata"]["name"])
             checked += 1
-        self.assertGreaterEqual(checked, 15)
+        self.assertGreaterEqual(checked, 14)
 
     def test_core_probes_separate_liveness_from_dependency_readiness(self):
         result = self.render_all()

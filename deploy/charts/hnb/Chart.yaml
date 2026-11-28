@@ -24,9 +24,6 @@ dependencies:
   - name: cluster-agent
     version: 0.1.0
     condition: cluster-agent.enabled
-  - name: network-provider
-    version: 0.1.0
-    condition: network-provider.enabled
   - name: network-registry
     version: 0.1.0
     condition: network-registry.enabled

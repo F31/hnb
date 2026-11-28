@@ -43,9 +43,9 @@ def main():
     for chart in CHARTS.iterdir():
         if chart.is_dir() and chart.name not in chart_ids:
             errors.append(f"chart not catalogued: {chart.name}")
-    network = next((u for u in units if u.get("id") == "network-provider"), None)
+    network = next((u for u in units if u.get("id") == "hnb-core-provider"), None)
     if not network or not network.get("drivers"):
-        errors.append("network-provider must declare drivers")
+        errors.append("hnb-core-provider must declare network drivers")
     roles_by_id = {u.get("id"): u for u in units}
     grouped = set()
     for group in catalog.get("groups", []):

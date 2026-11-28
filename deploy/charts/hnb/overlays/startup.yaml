@@ -36,7 +36,6 @@ network-registry: {enabled: false}
 cluster-agent: {enabled: false}
 rbac-syncer: {enabled: false}
 alert-manager: {enabled: false}
-network-provider: {enabled: false}
 karmada-provider: {enabled: false}
 edge-provider: {enabled: false}
 gslb-controller: {enabled: false}

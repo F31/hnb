@@ -183,20 +183,6 @@ cluster-agent:
 
 
 
-network-provider:
-  enabled: false
-  replicaCount: 1
-  image:
-    repository: hnb/network-provider
-  nats:
-    existingClientTLSSecret: nats-network-provider-client-tls
-  resources:
-    requests:
-      cpu: 200m
-      memory: 256Mi
-    limits:
-      cpu: 500m
-      memory: 512Mi
 
 network-registry:
   enabled: false

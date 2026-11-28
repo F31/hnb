@@ -16,8 +16,9 @@ COPY . .
 WORKDIR /src/cmd/hnb-core-provider
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/hnb-core-provider .
 
-FROM scratch
-COPY --from=build /out/hnb-core-provider /hnb-core-provider
+FROM alpine:3.20
+RUN apk add --no-cache helm ca-certificates
+COPY --from=build /out/hnb-core-provider /usr/local/bin/hnb-core-provider
 USER 65532:65532
 EXPOSE 8080 18083
-ENTRYPOINT ["/hnb-core-provider"]
+ENTRYPOINT ["/usr/local/bin/hnb-core-provider"]

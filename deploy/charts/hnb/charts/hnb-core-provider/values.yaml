@@ -8,6 +8,15 @@ nats:
   url: ""
   existingAccountSecret: ""
   existingClientTLSSecret: ""
+masterKeySecret: ""
+db:
+  existingSecret: ""
+  secretKey: dsn
+  dsn: ""
+network:
+  kubeconfigDir: /var/run/hnb-network
+  subject: "hnb.network.>"
+helmPath: helm
 gateway:
   kubeconfigSecret: ""
   kubeconfigKey: kubeconfig

@@ -44,7 +44,7 @@
 {{- fail (printf "MINIMAL_OPTIONAL_PACK_ENABLED: %s requires independent Pack qualification" $name) -}}
 {{- end -}}
 {{- end -}}
-{{- range $name := list "apiserver" "operation-worker" "platform-api" "extension-controller" "app-market" "plugin-worker" "runtime-target-lifecycle-provider" "hnb-core-provider" "cluster-router" "tunnel-server" "rbac-syncer" "alert-manager" "cluster-agent" "network-registry" "network-provider" "kubernetes-provider" "portal" -}}
+{{- range $name := list "apiserver" "operation-worker" "platform-api" "extension-controller" "app-market" "plugin-worker" "runtime-target-lifecycle-provider" "hnb-core-provider" "cluster-router" "tunnel-server" "rbac-syncer" "alert-manager" "cluster-agent" "network-registry" "hnb-core-provider" "kubernetes-provider" "portal" -}}
 {{- if not (index $.Values $name).enabled -}}
 {{- fail (printf "MINIMAL_REQUIRED_COMPONENT_MISSING: %s" $name) -}}
 {{- end -}}

@@ -17,9 +17,6 @@ dependencies:
 - name: cluster-agent
   repository: ""
   version: 0.1.0
-- name: network-provider
-  repository: ""
-  version: 0.1.0
 - name: network-registry
   repository: ""
   version: 0.1.0
@@ -68,5 +65,5 @@ dependencies:
 - name: cloudnative-pg
   repository: ""
   version: 0.1.0
-digest: sha256:6368d93d831b4e049e9c778ec944e8ea6331f787c273baa1df83bc8b940f6515
-generated: "2026-11-28T22:25:00.957287301+08:00"
+digest: sha256:f22667b2fdd8b8357c4e4d4076147e563c0a6e255bbc141f9c809ab8eb6e4cb0
+generated: "2026-11-28T22:55:18.011209744+08:00"

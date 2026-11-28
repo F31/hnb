@@ -1,6 +1,6 @@
 # Select one concrete CNI implementation together with its message router.
 network-registry: {enabled: true, replicaCount: 1}
-network-provider: {enabled: true, replicaCount: 1}
+hnb-core-provider: {enabled: true, providerRoles: network,gateway}
 hnb-core-provider: {enabled: true, providerRoles: gateway}
 
 # Each NATS client authenticates as the platform plane account; the Secret must

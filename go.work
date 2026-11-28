@@ -14,7 +14,6 @@ use (
 	cmd/hnb-core-provider
 	cmd/karmada-provider
 	cmd/kubernetes-provider
-	cmd/network-provider
 	cmd/network-registry
 	cmd/operation-worker
 	cmd/platform-api

@@ -46,7 +46,7 @@ func TestHigherShapeIsNotSupersetOfLowerInReverse(t *testing.T) {
 
 func TestMinimalShapeCarriesCoreT0T1(t *testing.T) {
 	minimal := ProfileShapeData()[ProfileMinimal]
-	for _, component := range []string{"apiserver", "operation-worker", "platform-api", "portal", "app-market", "alert-manager", "cluster-agent", "network-registry", "network-provider"} {
+	for _, component := range []string{"apiserver", "operation-worker", "platform-api", "portal", "app-market", "alert-manager", "cluster-agent", "network-registry", "hnb-core-provider"} {
 		if minimal.Components[component] < 1 {
 			t.Fatalf("minimal missing T0/T1 component %s", component)
 		}
@@ -272,7 +272,7 @@ func TestManagementFleetShapeIsManagementOnly(t *testing.T) {
 	if shape.Topology != "management-fleet" || shape.Backings != BackingExternal || len(shape.Storage) != 0 {
 		t.Fatalf("shape = %+v", shape)
 	}
-	if shape.Components["cluster-agent"] != 0 || shape.Components["network-provider"] != 0 {
+	if shape.Components["cluster-agent"] != 0 || shape.Components["hnb-core-provider"] != 0 {
 		t.Fatalf("management fleet must not run target-side components: %+v", shape.Components)
 	}
 	for _, capability := range shape.Capabilities {

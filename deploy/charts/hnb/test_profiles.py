@@ -26,7 +26,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         docs = list(yaml.safe_load_all(result.stdout))
         workloads = {d["metadata"]["name"] for d in docs if d and d["kind"] in ("Deployment", "StatefulSet")}
-        for name in ("alert-manager", "cluster-agent", "plugin-worker", "portal", "network-registry", "network-provider"):
+        for name in ("alert-manager", "cluster-agent", "plugin-worker", "portal", "network-registry", "hnb-core-provider"):
             self.assertIn(name, workloads)
         for name in ("edge-provider", "karmada-provider", "gslb-controller"):
             self.assertNotIn(name, workloads)
@@ -157,7 +157,7 @@ class ProfileTests(unittest.TestCase):
                 "app-market", "cluster-router", "tunnel-server", "portal", "postgresql", "nats"}
         capabilities = {
             "capability-runtime": {"runtime-target-lifecycle-provider", "kubernetes-provider"},
-            "capability-network": {"network-registry", "network-provider", "hnb-core-provider"},
+            "capability-network": {"network-registry", "hnb-core-provider"},
             "capability-agent": {"cluster-agent", "rbac-syncer"},
             "capability-alerts": {"alert-manager"},
             "capability-plugins": {"plugin-worker"},
@@ -286,8 +286,8 @@ class ProfileTests(unittest.TestCase):
             self.assertFalse(report["installAuthorized"])
             self.assertTrue(report["fitsDeclaredCapacity"])
             self.assertEqual(report["requests"]["diskGi"], 3)
-            self.assertEqual(report["requests"]["cpuMilli"], 1305)
-            self.assertEqual(report["requests"]["memoryMi"], 2088)
+            self.assertEqual(report["requests"]["cpuMilli"], 1230)
+            self.assertEqual(report["requests"]["memoryMi"], 1992)
             nodes.write_text(yaml.safe_dump([{"name": "cp-1", "cpuMilli": 2000, "memoryMi": 4096, "diskGi": 40}]))
             blocked = subprocess.run(["go", "run", ".", "capacity", "--manifest", str(manifest), "--nodes", str(nodes)],
                                      cwd=root / "cmd" / "hnbctl", capture_output=True, text=True, timeout=120)
@@ -299,7 +299,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         docs = [d for d in yaml.safe_load_all(result.stdout) if d]
         workloads = [d for d in docs if d["kind"] in ("Deployment", "StatefulSet")]
-        self.assertEqual(len(workloads), 19)
+        self.assertEqual(len(workloads), 18)
         for workload in workloads:
             name = workload["metadata"]["name"]
             defaults = yaml.safe_load((CHART / "charts" / name / "values.yaml").read_text())
@@ -316,7 +316,7 @@ class ProfileTests(unittest.TestCase):
             run = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=120)
             self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
             report = json.loads(run.stdout)
-            self.assertEqual(report["required"], {"cpuMilli": 1936, "memoryMi": 3321, "diskGi": 14})
+            self.assertEqual(report["required"], {"cpuMilli": 1853, "memoryMi": 3216, "diskGi": 14})
             self.assertFalse(report["installAuthorized"])
             local = subprocess.run(command[:-4], cwd=cwd, capture_output=True, text=True, timeout=120)
             self.assertNotEqual(local.returncode, 0)
