@@ -140,6 +140,11 @@ func runStorage(ctx context.Context) error {
 	if targetID == "" || kubeconfig == "" {
 		return errors.New("STORAGE_TARGET_ID and STORAGE_KUBECONFIG_FILE are required")
 	}
+	release, err := awaitStorageLease(ctx, os.Getenv("DB_DSN"), targetID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	restConfig, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
 	if err != nil {
 		return err
@@ -214,6 +219,46 @@ func roleNames(roles map[string]bool) []string {
 		names = append(names, name)
 	}
 	return names
+}
+
+func awaitStorageLease(ctx context.Context, dsn, targetID string) (func(), error) {
+	if dsn == "" {
+		log.Printf("storage role running without a lease (DB_DSN is empty; single-replica only)")
+		return func() {}, nil
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	release := func() {
+		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(hashtext('hnb-storage'), hashtext($1))`, targetID)
+		_ = conn.Close()
+		_ = db.Close()
+	}
+	for {
+		var acquired bool
+		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(hashtext('hnb-storage'), hashtext($1))`, targetID).Scan(&acquired); err != nil {
+			release()
+			return nil, err
+		}
+		if acquired {
+			log.Printf("storage role lease acquired for target %s", targetID)
+			return release, nil
+		}
+		log.Printf("storage role standby for target %s (lease held by another replica)", targetID)
+		select {
+		case <-ctx.Done():
+			release()
+			return nil, nil
+		case <-time.After(5 * time.Second):
+		}
+	}
 }
 
 func getEnv(key, fallback string) string {

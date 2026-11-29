@@ -74,12 +74,18 @@ spec:
               value: /var/run/nats-account/password
             {{- end }}
             {{- end }}
-            {{- if contains "network" .Values.providerRoles }}
-      {{- if not .Values.masterKeySecret }}
-      {{- fail "hnb-core-provider.masterKeySecret is required when the network role is enabled" }}
-      {{- end }}
-      {{- end }}
-      {{- if contains "storage" .Values.providerRoles }}
+            {{- if or (contains "network" .Values.providerRoles) (contains "storage" .Values.providerRoles) }}
+            - name: DB_DSN
+              {{- if .Values.db.existingSecret }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.existingSecret | quote }}
+                  key: {{ .Values.db.secretKey | default "dsn" | quote }}
+              {{- else }}
+              value: {{ .Values.db.dsn | default $.Values.global.postgresql.dsn | quote }}
+              {{- end }}
+            {{- end }}
+            {{- if contains "storage" .Values.providerRoles }}
             - name: STORAGE_PROVIDER_ID
               value: {{ .Values.storage.providerId | quote }}
             - name: STORAGE_TARGET_ID
@@ -98,12 +104,7 @@ spec:
           ports:
             - containerPort: 8080
               name: metrics
-            {{- if contains "network" .Values.providerRoles }}
-      {{- if not .Values.masterKeySecret }}
-      {{- fail "hnb-core-provider.masterKeySecret is required when the network role is enabled" }}
-      {{- end }}
-      {{- end }}
-      {{- if contains "storage" .Values.providerRoles }}
+            {{- if contains "storage" .Values.providerRoles }}
             - containerPort: 18083
               name: storage
             {{- end }}
@@ -138,12 +139,7 @@ spec:
               readOnly: true
             {{- end }}
             {{- end }}
-            {{- if contains "network" .Values.providerRoles }}
-      {{- if not .Values.masterKeySecret }}
-      {{- fail "hnb-core-provider.masterKeySecret is required when the network role is enabled" }}
-      {{- end }}
-      {{- end }}
-      {{- if contains "storage" .Values.providerRoles }}
+            {{- if contains "storage" .Values.providerRoles }}
             - name: storage-kubeconfig
               mountPath: /var/run/hnb-storage
               readOnly: true
@@ -181,12 +177,7 @@ spec:
                 path: password
         {{- end }}
         {{- end }}
-        {{- if contains "network" .Values.providerRoles }}
-      {{- if not .Values.masterKeySecret }}
-      {{- fail "hnb-core-provider.masterKeySecret is required when the network role is enabled" }}
-      {{- end }}
-      {{- end }}
-      {{- if contains "storage" .Values.providerRoles }}
+        {{- if contains "storage" .Values.providerRoles }}
         - name: storage-kubeconfig
           secret:
             secretName: {{ .Values.storage.kubeconfigSecret | quote }}
