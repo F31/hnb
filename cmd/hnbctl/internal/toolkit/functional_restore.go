@@ -180,3 +180,33 @@ func VerifyFunctionalRestore(ctx context.Context, cfg *DeploymentConfig, lockDat
 	report.RestoreAuthorized = true
 	return report, nil
 }
+
+// BuildFunctionalRestoreManifest creates the manifest consumed by
+// VerifyFunctionalRestore. It binds entries to the exact config and release lock.
+func BuildFunctionalRestoreManifest(cfg *DeploymentConfig, lockData []byte, clusterUID, backupID string, entries []FunctionalRestoreEntry) (*FunctionalRestoreManifest, error) {
+	if cfg == nil || len(lockData) == 0 || clusterUID == "" || backupID == "" || len(entries) == 0 {
+		return nil, fmt.Errorf("configuration, release lock, cluster identity, backup id and entries are required")
+	}
+	if _, err := DecodeReleaseLock(lockData); err != nil {
+		return nil, fmt.Errorf("invalid release lock")
+	}
+	encoded, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &FunctionalRestoreManifest{
+		SchemaVersion: FunctionalRestoreSchema, Scope: "postgresql-only", BackupID: backupID,
+		ClusterUID: clusterUID, Namespace: cfg.Spec.Platform.Namespace,
+		ConfigDigest: digestOf(encoded), LockDigest: digestOf(lockData),
+		SnapshotAt: time.Now().UTC(), Entries: entries,
+	}, nil
+}
+
+// FileDigest returns the same signed digest used by recovery manifests.
+func FileDigest(path string) (string, int64, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", 0, err
+	}
+	return digestOf(data), int64(len(data)), nil
+}

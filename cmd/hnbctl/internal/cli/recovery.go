@@ -24,6 +24,9 @@ func runRecovery(ctx context.Context, env *Env, args []string) Result {
 	if args[0] == "restore" {
 		return runRecoveryRestore(ctx, env, args[1:])
 	}
+	if args[0] == "backup" {
+		return runRecoveryBackup(ctx, env, args[1:])
+	}
 	if args[0] != "verify" {
 		return fail(ReasonTargetActionMissing, "recovery execution is unavailable; use verify or restore for local inputs only; no SQL, SSH or Operation history writes performed")
 	}
@@ -206,6 +209,100 @@ func runRecoveryRestore(ctx context.Context, env *Env, args []string) Result {
 	}
 	if drillErr != nil {
 		return failf(ReasonPlatformNotVerified, "restore drill outside budget: %v", drillErr)
+	}
+	return success("")
+}
+
+func runRecoveryBackup(ctx context.Context, env *Env, args []string) Result {
+	fs := flag.NewFlagSet("recovery backup", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var configPath, lockPath, dir, backupID, format string
+	fs.StringVar(&configPath, "f", "", "target DeploymentConfig")
+	fs.StringVar(&lockPath, "lock", "", "original release lock override")
+	fs.StringVar(&dir, "backup-dir", "", "private PostgreSQL dump directory")
+	fs.StringVar(&backupID, "backup-id", "", "backup identity (default timestamped)")
+	fs.StringVar(&format, "format", "human", "human or json")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || configPath == "" || dir == "" {
+		return fail(ReasonInvalidConfig, "recovery backup requires -f and --backup-dir; no positional arguments")
+	}
+	if format != "human" && format != "json" {
+		return fail(ReasonInvalidConfig, "--format must be human or json")
+	}
+	cfg, err := readConfig(configPath)
+	if err != nil {
+		return fail(ReasonInvalidConfig, "invalid DeploymentConfig")
+	}
+	if lockPath == "" {
+		lockPath = cfg.Spec.ReleaseLock
+	}
+	lockData, err := toolkit.ReadRecoveryInput(lockPath)
+	if err != nil {
+		return fail(ReasonInvalidConfig, err.Error())
+	}
+	clusterUID, err := functionalClusterUID(ctx, cfg)
+	if err != nil {
+		return failf(ReasonPlatformNotVerified, "cannot observe target cluster identity: %v", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fail(ReasonOutputFailed, "cannot create backup directory")
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fail(ReasonOutputFailed, "cannot secure backup directory")
+	}
+	kubeconfig, namespace := cfg.Spec.Cluster.KubeconfigFile, cfg.Spec.Platform.Namespace
+	pod, err := postgresPod(ctx, kubeconfig, namespace)
+	if err != nil {
+		return failf(ReasonPlatformNotVerified, "%v", err)
+	}
+	if backupID == "" {
+		backupID = "postgres-" + time.Now().UTC().Format("20060102T150405Z")
+	}
+	entries := make([]toolkit.FunctionalRestoreEntry, 0, len(cfg.Spec.Platform.Infrastructure.Planes))
+	for _, plane := range cfg.Spec.Platform.Infrastructure.Planes {
+		password, err := planePassword(ctx, kubeconfig, namespace, plane.PostgreSQLSecretRef)
+		if err != nil {
+			return failf(ReasonPlatformNotVerified, "cannot read backup credential for plane %s", plane.Name)
+		}
+		name := "postgresql-" + plane.Name + ".dump"
+		path := dir + string(os.PathSeparator) + name
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			return fail(ReasonOutputFailed, "cannot create backup file")
+		}
+		var stderr bytes.Buffer
+		command := exec.CommandContext(ctx, "kubectl", "--kubeconfig", kubeconfig, "-n", namespace, "exec", pod, "--",
+			"env", "PGPASSWORD="+password, "pg_dump", "-h", "127.0.0.1", "-U", plane.Role, "-d", plane.Database,
+			"--format=custom", "--no-owner", "--no-privileges")
+		command.Stdout, command.Stderr = file, &stderr
+		runErr := command.Run()
+		closeErr := file.Close()
+		if runErr != nil || closeErr != nil {
+			_ = os.Remove(path)
+			return failf(ReasonPlatformNotVerified, "pg_dump failed for plane %s: %s", plane.Name, boundedRestoreError(stderr.String()))
+		}
+		digest, size, err := toolkit.FileDigest(path)
+		if err != nil {
+			return fail(ReasonOutputFailed, "cannot hash backup file")
+		}
+		entries = append(entries, toolkit.FunctionalRestoreEntry{Kind: "postgresql", Plane: plane.Name, Database: plane.Database, Role: plane.Role, Path: name, Digest: digest, Size: size})
+	}
+	manifest, err := toolkit.BuildFunctionalRestoreManifest(cfg, lockData, clusterUID, backupID, entries)
+	if err != nil {
+		return fail(ReasonInvalidConfig, err.Error())
+	}
+	data, _ := json.MarshalIndent(manifest, "", "  ")
+	if err := os.WriteFile(dir+string(os.PathSeparator)+"functional-restore.json", data, 0o600); err != nil {
+		return fail(ReasonOutputFailed, "cannot write restore manifest")
+	}
+	if report, err := toolkit.VerifyFunctionalRestore(ctx, cfg, lockData, manifest, dir, clusterUID); err != nil || !report.InputsVerified || !report.RestoreAuthorized {
+		return failf(ReasonInvalidConfig, "backup verification failed: %v", err)
+	}
+	if format == "json" {
+		if err := json.NewEncoder(env.Stdout).Encode(manifest); err != nil {
+			return fail(ReasonOutputFailed, "cannot write backup manifest")
+		}
+	} else {
+		fmt.Fprintf(env.Stdout, "backup=%s scope=postgresql-only entries=%d dir=%s verified=true\n", backupID, len(entries), dir)
 	}
 	return success("")
 }
