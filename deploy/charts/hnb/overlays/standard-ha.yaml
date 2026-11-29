@@ -13,3 +13,4 @@ plugin-worker:
   resources: {requests: {cpu: 500m, memory: 512Mi}, limits: {cpu: "1", memory: 1Gi}}
 # Pack selection is independent of deployment size; optional Packs stay disabled.
 hnb-core-provider: {replicaCount: 3, providerRoles: "network,gateway"}
+app-market: {replicaCount: 3}

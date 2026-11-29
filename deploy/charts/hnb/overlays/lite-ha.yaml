@@ -10,3 +10,4 @@ cluster-router: {replicaCount: 3}
 portal: {replicaCount: 3}
 alert-manager: {replicaCount: 3}
 hnb-core-provider: {replicaCount: 3, providerRoles: "network,gateway"}
+app-market: {replicaCount: 3}
