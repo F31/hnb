@@ -22,6 +22,7 @@ global:
     priorityClassStandard: hnb-platform-standard
     maxSkew: 1
     topologyKey: kubernetes.io/hostname
+    zoneTopologyKey: topology.kubernetes.io/zone
     whenUnsatisfiable: ScheduleAnyway
   # backings selects the data-plane backing: bundled (single-instance PostgreSQL
   # and file JetStream, the Minimal default), in-cluster-ha (control-node

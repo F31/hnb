@@ -729,4 +729,5 @@ if __name__ == "__main__":
             spec = deployment["spec"]["template"]["spec"]
             self.assertIn(spec["priorityClassName"], priorities)
             self.assertEqual(spec["topologySpreadConstraints"][0]["topologyKey"], "kubernetes.io/hostname")
+            self.assertEqual(spec["topologySpreadConstraints"][1]["topologyKey"], "topology.kubernetes.io/zone")
             self.assertEqual(spec["topologySpreadConstraints"][0]["labelSelector"]["matchLabels"]["app.kubernetes.io/name"], name)

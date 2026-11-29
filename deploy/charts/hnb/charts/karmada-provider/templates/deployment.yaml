@@ -35,6 +35,12 @@ spec:
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: {{ .Chart.Name }}
+        - maxSkew: {{ $scheduling.maxSkew | default 1 }}
+          topologyKey: {{ $scheduling.zoneTopologyKey | default "topology.kubernetes.io/zone" }}
+          whenUnsatisfiable: {{ $scheduling.whenUnsatisfiable | default "ScheduleAnyway" }}
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Chart.Name }}
       {{- end }}
       containers:
         - name: {{ .Chart.Name }}
