@@ -347,9 +347,6 @@ class ProfileTests(unittest.TestCase):
                         "the Cluster CR is still rendered with a pre-installed operator")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_ha_profiles_emit_pdbs_for_replicated_components(self):
         ha = self.render(["minimal", "lite-ha"])
         self.assertEqual(ha.returncode, 0, ha.stderr)
@@ -362,3 +359,21 @@ if __name__ == "__main__":
         minimal = self.render(["minimal"])
         self.assertEqual(minimal.returncode, 0, minimal.stderr)
         self.assertFalse(any(d and d["kind"] == "PodDisruptionBudget" for d in yaml.safe_load_all(minimal.stdout)))
+
+    def test_ha_pdb_quorum_and_drain_math(self):
+        ha = self.render(["minimal", "lite-ha"])
+        self.assertEqual(ha.returncode, 0, ha.stderr)
+        docs = list(yaml.safe_load_all(ha.stdout))
+        deployments = {d["metadata"]["name"]: d for d in docs if d and d["kind"] == "Deployment"}
+        pdbs = {d["metadata"]["name"]: d for d in docs if d and d["kind"] == "PodDisruptionBudget"}
+        for name, pdb in pdbs.items():
+            deployment = deployments[name]
+            replicas = deployment["spec"]["replicas"]
+            self.assertEqual(pdb["spec"]["maxUnavailable"], 1, name)
+            self.assertGreaterEqual(replicas - pdb["spec"]["maxUnavailable"], 2, f"{name} drain would remove quorum")
+        self.assertNotIn("cluster-agent", pdbs)
+        self.assertNotIn("kubernetes-provider", pdbs)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -73,6 +73,9 @@ contracts\:test:
 contracts\:check:
 	npm run contracts:check
 
+ha-pdb-drill:
+	bash scripts/production/ha-pdb-kind-drill.sh
+
 unit-check:
 	python3 scripts/validate-component-units.py
 
