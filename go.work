@@ -4,6 +4,7 @@ use (
 	cmd/ai-extension
 	cmd/alert-manager
 	cmd/apiserver
+	cmd/backup-worker
 	cmd/app-market
 	cmd/cluster-agent
 	cmd/cluster-router
