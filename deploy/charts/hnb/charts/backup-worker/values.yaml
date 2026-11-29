@@ -1,0 +1,28 @@
+replicaCount: 1
+image:
+  repository: hnb/backup-worker
+  digest: ""
+  pullPolicy: ""
+db:
+  existingSecret: ""
+  secretKey: dsn
+  dsn: ""
+backup:
+  directory: /var/lib/hnb-backup
+  prefix: postgres
+  interval: 24h
+  retention: 168h
+  pgDump: pg_dump
+persistence:
+  enabled: true
+  existingClaim: ""
+  size: 20Gi
+  storageClass: ""
+listenAddress: ":8081"
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi

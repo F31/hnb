@@ -71,6 +71,8 @@ plugin-worker:
   enabled: false
 hnb-core-provider:
   enabled: false
+backup-worker:
+  enabled: false
   replicaCount: 1
   image:
     repository: hnb/hnb-core-provider

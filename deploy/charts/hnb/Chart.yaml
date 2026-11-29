@@ -60,6 +60,9 @@ dependencies:
   - name: hnb-core-provider
     version: 0.1.0
     condition: hnb-core-provider.enabled
+  - name: backup-worker
+    version: 0.1.0
+    condition: backup-worker.enabled
   - name: portal
     version: 0.1.0
     condition: portal.enabled

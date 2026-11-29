@@ -101,6 +101,8 @@ class WholeChartDigestTests(unittest.TestCase):
                     entry[key] = {**raw[key], **{k: v for k, v in value.items() if k in raw[key]}}
                 else:
                     entry[key] = value
+            if name == "backup-worker":
+                entry["db"] = {**entry.get("db", {}), "existingSecret": "fixture-db"}
             if name == "hnb-core-provider":
                 entry["gateway"] = {**entry.get("gateway", {}), "kubeconfigSecret": "fixture-gateway-kubeconfig"}
                 entry["storage"] = {**entry.get("storage", {}), "targetId": "11111111-1111-4111-8111-111111111111", "kubeconfigSecret": "fixture-storage-kubeconfig"}
@@ -559,7 +561,7 @@ class BundledInfrastructureTests(unittest.TestCase):
     def test_postgresql_persists_and_isolates_planes(self):
         docs = self.render_infra("postgresql")
         sts = next(d for d in docs if d and d["kind"] == "StatefulSet")
-        pvc = next(d for d in docs if d and d["kind"] == "PersistentVolumeClaim")
+        pvc = next(d for d in docs if d and d["kind"] == "PersistentVolumeClaim" and d["metadata"]["name"] in {"postgresql-data", "nats-data"})
         self.assertEqual(pvc["spec"]["storageClassName"], "fixture-sc")
         volumes = {v["name"]: v for v in sts["spec"]["template"]["spec"]["volumes"]}
         self.assertIn("persistentVolumeClaim", volumes["data"])
@@ -581,7 +583,7 @@ class BundledInfrastructureTests(unittest.TestCase):
         docs = self.render_infra("nats")
         sts = next(d for d in docs if d and d["kind"] == "StatefulSet" and d["metadata"]["name"] == "nats")
         config = next(d for d in docs if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "nats-config")
-        pvc = next(d for d in docs if d and d["kind"] == "PersistentVolumeClaim")
+        pvc = next(d for d in docs if d and d["kind"] == "PersistentVolumeClaim" and d["metadata"]["name"] in {"postgresql-data", "nats-data"})
         self.assertEqual(pvc["spec"]["storageClassName"], "fixture-sc")
         self.assertIn("jetstream", config["data"]["nats.conf"])
         self.assertIn("store_dir", config["data"]["nats.conf"])

@@ -51,3 +51,4 @@ portal:
 karmada-provider: {enabled: false}
 edge-provider: {enabled: false}
 gslb-controller: {enabled: false}
+backup-worker: {enabled: false}

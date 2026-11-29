@@ -137,6 +137,14 @@ units:
     status: active
     runtime: provider-runtime
     runtimeRoles: [consumer, reconciler, http, drill]
+  - id: backup-worker
+    kind: worker
+    tier: T1
+    chart: backup-worker
+    binary: cmd/backup-worker
+    status: active
+    runtime: provider-runtime
+    runtimeRoles: [backup-postgres, backup-health]
   - id: postgresql
     kind: infrastructure
     tier: T0

@@ -23,7 +23,7 @@ def main():
             errors.append(f"invalid or duplicate unit id: {uid}")
             continue
         ids.add(uid)
-        if unit.get("kind") not in {"control-plane", "target-agent", "provider", "deprecated-provider", "infrastructure", "tool", "optional-extension"}:
+        if unit.get("kind") not in {"control-plane", "target-agent", "provider", "deprecated-provider", "infrastructure", "tool", "optional-extension", "worker"}:
             errors.append(f"{uid}: invalid kind")
         if unit.get("status") not in {"active", "deprecated"}:
             errors.append(f"{uid}: invalid status")

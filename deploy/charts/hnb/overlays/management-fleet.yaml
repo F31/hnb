@@ -11,3 +11,4 @@ postgresql: {enabled: false}
 nats: {enabled: false}
 cluster-agent: {enabled: false}
 hnb-core-provider: {enabled: false}
+backup-worker: {enabled: false}
