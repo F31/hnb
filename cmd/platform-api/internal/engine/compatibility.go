@@ -13,6 +13,17 @@ const (
 	CodeTargetActionUnsupported = "TARGET_ACTION_UNSUPPORTED"
 	CodeProviderRouteNotFound   = "PROVIDER_ROUTE_NOT_FOUND"
 	CodeProviderIncompatible    = "PROVIDER_INCOMPATIBLE"
+
+	// Manifest attestation failures. They are separate codes because the
+	// operator action differs: a missing signature is a publishing problem, an
+	// expired manifest is a renewal problem, and a mismatched digest is an
+	// integrity incident.
+	CodeProviderManifestUnverified        = "PROVIDER_MANIFEST_UNVERIFIED"
+	CodeProviderManifestUnsigned          = "PROVIDER_MANIFEST_UNSIGNED"
+	CodeProviderManifestSignatureMismatch = "PROVIDER_MANIFEST_SIGNATURE_MISMATCH"
+	CodeProviderManifestExpired           = "PROVIDER_MANIFEST_EXPIRED"
+	CodeProviderManifestIncompatible      = "PROVIDER_MANIFEST_INCOMPATIBLE"
+	CodeProviderManifestRolloutInvalid    = "PROVIDER_MANIFEST_ROLLOUT_INVALID"
 )
 
 //go:embed runtime-target-compatibility-matrix.json
@@ -59,6 +70,10 @@ type ProviderResolution struct {
 	Provisioners     []string
 	CapabilityClaims map[string]any
 	RollbackVersion  string
+	// Attestation is the resolver's proof that the pinned manifest is signed by
+	// a trusted key and still valid. The planner refuses a resolution without
+	// it, so a resolver that forgets to verify cannot silently open the gate.
+	Attestation *ManifestAttestation
 }
 
 type LifecycleProviderResolver interface {

@@ -16,6 +16,18 @@
     "expiresAt": "2027-08-01T00:00:00Z"
   },
   "intentId": "actor-1",
+  "manifestAttestation": {
+    "providerId": "runtime-target.lifecycle.kubernetes",
+    "providerVersion": "1.0.0",
+    "manifestDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "signerKeyId": "fixture-signer",
+    "signedDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "signatureVerified": true,
+    "compatibility": {},
+    "rollout": {
+      "strategy": "immediate"
+    }
+  },
   "planId": "plan-k8s-upgrade-1",
   "policyDecisionRefs": [
     "matrix:1.0.0",
@@ -26,7 +38,7 @@
   },
   "releaseRef": "target:018f6c2a-4a64-7b58-9cc3-9f70462f36c2",
   "secretReferences": [],
-  "semanticDigest": "sha256:ecb2f19a85be752632f688395514e8914928a3a0729e85723b2d59ed401fd416",
+  "semanticDigest": "sha256:1ed2ca151392bce24710db9e40cbb26018d06ee6bcc615fecf6e09283424be2d",
   "steps": [
     {
       "stepId": "runtime_target.kubernetes.upgrade",

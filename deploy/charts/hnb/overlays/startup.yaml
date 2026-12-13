@@ -41,3 +41,6 @@ edge-provider: {enabled: false}
 gslb-controller: {enabled: false}
 hnb-core-provider: {enabled: false}
 backup-worker: {enabled: false}
+# Read-model builder for the platform.hnb.io projections; not part of the
+# startup composition. Enable explicitly after the CRDs are installed.
+projection-controller: {enabled: false}

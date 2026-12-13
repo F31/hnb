@@ -135,9 +135,11 @@ func (s *Server) handleRegisterSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.store.AppendSecurityAudit(r.Context(), store.SecurityAuditRecord{
 		TenantID: trusted.TenantID, SubjectID: trusted.SubjectID, EventType: "secret_registered",
-		Decision: "allow", ReasonCode: "secret-registered", Action: string(iam.ActionCreate), ResourceID: req.Name,
+		Decision: "allow", ReasonCode: "secret-registered", Action: string(iam.ActionCreate),
+		ResourceKind: "secretReference", ResourceID: req.Name,
 		CorrelationID: trusted.CorrelationID, TraceID: r.Header.Get("X-Trace-Id"), Outcome: "ok",
-		Detail: map[string]any{"purpose": req.Purpose, "scope": req.Scope},
+		PolicyVersion: trusted.PolicyVersion,
+		Detail:        map[string]any{"purpose": req.Purpose, "scope": req.Scope},
 	}); err != nil {
 		log.Printf("platform-api: security audit for secret registration failed; continuing: %v", err)
 	}

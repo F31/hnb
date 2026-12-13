@@ -49,6 +49,7 @@ spec:
           image: {{ include "hnb.image" . }}
           imagePullPolicy: {{ include "hnb.imagePullPolicy" . }}
           env:
+            {{ include "hnb.otelEnv" (dict "root" $ "service" "apiserver") | nindent 12 }}
             - name: PLATFORM_API_URL
               value: {{ required "apiserver.platformAPIURL is required" .Values.platformAPIURL | quote }}
             - name: APP_MARKET_URL

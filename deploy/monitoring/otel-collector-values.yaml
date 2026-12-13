@@ -1,0 +1,100 @@
+# Target: opentelemetry-helm/opentelemetry-collector 0.184.3 (observed 2026-12-12).
+# Values are configuration only: they have NOT been rendered against the chart
+# or installed in a cluster here. Install with release name "hnb-otel-collector";
+# fullnameOverride keeps the DNS name stable for global.observability.endpoint.
+mode: deployment
+fullnameOverride: hnb-otel-collector
+replicaCount: 3
+
+image:
+  repository: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-k8s
+command:
+  name: otelcol-k8s
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2
+
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: opentelemetry-collector
+        topologyKey: kubernetes.io/hostname
+
+ports:
+  otlp:
+    enabled: true
+    containerPort: 4317
+    servicePort: 4317
+    hostPort: null
+    appProtocol: grpc
+  otlp-http:
+    enabled: true
+    containerPort: 4318
+    servicePort: 4318
+    hostPort: null
+  jaeger-compact:
+    enabled: false
+  jaeger-thrift:
+    enabled: false
+  jaeger-grpc:
+    enabled: false
+  zipkin:
+    enabled: false
+  metrics:
+    enabled: true
+
+podMonitor:
+  enabled: true
+  extraLabels:
+    release: hnb-observability
+
+resources:
+  requests: {cpu: 200m, memory: 256Mi}
+  limits: {cpu: "1", memory: 1Gi}
+
+config:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: ${env:MY_POD_IP}:4317
+        http:
+          endpoint: ${env:MY_POD_IP}:4318
+  processors:
+    memory_limiter:
+      check_interval: 5s
+      limit_percentage: 80
+      spike_limit_percentage: 25
+    batch:
+      timeout: 5s
+      send_batch_size: 512
+    resource:
+      attributes:
+        - key: hnb.platform
+          value: hnb
+          action: upsert
+  exporters:
+    otlp/tempo:
+      endpoint: hnb-tempo:4317
+      tls:
+        insecure: true
+  extensions:
+    # The chart requires health_check for its liveness/readiness probes.
+    health_check:
+      endpoint: ${env:MY_POD_IP}:13133
+  service:
+    telemetry:
+      metrics:
+        address: ${env:MY_POD_IP}:8888
+    extensions:
+      - health_check
+    pipelines:
+      traces:
+        receivers: [otlp]
+        processors: [memory_limiter, resource, batch]
+        exporters: [otlp/tempo]
+      metrics: null
+      logs: null

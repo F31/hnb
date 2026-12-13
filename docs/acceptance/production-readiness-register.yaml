@@ -1,0 +1,262 @@
+# HARD-001 production readiness register for production-platform-hardening.
+#
+# This is a REGISTER, not a certificate. It aggregates the 12 P0 hardening
+# gates into one machine-readable verdict. `scripts/validate_production_readiness.py`
+# recomputes `productionAuthorized` and the archive state from the real source
+# files below; a claim that outruns its sources fails closed.
+#
+# `observed` is what the source says TODAY and must keep matching it (else
+# SOURCE_DRIFT). `certifiedWhen` is the value that must be observed before a
+# gate may be certified. Because a certified gate needs observed==certifiedWhen
+# while observed must always equal `observed`, neither editing this claim nor
+# editing the source alone can promote a gate.
+#
+# No P0 gate currently carries scoped production evidence. Every evidence list
+# is either empty or references a lab/functional report. That is the honest
+# state; `productionAuthorized` MUST stay false and archive MUST stay blocked
+# until a real, approved, release-pinned production run exists for every gate.
+schemaVersion: hnb.production-readiness/v1
+requirementId: HARD-001
+change: production-platform-hardening
+updatedAt: "2026-12-13T00:00:00Z"
+
+# Declared verdict. The gate recomputes both fields and rejects a false claim.
+productionAuthorized: false
+archive:
+  status: blocked
+  note: "archive requires productionAuthorized=true and every promotion claim certified"
+
+gates:
+  - id: HARD-001
+    title: "Production readiness gate (machine-readable reason codes + hnbctl/Portal wiring)"
+    status: partial
+    blockers:
+      - "1.1/1.2 machine-readable reason codes and productionAuthorized computation are unchecked"
+      - "1.4 gate output is not wired into hnbctl install/upgrade or the Portal readiness view"
+    checks:
+      - kind: yaml_scalar
+        path: docs/acceptance/production-readiness-register.yaml
+        field: requirementId
+        observed: HARD-001
+        certifiedWhen: HARD-001
+    evidence: []
+
+  - id: HARD-002
+    title: "Control-plane HA and single-point elimination"
+    status: blocked
+    blockers:
+      - "no 3 AZ / 3 control-plane HA3N install or single-node failure drill"
+      - "ha-failover runbook is blocked with no production evidence"
+    checks:
+      - kind: yaml_scalar
+        path: docs/runbooks/ha-failover.md
+        field: status
+        observed: blocked
+        certifiedWhen: certified
+    # The front-matter field above is read via yaml_scalar because the runbook
+    # begins with a --- YAML front matter block; the gate re-parses it directly.
+    evidence: []
+
+  - id: HARD-003
+    title: "Backup and restore execution"
+    status: blocked
+    blockers:
+      - "backup-restore runbook is blocked; only functional/lab restore drills exist"
+      - "no automated restore drill, encryption or retention enforcement in production"
+    checks:
+      - kind: yaml_scalar
+        path: docs/runbooks/backup-restore.md
+        field: status
+        observed: blocked
+        certifiedWhen: certified
+    evidence: []
+
+  - id: HARD-004
+    title: "Security and supply-chain baseline"
+    status: blocked
+    blockers:
+      - "T-005 cross-tenant RLS negative control and T-011 append-only audit remain gaps"
+      - "T-013 apiserver serves plain HTTP; cookie Secure depends on forgeable X-Forwarded-Proto"
+      - "security-rollout runbook is blocked"
+    checks:
+      - kind: yaml_count
+        path: docs/security/threat-model.yaml
+        list: threats
+        field: status
+        value: gap
+        observed: 3
+        certifiedWhen: 0
+      - kind: yaml_scalar
+        path: docs/runbooks/security-rollout.md
+        field: status
+        observed: blocked
+        certifiedWhen: certified
+    evidence: []
+
+  - id: HARD-005
+    title: "Provider runtime consolidation"
+    status: partial
+    blockers:
+      - "feature flags mark sdkRuntime enforced but multi-role conformance evidence is partial"
+      - "no production conformance run for new SDK-based providers"
+    checks:
+      - kind: yaml_map_field
+        path: docs/deployment/feature-flags.yaml
+        map: capabilities
+        key: sdkRuntime
+        field: status
+        observed: enforced
+        certifiedWhen: enforced
+    evidence: []
+
+  - id: HARD-006
+    title: "Declarative control and delivery handoff"
+    status: partial
+    blockers:
+      - "CRD projection disabled-path (12.2) and GitOps live-drift evidence are unchecked"
+      - "no production GitOps convergence drill"
+    checks:
+      - kind: yaml_map_field
+        path: docs/deployment/feature-flags.yaml
+        map: capabilities
+        key: crdProjection
+        field: status
+        observed: enforced
+        certifiedWhen: enforced
+    evidence: []
+
+  - id: HARD-007
+    title: "Observability and SLO closure"
+    status: blocked
+    blockers:
+      - "hnb-slos.yaml is proposed with G0.5 approval blocked"
+      - "60s critical alert drill and 72h soak are NOT RUN; no real Prometheus alert fired"
+    checks:
+      - kind: yaml_scalar
+        path: deploy/monitoring/hnb-slos.yaml
+        field: status
+        observed: proposed
+        certifiedWhen: approved
+      - kind: yaml_scalar
+        path: deploy/monitoring/hnb-slos.yaml
+        field: approval.state
+        observed: blocked
+        certifiedWhen: approved
+      - kind: contains
+        path: docs/acceptance/hardening-observability-evidence-template.md
+        text: "NOT RUN"
+        observed: true
+        certifiedWhen: false
+    evidence: []
+
+  - id: HARD-008
+    title: "Capacity and performance evidence"
+    status: blocked
+    blockers:
+      - "supported capacity envelope is NOT PUBLISHED; no PRODUCTION_EVIDENCE benchmark"
+      - "no measured PG/outbox/NATS/provider latency baseline"
+    checks:
+      - kind: contains
+        path: docs/acceptance/capacity-envelope-template.md
+        text: "NOT PUBLISHED"
+        observed: true
+        certifiedWhen: false
+    evidence: []
+
+  - id: HARD-009
+    title: "Fleet, management and lightweight profiles"
+    status: blocked
+    blockers:
+      - "ManagementFleet and Nano evidence registers are blocked with empty evidence"
+      - "no management-cluster install, fleet failover or edge offline drill"
+    checks:
+      - kind: yaml_scalar
+        path: docs/acceptance/management-fleet-nano-evidence.yaml
+        field: status
+        observed: blocked
+        certifiedWhen: accepted
+    evidence: []
+
+  - id: HARD-010
+    title: "Operational evidence and documentation"
+    status: blocked
+    blockers:
+      - "all four new runbooks (ha-failover, backup-restore, security-rollout, rollback) are blocked"
+      - "threat model and failure-mode matrix are drafts with no approver; 12 detection gaps"
+    checks:
+      - kind: yaml_scalar
+        path: docs/operations/failure-mode-matrix.yaml
+        field: status
+        observed: draft
+        certifiedWhen: published
+      - kind: yaml_count
+        path: docs/operations/failure-mode-matrix.yaml
+        list: modes
+        field: detection.level
+        value: gap
+        observed: 12
+        certifiedWhen: 0
+    # NOTE: yaml_count with a dotted field is resolved inside the validator;
+    # if a source restructures, SOURCE_UNREADABLE fails closed rather than pass.
+    evidence: []
+
+  - id: HARD-011
+    title: "Compatibility and conformance gates"
+    status: partial
+    blockers:
+      - "manifest signature/attestation enforced in planner but no production conformance renewal run"
+      - "profile promotion matrix tests are unit/static only"
+    checks:
+      - kind: contains
+        path: cmd/platform-api/internal/engine/compatibility.go
+        text: PROVIDER_MANIFEST_SIGNATURE_MISMATCH
+        observed: true
+        certifiedWhen: true
+      - kind: contains
+        path: docs/acceptance/production-evidence-grading.md
+        text: "keep their non-production markers"
+        observed: true
+        certifiedWhen: true
+    evidence: []
+
+  - id: HARD-012
+    title: "Migration and rollback safety"
+    status: partial
+    blockers:
+      - "securityEnforcement and backupExecution flags are partial (T-013 plaintext; no backup dry-run stage)"
+      - "SQL rehearsal runs only in CI docker; no production rollback exercised"
+    checks:
+      - kind: yaml_map_field
+        path: docs/deployment/feature-flags.yaml
+        map: capabilities
+        key: securityEnforcement
+        field: status
+        observed: partial
+        certifiedWhen: enforced
+      - kind: yaml_map_field
+        path: docs/deployment/feature-flags.yaml
+        map: capabilities
+        key: backupExecution
+        field: status
+        observed: partial
+        certifiedWhen: enforced
+    evidence: []
+
+# A promotion claim is certified only when every P0 gate is certified and its
+# exact os/arch/kubernetes/cni/backing cell lies in the intersection of all
+# gate scopes. These are the two real matrices in the tree; both stay blocked.
+promotionClaims:
+  - name: minimal-ubuntu-k3s-bundled
+    os: ubuntu-26.04
+    arch: amd64
+    kubernetes: "1.36.5"
+    cni: cilium
+    backing: bundled
+    status: blocked
+  - name: liteha-ubuntu-k3s-in-cluster-ha
+    os: ubuntu-24.04
+    arch: amd64
+    kubernetes: "1.36.6"
+    cni: cilium
+    backing: in-cluster-ha
+    status: blocked

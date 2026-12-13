@@ -62,7 +62,7 @@ func TestConformancePGAtomicRegistration(t *testing.T) {
 	ctx := context.Background()
 	digest := "sha256:" + strings.Repeat("d", 64)
 	manifest := &ProviderManifest{ProviderID: "fixture-provider", Name: "Fixture", Version: "1", ProtocolVersion: "2.0.0",
-		Actions: []string{"import"}, ConformanceLevel: "none", Compatibility: map[string]any{"artifactDigest": digest}}
+		Actions: []string{"import"}, ConformanceLevel: "none", Compatibility: core.ManifestCompatibility{ArtifactDigest: digest}}
 	if err := st.SaveManifest(ctx, manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestConformancePGConcurrentReplacement(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	digest := "sha256:" + strings.Repeat("e", 64)
-	manifest := &ProviderManifest{ProviderID: "fixture-provider", Name: "Fixture", Version: "1", ProtocolVersion: "2.0.0", Actions: []string{"import"}, ConformanceLevel: "none", Compatibility: map[string]any{"artifactDigest": digest}}
+	manifest := &ProviderManifest{ProviderID: "fixture-provider", Name: "Fixture", Version: "1", ProtocolVersion: "2.0.0", Actions: []string{"import"}, ConformanceLevel: "none", Compatibility: core.ManifestCompatibility{ArtifactDigest: digest}}
 	if err := st.SaveManifest(ctx, manifest); err != nil {
 		t.Fatal(err)
 	}

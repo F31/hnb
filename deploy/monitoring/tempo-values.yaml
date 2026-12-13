@@ -1,0 +1,49 @@
+# Target: grafana-community/tempo 3.2.2 (single-binary mode, observed 2026-12-12).
+# Values are configuration only: they have NOT been rendered against the chart
+# or installed in a cluster here. Replace every REPLACE_* before use.
+# Install with release name "hnb-tempo"; fullnameOverride keeps the DNS name
+# stable for the Collector and Grafana datasource.
+fullnameOverride: hnb-tempo
+replicas: 3
+
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: tempo
+        topologyKey: kubernetes.io/hostname
+
+tempo:
+  retention: 168h
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: "0.0.0.0:4317"
+        http:
+          endpoint: "0.0.0.0:4318"
+  storage:
+    trace:
+      backend: s3
+      s3:
+        bucket: REPLACE_HNB_TEMPO_BUCKET
+        endpoint: REPLACE_S3_ENDPOINT
+        insecure: false
+        # Tempo expands ${ENV} at runtime; keys come from the mounted Secret.
+        access_key: ${HNB_TEMPO_S3_ACCESS_KEY_ID}
+        secret_key: ${HNB_TEMPO_S3_SECRET_ACCESS_KEY}
+      wal:
+        path: /var/tempo/wal
+  extraEnvFrom:
+    - secretRef:
+        name: hnb-tempo-s3
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {cpu: "1", memory: 2Gi}
+
+# Local WAL only; blocks live in S3, so replicas can be rescheduled.
+persistence:
+  enabled: true
+  storageClassName: REPLACE_STORAGE_CLASS
+  size: 20Gi

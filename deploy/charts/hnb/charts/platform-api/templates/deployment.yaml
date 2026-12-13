@@ -44,6 +44,7 @@ spec:
           image: {{ include "hnb.image" . }}
           imagePullPolicy: {{ include "hnb.imagePullPolicy" . }}
           env:
+            {{ include "hnb.otelEnv" (dict "root" $ "service" "platform-api") | nindent 12 }}
             - name: NATS_URL
               value: {{ .Values.nats.url | default $.Values.global.nats.url }}
             {{- include "platform-api.natsAccountEnv" (dict "root" $ "component" .Values.nats) | nindent 12 }}

@@ -1,0 +1,31 @@
+schemaVersion: hnb.backlog-recovery-profile/v1
+status: proposed
+# The committed profile intentionally carries no approved drain target. A
+# numeric target may only be added after a measured 8.3 capacity envelope and
+# G0.5 approval; a proposed target is not evidence.
+approval:
+  required: true
+  g05Signed: false
+source: "not approved: add a measured capacity envelope before granting a bound"
+evidenceSchema: hnb.backlog-recovery-evidence/v1
+
+# A stop long enough to build a real backlog, but inside the JetStream
+# duplicate window so replay identity can still be checked.
+minimumStopWindowSeconds: 300
+maximumStopWindowSeconds: 600
+duplicateSuppressionWindowSeconds: 600
+
+# Values mirrored from cmd/operation-worker/internal/nats. The gate checks
+# evidence against these facts instead of inventing a different SLO.
+outbox:
+  batchSize: 100
+  retryBackoffCapSeconds: 300
+consumer:
+  maxAckPending: 16
+  ackWaitSeconds: 60
+  maxDeliveries: 11
+
+recoveryBound:
+  # null means UNPUBLISHED. The validator refuses to render a pass claim.
+  drainSeconds: null
+  duplicateSideEffects: 0

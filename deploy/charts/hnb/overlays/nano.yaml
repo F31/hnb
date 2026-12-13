@@ -1,0 +1,56 @@
+# Nano/Edge candidate: one node, bundled data plane, local business chain only.
+# Unsupported capabilities are absent from this composition, and
+# templates/profile-gate.yaml rejects an explicit enable instead of silently
+# ignoring it. The boundary is tested (test_profiles), not just documented.
+# Not certified: no edge install, offline/reconnect drill or resource budget.
+global:
+  deploymentStage: full
+  deploymentProfile: Nano
+  backings: bundled
+  controlPlaneDomains: 1
+  topology: single-node
+postgresql:
+  enabled: true
+  storage: {size: 1Gi}
+nats:
+  enabled: true
+  storage: {size: 1Gi}
+apiserver: &core
+  enabled: true
+  replicaCount: 1
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+operation-worker: *core
+platform-api: *core
+tunnel-server:
+  enabled: true
+  replicaCount: 1
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+kubernetes-provider:
+  enabled: true
+  replicaCount: 1
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+cluster-agent: &light
+  enabled: true
+  replicaCount: 1
+  resources:
+    requests: {cpu: 25m, memory: 48Mi}
+rbac-syncer: *light
+runtime-target-lifecycle-provider: *light
+# Out of scope for the edge scope. Each entry is also rejected by the gate if
+# enabled, so the list is a boundary rather than a default.
+extension-controller: {enabled: false}
+app-market: {enabled: false}
+cluster-router: {enabled: false}
+portal: {enabled: false}
+plugin-worker: {enabled: false}
+hnb-core-provider: {enabled: false}
+network-registry: {enabled: false}
+alert-manager: {enabled: false}
+backup-worker: {enabled: false}
+karmada-provider: {enabled: false}
+edge-provider: {enabled: false}
+gslb-controller: {enabled: false}
+projection-controller: {enabled: false}

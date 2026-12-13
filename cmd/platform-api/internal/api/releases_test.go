@@ -103,9 +103,9 @@ func TestReleaseMaterialRegistration(t *testing.T) {
 			}
 			var srv *Server
 			if test.permit {
-				srv = NewServer(st, testAuthenticator{})
+				srv = newServerForTest(st, testAuthenticator{})
 			} else {
-				srv = NewServer(st, noPermissionAuthenticator{})
+				srv = newServerForTest(st, noPermissionAuthenticator{})
 			}
 			w, resp := doReleaseRequest(t, srv, http.MethodPost, "valid-token", test.body)
 			if w.Code != test.status {
@@ -120,7 +120,7 @@ func TestReleaseMaterialRegistration(t *testing.T) {
 
 func TestReleaseMaterialRegistrationIdempotent(t *testing.T) {
 	st := newFakeStore()
-	srv := NewServer(st, testAuthenticator{})
+	srv := newServerForTest(st, testAuthenticator{})
 	body := releaseMaterialBody(t, nil)
 	first, _ := doReleaseRequest(t, srv, http.MethodPost, "valid-token", body)
 	if first.Code != http.StatusCreated {
@@ -138,7 +138,7 @@ func TestReleaseMaterialRegistrationIdempotent(t *testing.T) {
 
 func TestReleaseMaterialList(t *testing.T) {
 	st := newFakeStore()
-	srv := NewServer(st, testAuthenticator{})
+	srv := newServerForTest(st, testAuthenticator{})
 	if w, _ := doReleaseRequest(t, srv, http.MethodPost, "valid-token", releaseMaterialBody(t, nil)); w.Code != http.StatusCreated {
 		t.Fatalf("register status = %d", w.Code)
 	}
@@ -157,7 +157,7 @@ func TestReleaseMaterialList(t *testing.T) {
 	if first["role"] != "worker" || first["releaseId"] != "r1" {
 		t.Fatalf("list member = %v", first)
 	}
-	denied := NewServer(newFakeStore(), noPermissionAuthenticator{})
+	denied := newServerForTest(newFakeStore(), noPermissionAuthenticator{})
 	if w, _ := doReleaseRequest(t, denied, http.MethodGet, "valid-token", ""); w.Code != http.StatusForbidden {
 		t.Fatal("list did not enforce permission")
 	}

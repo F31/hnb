@@ -1,0 +1,178 @@
+{{- if .Values.crdProjection.enabled }}
+# HnbBackupPolicy projection (HARD-006 6.1).
+#
+# Read model of a backup policy fact (`backup_policies`) plus its latest task
+# observation (`backup_tasks`). The projection is what an operator or GitOps
+# controller can inspect; it is not how a backup is started. Execution stays on
+# the Operation/Provider path, and the executor itself is HARD-003 work that is
+# still missing (`backup-worker` today implements only `backup-postgres`).
+#
+# Not projected yet, because the fact columns do not exist: repository binding,
+# encryption key reference and `retain_until`. HARD-003 (3.1/3.2) adds that
+# execution schema, and those fields land here additively at the same time. A
+# projection must not invent a retention intent the database cannot back.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: hnbbackuppolicies.platform.hnb.io
+  labels:
+    app.kubernetes.io/name: hnb
+    app.kubernetes.io/component: crd-projection
+    app.kubernetes.io/part-of: hnb-platform
+  annotations:
+    helm.sh/resource-policy: keep
+    hnb.io/contract: projection-read-model
+spec:
+  group: platform.hnb.io
+  scope: Namespaced
+  names:
+    kind: HnbBackupPolicy
+    listKind: HnbBackupPolicyList
+    plural: hnbbackuppolicies
+    singular: hnbbackuppolicy
+    shortNames: [hnbp]
+    categories: [hnb, hnb-projection]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Cluster
+          type: string
+          jsonPath: .spec.clusterId
+        - name: Policy
+          type: string
+          jsonPath: .spec.policyStatus
+        - name: Last task
+          type: string
+          jsonPath: .status.lastTask.status
+        - name: Next backup
+          type: date
+          jsonPath: .spec.nextBackupAt
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              description: Projected backup policy facts. Derived, never an instruction.
+              required: [policyId, clusterId, tenantId, name, policyStatus, provenance]
+              properties:
+                policyId:
+                  type: string
+                  format: uuid
+                  x-kubernetes-validations:
+                    - rule: "self == oldSelf"
+                      message: >-
+                        spec.policyId identifies the projected fact and is
+                        immutable; delete and recreate the projection instead
+                clusterId:
+                  type: string
+                  format: uuid
+                  description: Runtime target fact id that owns the policy.
+                tenantId:
+                  type: string
+                  minLength: 1
+                  description: Tenant resolved through the owning runtime target.
+                name:
+                  type: string
+                  minLength: 1
+                policyStatus:
+                  type: string
+                  enum: [enabled, disabled, unknown]
+                backupMethod:
+                  type: string
+                  description: >-
+                    Declared method from the fact row. It is a label, not proof
+                    that an executor for that method exists.
+                nextBackupAt:
+                  type: string
+                  format: date-time
+                provenance:
+                  type: object
+                  required: [controller, factTable, factId, projectionVersion, digest, projectedAt]
+                  properties:
+                    controller:
+                      type: string
+                      pattern: "^[a-z][a-z0-9-]{1,62}$"
+                    factTable:
+                      type: string
+                      enum: [backup_policies]
+                    factId:
+                      type: string
+                      format: uuid
+                      x-kubernetes-validations:
+                        - rule: "self == oldSelf"
+                          message: >-
+                            provenance.factId is the projection identity and is
+                            immutable; delete and recreate the projection instead
+                    projectionVersion:
+                      type: integer
+                      format: int64
+                      minimum: 0
+                    digest:
+                      type: string
+                      pattern: "^sha256:[0-9a-f]{64}$"
+                    projectedAt:
+                      type: string
+                      format: date-time
+            status:
+              type: object
+              description: Written by the projection controller only.
+              properties:
+                lastTask:
+                  type: object
+                  description: Latest `backup_tasks` row for this policy, if any.
+                  properties:
+                    taskId:
+                      type: string
+                      format: uuid
+                    status:
+                      type: string
+                      enum: [pending, running, success, failed]
+                    progress:
+                      type: integer
+                      format: int32
+                      minimum: 0
+                      maximum: 100
+                    execType:
+                      type: string
+                      enum: [scheduled, manual]
+                    backupFileName:
+                      type: string
+                    startTime:
+                      type: string
+                      format: date-time
+                    endTime:
+                      type: string
+                      format: date-time
+                projection:
+                  type: object
+                  properties:
+                    version:
+                      type: integer
+                      format: int64
+                      minimum: 0
+                    digest:
+                      type: string
+                      pattern: "^sha256:[0-9a-f]{64}$"
+                    projectedAt:
+                      type: string
+                      format: date-time
+                drift:
+                  type: object
+                  properties:
+                    detected:
+                      type: boolean
+                    reason:
+                      type: string
+                    firstDetectedAt:
+                      type: string
+                      format: date-time
+{{- end }}

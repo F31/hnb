@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -13,35 +12,16 @@ import (
 	"github.com/lib/pq"
 )
 
-type ProviderManifest struct {
-	ProviderID           string                     `json:"provider_id"`
-	Name                 string                     `json:"name"`
-	Version              string                     `json:"version"`
-	ProtocolVersion      string                     `json:"protocol_version"`
-	Capabilities         []string                   `json:"capabilities"`
-	Actions              []string                   `json:"actions"`
-	Permissions          map[string]any             `json:"permissions"`
-	ResourceRequirements map[string]any             `json:"resource_requirements"`
-	Dependencies         []ProviderDependency       `json:"dependencies"`
-	Compatibility        map[string]any             `json:"compatibility"`
-	ConformanceLevel     string                     `json:"conformance_level"`
-	ConformanceEvidence  []ConformanceEvidence      `json:"conformance_evidence"`
-	ConformanceExpiresAt *time.Time                 `json:"conformance_expires_at,omitempty"`
-	StorageDriverPackage *core.StorageDriverPackage `json:"storage_driver_package,omitempty"`
-}
+// ProviderManifest is the manifest the planner reads. It is an alias rather
+// than a parallel struct: a signature binds exact fields, so two copies that
+// drift apart would make every digest meaningless. Before this alias existed
+// the store type and core.ProviderManifest had to be updated by hand in step,
+// and nothing checked that they agreed.
+type ProviderManifest = core.ProviderManifest
 
-type ProviderDependency struct {
-	ProviderID string `json:"provider_id"`
-	Version    string `json:"version"`
-	Required   bool   `json:"required"`
-}
+type ProviderDependency = core.ProviderDependency
 
-type ConformanceEvidence struct {
-	TestName    string `json:"test_name"`
-	Category    string `json:"category"`
-	Passed      bool   `json:"passed"`
-	EvidenceRef string `json:"evidence_ref,omitempty"`
-}
+type ConformanceEvidence = core.ConformanceEvidence
 
 type CompatibilityEntry struct {
 	ID                string
@@ -66,12 +46,13 @@ func getManifest(ctx context.Context, query manifestQuerier, providerID string) 
 	manifest := &ProviderManifest{}
 	var capabilities, actions []string
 	var permissionsJSON, resourceJSON, depsJSON, compatJSON, evidenceJSON, storageDriverPackageJSON string
-	var expiresAt sql.NullTime
+	var rolloutJSON, signatureJSON string
+	var expiresAt, manifestExpiresAt sql.NullTime
 
 	err := query.QueryRowContext(ctx, `
 		SELECT provider_id, name, version, protocol_version,
 			capabilities, actions, permissions, resource_requirements,
-			dependencies, compatibility, conformance_level,
+			dependencies, compatibility, rollout, signature, expires_at, conformance_level,
 			conformance_evidence, conformance_expires_at, storage_driver_package
 		FROM provider_manifests
 		WHERE provider_id = $1
@@ -80,6 +61,7 @@ func getManifest(ctx context.Context, query manifestQuerier, providerID string) 
 		&manifest.ProviderID, &manifest.Name, &manifest.Version, &manifest.ProtocolVersion,
 		pq.Array(&capabilities), pq.Array(&actions),
 		&permissionsJSON, &resourceJSON, &depsJSON, &compatJSON,
+		&rolloutJSON, &signatureJSON, &manifestExpiresAt,
 		&manifest.ConformanceLevel, &evidenceJSON, &expiresAt, &storageDriverPackageJSON,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -95,6 +77,8 @@ func getManifest(ctx context.Context, query manifestQuerier, providerID string) 
 	json.Unmarshal([]byte(resourceJSON), &manifest.ResourceRequirements)
 	json.Unmarshal([]byte(depsJSON), &manifest.Dependencies)
 	json.Unmarshal([]byte(compatJSON), &manifest.Compatibility)
+	json.Unmarshal([]byte(rolloutJSON), &manifest.Rollout)
+	json.Unmarshal([]byte(signatureJSON), &manifest.Signature)
 	json.Unmarshal([]byte(evidenceJSON), &manifest.ConformanceEvidence)
 	if storageDriverPackageJSON != "null" && storageDriverPackageJSON != "{}" {
 		json.Unmarshal([]byte(storageDriverPackageJSON), &manifest.StorageDriverPackage)
@@ -102,28 +86,23 @@ func getManifest(ctx context.Context, query manifestQuerier, providerID string) 
 	if expiresAt.Valid {
 		manifest.ConformanceExpiresAt = &expiresAt.Time
 	}
+	if manifestExpiresAt.Valid {
+		manifest.ExpiresAt = &manifestExpiresAt.Time
+	}
 	return manifest, nil
 }
 
 // ManifestIdentityDigest ignores qualification metadata, so a report cannot
 // qualify a different base manifest and renewals remain bound to the same input.
+// It delegates to core so the platform and any manifest signer canonicalise the
+// same bytes; an empty result means the manifest could not be encoded, and an
+// empty digest never equals a report's digest, so the comparison fails closed.
 func ManifestIdentityDigest(manifest *ProviderManifest) string {
-	copy := *manifest
-	copy.ConformanceLevel = "none"
-	copy.ConformanceEvidence = nil
-	copy.ConformanceExpiresAt = nil
-	copy.ResourceRequirements = nil
-	for key, value := range manifest.ResourceRequirements {
-		if key == "conformanceReport" {
-			continue
-		}
-		if copy.ResourceRequirements == nil {
-			copy.ResourceRequirements = make(map[string]any)
-		}
-		copy.ResourceRequirements[key] = value
+	digest, err := manifest.IdentityDigest()
+	if err != nil {
+		return ""
 	}
-	data, _ := json.Marshal(copy)
-	return fmt.Sprintf("sha256:%x", sha256.Sum256(data))
+	return digest
 }
 
 func (s *PGStore) SaveManifest(ctx context.Context, manifest *ProviderManifest) error {
@@ -138,6 +117,8 @@ func (s *PGStore) SaveManifest(ctx context.Context, manifest *ProviderManifest) 
 	compatJSON, _ := json.Marshal(manifest.Compatibility)
 	evidenceJSON, _ := json.Marshal(manifest.ConformanceEvidence)
 	storageDriverPackageJSON, _ := json.Marshal(manifest.StorageDriverPackage)
+	rolloutJSON, _ := json.Marshal(manifest.Rollout)
+	signatureJSON, _ := json.Marshal(manifest.Signature)
 	// The shipped columns are NOT NULL with a '{}' default, so a nil Go slice
 	// must be sent as an empty array rather than SQL NULL.
 	capabilities, actions := pq.Array(manifest.Capabilities), pq.Array(manifest.Actions)
@@ -176,12 +157,13 @@ func (s *PGStore) SaveManifest(ctx context.Context, manifest *ProviderManifest) 
 			UPDATE provider_manifests SET
 				name = $2, version = $3, protocol_version = $4, capabilities = $5, actions = $6,
 				permissions = $7, resource_requirements = $8, dependencies = $9, compatibility = $10,
-				conformance_level = $11, conformance_evidence = $12, conformance_expires_at = $13,
-				storage_driver_package = $14, updated_at = NOW()
+				rollout = $11, signature = $12, expires_at = $13,
+				conformance_level = $14, conformance_evidence = $15, conformance_expires_at = $16,
+				storage_driver_package = $17, updated_at = NOW()
 			WHERE provider_id = $1`,
 			manifest.ProviderID, manifest.Name, manifest.Version, manifest.ProtocolVersion,
 			capabilities, actions, string(permissionsJSON), string(resourceJSON),
-			string(depsJSON), string(compatJSON),
+			string(depsJSON), string(compatJSON), string(rolloutJSON), string(signatureJSON), manifest.ExpiresAt,
 			manifest.ConformanceLevel, string(evidenceJSON),
 			manifest.ConformanceExpiresAt, string(storageDriverPackageJSON))
 	} else {
@@ -189,12 +171,12 @@ func (s *PGStore) SaveManifest(ctx context.Context, manifest *ProviderManifest) 
 			INSERT INTO provider_manifests (
 				provider_id, name, version, protocol_version,
 				capabilities, actions, permissions, resource_requirements,
-				dependencies, compatibility, conformance_level,
+				dependencies, compatibility, rollout, signature, expires_at, conformance_level,
 				conformance_evidence, conformance_expires_at, storage_driver_package
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
 			manifest.ProviderID, manifest.Name, manifest.Version, manifest.ProtocolVersion,
 			capabilities, actions, string(permissionsJSON), string(resourceJSON),
-			string(depsJSON), string(compatJSON),
+			string(depsJSON), string(compatJSON), string(rolloutJSON), string(signatureJSON), manifest.ExpiresAt,
 			manifest.ConformanceLevel, string(evidenceJSON),
 			manifest.ConformanceExpiresAt, string(storageDriverPackageJSON))
 	}

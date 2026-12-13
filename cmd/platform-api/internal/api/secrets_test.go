@@ -38,7 +38,7 @@ func (c *testSecretCipher) Decrypt(sealed string) ([]byte, error) {
 func newSecretTestServer(t *testing.T) (*Server, *fakeStore, *testSecretCipher) {
 	t.Helper()
 	st := newFakeStore()
-	srv := NewServer(st, testAuthenticator{}, testPermissionResolver{policy: "default:2", permissions: platformTestPermissions("tenant-a")})
+	srv := newServerForTest(st, testAuthenticator{}, testPermissionResolver{policy: "default:2", permissions: platformTestPermissions("tenant-a")})
 	cipher := &testSecretCipher{}
 	srv.ConfigureKMS(cipher)
 	return srv, st, cipher
@@ -154,7 +154,7 @@ func TestRegisterSecretRequiresDelegation(t *testing.T) {
 
 func TestRegisterSecretDeniedWithoutPermission(t *testing.T) {
 	st := newFakeStore()
-	srv := NewServer(st, noPermissionAuthenticator{})
+	srv := newServerForTest(st, noPermissionAuthenticator{})
 	body := `{"purpose":"kubeconfig","scope":"tenant-a","name":"cluster-a","value":"ZGF0YQ=="}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/secrets:register", strings.NewReader(body))
 	setTestSecretDelegation(t, srv, req)

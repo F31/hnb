@@ -35,7 +35,13 @@ func main() {
 	if err != nil {
 		log.Fatalf("service identity: %v", err)
 	}
-	handler := iam.RequireServiceIdentity(authenticator, iam.ActionExecute, iam.RuntimeExecutionScope(64<<10), "/healthz")(provider.NewHandler(executor))
+	shutdownTracing, err := providerruntime.InitTracing(context.Background())
+	if err != nil {
+		log.Fatalf("tracing: %v", err)
+	}
+	defer func() { _ = shutdownTracing(context.Background()) }()
+	handler := providerruntime.TracedHandler("edge-provider",
+		iam.RequireServiceIdentity(authenticator, iam.ActionExecute, iam.RuntimeExecutionScope(64<<10), "/healthz")(provider.NewHandler(executor)))
 	server := &http.Server{Addr: cfg.ListenAddress, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

@@ -67,7 +67,13 @@ func main() {
 	if err != nil {
 		log.Fatalf("service identity: %v", err)
 	}
-	handler := iam.RequireServiceIdentity(authenticator, iam.ActionExecute, iam.RuntimeExecutionScope(provider.ExecuteBodyLimit), "/healthz")(server.Handler())
+	shutdownTracing, err := providerruntime.InitTracing(context.Background())
+	if err != nil {
+		log.Fatalf("tracing: %v", err)
+	}
+	defer func() { _ = shutdownTracing(context.Background()) }()
+	handler := providerruntime.TracedHandler("runtime-target-lifecycle-provider",
+		iam.RequireServiceIdentity(authenticator, iam.ActionExecute, iam.RuntimeExecutionScope(provider.ExecuteBodyLimit), "/healthz")(server.Handler()))
 	httpServer := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

@@ -51,6 +51,9 @@ dependencies:
   - name: alert-manager
     version: 0.1.0
     condition: alert-manager.enabled
+  - name: projection-controller
+    version: 0.1.0
+    condition: projection-controller.enabled
   - name: plugin-worker
     version: 0.1.0
     condition: plugin-worker.enabled

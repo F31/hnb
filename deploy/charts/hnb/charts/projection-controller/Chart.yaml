@@ -1,0 +1,6 @@
+apiVersion: v2
+name: projection-controller
+description: projection-controller - projects PostgreSQL facts into platform.hnb.io CustomResources
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

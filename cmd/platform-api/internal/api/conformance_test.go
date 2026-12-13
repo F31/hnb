@@ -63,7 +63,16 @@ func TestConformanceRegistration(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			st := newFakeStore()
-			manifest := &store.ProviderManifest{ProviderID: decision.ProviderID, Version: "test-version", ProtocolVersion: "2.0.0", Actions: []string{"import"}, ConformanceLevel: "none", Compatibility: map[string]any{"artifactDigest": digest}}
+			manifest := &store.ProviderManifest{ProviderID: decision.ProviderID, Version: "test-version", ProtocolVersion: "2.0.0", Actions: []string{"import"}, ConformanceLevel: "none", Compatibility: core.ManifestCompatibility{ArtifactDigest: digest}}
+			// The manifest is signed with the same key the conformance report
+			// uses: registration proves nothing about a manifest the platform
+			// cannot verify.
+			manifest.Rollout = core.ManifestRollout{Strategy: "immediate"}
+			identity, err := manifest.IdentityDigest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest.Signature = core.SignManifestIdentity(identity, "fixture", private, "evidence://manifest")
 			st.manifests[manifest.ProviderID] = manifest
 			var srv *Server
 			if test.permit {
@@ -101,7 +110,7 @@ func TestConformanceRegistration(t *testing.T) {
 				t.Fatal("rejected report promoted provider")
 			}
 			if test.status == 201 {
-				if _, err := (lifecycleProviderResolver{store: st}).ResolveLifecycleProvider(context.Background(), decision); err != nil {
+				if _, err := (lifecycleProviderResolver{store: st, keys: func() map[string]ed25519.PublicKey { return map[string]ed25519.PublicKey{"fixture": public} }}).ResolveLifecycleProvider(context.Background(), decision); err != nil {
 					t.Fatalf("registered cell not eligible: %v", err)
 				}
 			}

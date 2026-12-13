@@ -18,6 +18,7 @@ import (
 	"github.com/F31/hnb/cmd/operation-worker/internal/driver"
 	"github.com/F31/hnb/cmd/operation-worker/internal/engine"
 	"github.com/F31/hnb/cmd/operation-worker/internal/store"
+	"github.com/F31/hnb/pkg/observability"
 )
 
 const (
@@ -154,6 +155,7 @@ func (w *Worker) ensureStreams(ctx context.Context) error {
 }
 
 type eventEnvelope struct {
+	TraceID          string          `json:"traceId,omitempty"`
 	MessageID        string          `json:"messageId"`
 	MessageType      string          `json:"messageType"`
 	SchemaVersion    string          `json:"schemaVersion"`
@@ -197,6 +199,15 @@ func (w *Worker) handleMessage(ctx context.Context, msg jetstream.Msg) {
 		w.failPermanently(ctx, msg, err.Error())
 		return
 	}
+
+	payloadTraceID := envelope.TraceID
+	if payloadTraceID == "" {
+		payloadTraceID = traceIDFromOutboxPayload(envelope.Payload)
+	}
+	ctx = traceContext(ctx, msg.Headers(), payloadTraceID)
+	ctx, span := observability.NewClientSpan(ctx, "operation-worker", "step.execute")
+	defer span.End()
+	traceID := observability.TraceID(ctx)
 
 	op, err := w.opStore.GetOperationContext(ctx, request.OperationID)
 	if err != nil {
@@ -258,14 +269,14 @@ func (w *Worker) handleMessage(ctx context.Context, msg jetstream.Msg) {
 	now := time.Now().UTC()
 	if !dependenciesSatisfied {
 		w.failStepExecution(
-			ctx, msg, op, step, envelope, request, lease, now,
+			ctx, msg, op, step, envelope, request, lease, now, traceID,
 			nil, "", errors.New("step was dispatched before its prerequisites succeeded"), true,
 		)
 		return
 	}
 	if w.runner == nil {
 		w.failStepExecution(
-			ctx, msg, op, step, envelope, request, lease, now,
+			ctx, msg, op, step, envelope, request, lease, now, traceID,
 			nil, "", errors.New("no runtime step runner is configured"), true,
 		)
 		return
@@ -290,6 +301,7 @@ func (w *Worker) handleMessage(ctx context.Context, msg jetstream.Msg) {
 			IdempotencyKey:     request.IdempotencyKey,
 			ExecutionAttemptID: lease.ID,
 			FencingGeneration:  lease.Generation,
+			TraceID:            traceID,
 			NodeGroupAffinity:  w.loadNodeGroupAffinity(ctx, op.PlanID),
 			TargetClusterIDs:   op.TargetClusterIDs,
 		},
@@ -300,7 +312,7 @@ func (w *Worker) handleMessage(ctx context.Context, msg jetstream.Msg) {
 			w.retryOrFailAfter(ctx, msg, err, w.leaseDur)
 			return
 		}
-		w.failStepExecution(ctx, msg, op, step, envelope, request, lease, now, outputs, checkpoint, err, permanent)
+		w.failStepExecution(ctx, msg, op, step, envelope, request, lease, now, traceID, outputs, checkpoint, err, permanent)
 		return
 	}
 	completedAt := time.Now().UTC()
@@ -312,6 +324,7 @@ func (w *Worker) handleMessage(ctx context.Context, msg jetstream.Msg) {
 		CompletedAt: completedAt,
 		Outputs:     stringMapToAny(outputs),
 		Checkpoint:  checkpoint,
+		TraceID:     traceID,
 	}
 	eventID := uuid.NewString()
 	err = w.opStore.CommitStepSuccess(
@@ -340,6 +353,7 @@ func (w *Worker) handleMessage(ctx context.Context, msg jetstream.Msg) {
 			OperationID:     request.OperationID,
 			StepID:          request.StepID,
 			ExpectedVersion: request.ExpectedVersion + 1,
+			TraceID:         traceID,
 			Payload: map[string]any{
 				"operationId": request.OperationID,
 				"stepId":      request.StepID,
@@ -369,6 +383,7 @@ func (w *Worker) failStepExecution(
 	request stepRequestMessage,
 	lease store.Lease,
 	startedAt time.Time,
+	traceID string,
 	outputs map[string]string,
 	checkpoint string,
 	cause error,
@@ -391,6 +406,7 @@ func (w *Worker) failStepExecution(
 		ErrorMessage: cause.Error(),
 		Outputs:      stringMapToAny(outputs),
 		Checkpoint:   checkpoint,
+		TraceID:      traceID,
 		StartedAt:    startedAt,
 		CompletedAt:  completedAt,
 	}
@@ -436,6 +452,7 @@ func (w *Worker) failStepExecution(
 			OperationID:     request.OperationID,
 			StepID:          request.StepID,
 			ExpectedVersion: request.ExpectedVersion + 1,
+			TraceID:         traceID,
 			Payload: map[string]any{
 				"operationId": request.OperationID,
 				"stepId":      request.StepID,
@@ -460,6 +477,7 @@ func (w *Worker) failStepExecution(
 			OperationID:     request.OperationID,
 			StepID:          request.StepID,
 			ExpectedVersion: request.ExpectedVersion + 1,
+			TraceID:         traceID,
 			Payload:         failurePayload,
 		},
 	)

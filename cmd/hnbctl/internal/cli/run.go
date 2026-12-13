@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/F31/hnb/cmd/hnbctl/internal/toolkit"
+	"github.com/F31/hnb/pkg/core/readiness"
 )
 
 // parseFlags parses a -f config and optional -lock/-output/-runs-dir paths.
@@ -638,18 +639,24 @@ func runInstall(ctx context.Context, env *Env, args []string) Result {
 			}
 		}
 	}
+	// HARD-001: productionAuthorized is a readiness-gate verdict, never a
+	// function of whether this command executed or whether it was a functional
+	// test. A non-functional install used to claim true here while every P0
+	// gate was blocked. Compute it from the machine-readable gate state instead.
+	verdict := readiness.CurrentReadiness(time.Now().UTC())
 	doc := map[string]any{
-		"schemaVersion":        "install-plan/v1",
-		"installationId":       run.RunID,
-		"run":                  run.RunID,
-		"runDir":               store.Dir,
-		"configPath":           filepath.Join(store.Dir, "deployment.yaml"),
-		"executionAuthorized":  executed,
-		"functionalTest":       opts.functionalTest,
-		"productionAuthorized": !opts.functionalTest && executed,
-		"ownership":            ownership,
-		"plan":                 plan,
-		"reasons":              reasons,
+		"schemaVersion":         "install-plan/v1",
+		"installationId":        run.RunID,
+		"run":                   run.RunID,
+		"runDir":                store.Dir,
+		"configPath":            filepath.Join(store.Dir, "deployment.yaml"),
+		"executionAuthorized":   executed,
+		"functionalTest":        opts.functionalTest,
+		"productionAuthorized":  verdict.ProductionAuthorized,
+		"readinessReasonCodes":  verdict.ReasonCodes,
+		"ownership":             ownership,
+		"plan":                  plan,
+		"reasons":               reasons,
 	}
 	finalState := toolkit.PhaseBlockedState
 	var completed []toolkit.PhaseName

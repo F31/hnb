@@ -19,6 +19,7 @@ use (
 	cmd/operation-worker
 	cmd/platform-api
 	cmd/plugin-worker
+	cmd/projection-controller
 	cmd/provider-bootstrap-refresher
 	cmd/provider-conformance
 	cmd/rbac-syncer

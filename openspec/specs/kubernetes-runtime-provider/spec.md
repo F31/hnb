@@ -1,7 +1,7 @@
 # kubernetes-runtime-provider Specification
 
 ## Purpose
-TBD - created by archiving change kubernetes-runtime-provider. Update Purpose after archive.
+定义 Kubernetes 作为运行目标时的 Provider 侧契约：仅接受声明支持的受限动作而非任意 Manifest，按租户与命名空间隔离所有权，以 generation CAS 与 fencing 保证接管的单调性，并支持可 fencing 的逻辑删除与可观测的完成/故障语义。本 capability 不定义调度策略、准入责任链或集群生命周期，那些属 `runtime-target` 与 `workload-scheduling`。
 ## Requirements
 ### Requirement: [KRP-001] 受限 Deployment 生命周期
 Kubernetes Provider SHALL 仅接受声明支持的 Deployment `deploy` 和 `delete` 动作，SHALL 验证标量输入和副本上限，并 SHALL NOT 接受任意 Kubernetes Manifest 或集群级资源。

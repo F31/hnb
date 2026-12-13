@@ -1,0 +1,359 @@
+# Threat model for the R0 production platform (HARD-010 / 10.4).
+#
+# This file is a REVIEW ARTEFACT, not a certification. `status` on each threat
+# says what the repository can actually demonstrate today:
+#   enforced -> a failing test or gate exists in this tree (verification is
+#               mandatory, otherwise the claim is downgraded to partial/gap)
+#   partial  -> a control exists but a known bypass or an untested path remains
+#   gap      -> no control in this repository; the residual risk is real
+#
+# `docs/security/threat-model.md` explains how to read it and what to fix first.
+# `scripts/validate_architecture_docs.py` checks that every codeRef and every
+# named test still exists, so this file cannot describe code that is gone.
+schemaVersion: hnb.threat-model/v1
+status: reviewed-draft
+review:
+  # No external security review has happened. Do not read this as an audit.
+  approver: null
+  reviewedAt: null
+  note: "Internal, code-grounded draft. Residual risks below are known and accepted only for evaluation installs."
+
+scope:
+  - "Management API (cmd/apiserver) and its middleware chain"
+  - "Platform API (cmd/platform-api): tenants, operations, intents, secrets"
+  - "Operation execution (cmd/operation-worker) and provider processes"
+  - "Candidate-side connectivity (cmd/tunnel-server, cmd/cluster-agent)"
+  - "Operator CLI (cmd/hnbctl) support bundles and offline materials"
+  - "GitOps projection (cmd/projection-controller)"
+  - "Console delivery (web/ packaged by the portal subchart)"
+
+# Assets are ranked by what an attacker gains, not by where they live.
+assets:
+  - id: A-tenant-data
+    name: "Tenant-scoped platform rows (operations, intents, clusters, storage)"
+    confidentiality: high
+    integrity: high
+    availability: high
+  - id: A-credentials
+    name: "Access/refresh tokens, agent tunnel tokens, service identities"
+    confidentiality: critical
+    integrity: critical
+    availability: medium
+  - id: A-kubeconfigs
+    name: "Sealed kubeconfigs and secret references for target clusters"
+    confidentiality: critical
+    integrity: high
+    availability: medium
+  - id: A-operation-integrity
+    name: "Approved operation identity (operation_id + approved_by + plan digest)"
+    confidentiality: low
+    integrity: critical
+    availability: high
+  - id: A-audit
+    name: "security_audit_events and intent audit trail"
+    confidentiality: medium
+    integrity: high
+    availability: medium
+  - id: A-availability
+    name: "Management API and operation throughput"
+    confidentiality: low
+    integrity: medium
+    availability: high
+  - id: A-support-bundle
+    name: "Support bundle exported from an install (logs, facts, diagnostics)"
+    confidentiality: high
+    integrity: medium
+    availability: low
+
+trustBoundaries:
+  - id: TB-1
+    name: "Ingress to apiserver"
+    note: "The apiserver serves plain HTTP and trusts an upstream TLS terminator. X-Forwarded-Proto and X-Forwarded-For are therefore attacker-influenced unless the ingress strips them."
+    enforcedBy:
+      - cmd/apiserver/main.go
+  - id: TB-2
+    name: "Console (browser) to management API"
+    note: "Bearer access token plus an HttpOnly refresh cookie scoped to /api/v1/auth."
+    enforcedBy:
+      - cmd/apiserver/internal/handler/iam.go
+  - id: TB-3
+    name: "Management cluster to candidate cluster"
+    note: "Tunnel server and cluster agent, authenticated by scoped tunnel tokens."
+    enforcedBy:
+      - pkg/iam/agent_tunnel_token.go
+  - id: TB-4
+    name: "Provider to target Kubernetes API"
+    note: "Provider service accounts and the resources they are allowed to touch."
+    enforcedBy:
+      - deploy/compat/fleet-backend-compat.yaml
+  - id: TB-5
+    name: "Operator workstation to platform (hnbctl)"
+    note: "Install material, bearer token files, support bundle output directory."
+    enforcedBy:
+      - cmd/hnbctl/internal/cli/collect.go
+  - id: TB-6
+    name: "Backup artefact to restore target"
+    note: "A PostgreSQL dump written to retained storage and later restored."
+    enforcedBy:
+      - cmd/backup-worker/backup.go
+
+threats:
+  - id: T-001
+    category: spoofing
+    title: "Caller-forged identity headers impersonate a tenant"
+    asset: A-tenant-data
+    boundary: TB-1
+    scenario: "A client sends X-Tenant-ID / X-Space-ID / X-User-ID through the ingress. Without sanitisation the downstream handlers would believe the caller chose its own tenant."
+    impact: "Cross-tenant read/write with no credential at all."
+    control: "The auth middleware calls iam.SanitizeIdentityHeaders before routing, then rebuilds the trusted context exclusively from the verified token."
+    codeRefs:
+      - cmd/apiserver/internal/middleware/auth.go
+      - pkg/iam/http.go
+    verification:
+      - file: cmd/apiserver/internal/middleware/auth_test.go
+        tests: [TestAuthSanitizesHeadersAndInjectsTrustedContext]
+      - file: pkg/iam/http_test.go
+        tests: [TestTrustedHTTPMiddlewareSanitizesAndInjectsContext]
+    status: enforced
+    residualRisk: "Every new service must adopt the same middleware; the platform-api HTTP surface is covered by pkg/iam/http.go rather than by a per-route gate."
+
+  - id: T-002
+    category: spoofing
+    title: "Forged or expired access token is accepted"
+    asset: A-credentials
+    boundary: TB-2
+    scenario: "An attacker mints or replays a JWT, or keeps using one after a permission change."
+    impact: "Impersonation of any subject and any tenant in the token audience."
+    control: "ES256 verification with issuer/audience checks, a versioned claim profile and a hard 60-second access-token TTL so revocation is bounded by expiry rather than by a denylist."
+    codeRefs:
+      - pkg/iam/token.go
+    verification:
+      - file: pkg/iam/token_test.go
+        tests: [TestVerifyRejectsInvalidTokens, TestVerifierOnlyDerivesSignedTenantContextForEachAudience, TestTokenConfigurationEnforcesSixtySecondRevocationBound]
+    status: enforced
+    residualRisk: "A stolen token is usable for up to 60 seconds; there is no per-token denylist by design."
+
+  - id: T-003
+    category: spoofing
+    title: "Refresh token replay extends a session"
+    asset: A-credentials
+    boundary: TB-2
+    scenario: "An attacker who captured a refresh token reuses it after the legitimate client already rotated it."
+    impact: "Long-lived session takeover."
+    control: "Single-use rotation; a replayed token fails with ErrRefreshReplay instead of minting a new access token. The cookie is HttpOnly, SameSite=Lax and scoped to /api/v1/auth."
+    codeRefs:
+      - pkg/iam/token.go
+      - cmd/apiserver/internal/handler/iam.go
+    verification:
+      - file: pkg/iam/token_test.go
+        tests: [TestRefreshRotationIsSingleUseUnderConcurrency, TestMembershipAndRefreshFailClosed]
+    status: enforced
+    residualRisk: "Replay detection invalidates the session family only; there is no operator-visible alert on a detected replay."
+
+  - id: T-004
+    category: elevation
+    title: "A route ships without authorization metadata"
+    asset: A-tenant-data
+    boundary: TB-2
+    scenario: "A new endpoint is registered on the mux but no entry is added to the authorization table. The middleware denies it (fail-closed), so the usual damage is an outage, not a breach; the real escalation risk is a route wrongly marked Public."
+    impact: "Silent outage for the endpoint, or unauthenticated access if marked Public by mistake."
+    control: "A source-level gate reads the registration table and requires authorization metadata for every core route; a second test asserts that an unknown route is denied rather than allowed."
+    codeRefs:
+      - cmd/apiserver/internal/middleware/authorization.go
+      - cmd/apiserver/internal/router/router.go
+    verification:
+      - file: cmd/apiserver/internal/middleware/route_coverage_test.go
+        tests: [TestEveryCoreRouteHasAuthorizationMetadata]
+      - file: cmd/apiserver/internal/middleware/authorization_test.go
+        tests: [TestAuthorizationDeniesUnknownRouteAndMissingPermission]
+    status: enforced
+    residualRisk: "The gate cannot tell a deliberately public route from a mistaken one; a review of the Public list is still manual."
+
+  - id: T-005
+    category: information-disclosure
+    title: "A query forgets its tenant predicate"
+    asset: A-tenant-data
+    boundary: TB-2
+    scenario: "A store method is written without WHERE tenant_id, or an id lookup trusts a caller-supplied id. The tenant context is available but not mandatory at the SQL layer."
+    impact: "Cross-tenant read of operations, clusters or secrets."
+    control: "Tenant identity comes from the verified token and is threaded into every store call; there is no database row-level security, so this is a code-review control."
+    codeRefs:
+      - cmd/apiserver/internal/middleware/tenant.go
+      - cmd/platform-api/internal/store/operations.go
+      - cmd/platform-api/internal/store/secrets.go
+    verification: []
+    status: partial
+    residualRisk: "No cross-tenant negative test suite exists and PostgreSQL RLS is not enabled. A single missing predicate leaks silently; this is the highest-value remaining test gap."
+
+  - id: T-006
+    category: tampering
+    title: "Deployment bypasses the approving Operation"
+    asset: A-operation-integrity
+    boundary: TB-4
+    scenario: "An operator with GitOps access renders and applies a bundle directly, skipping the operation and approval that the platform requires."
+    impact: "Unaudited change to a tenant's cluster."
+    control: "The handoff contract refuses any unit without operation_id and approved_by, and the bundle digest binds the approver, so a GitOps-only deployment path cannot exist."
+    codeRefs:
+      - cmd/projection-controller/internal/gitops/contract.go
+      - cmd/projection-controller/internal/gitops/render.go
+    verification:
+      - file: cmd/projection-controller/internal/gitops/render_test.go
+        tests: [TestRefusesUnapprovedDeployment, TestDigestCoversApprovalAndDelivery]
+    status: enforced
+    residualRisk: "This binds the bundle the controller renders; direct kubectl apply by a cluster admin is outside the platform's control and must be caught by drift detection."
+
+  - id: T-007
+    category: information-disclosure
+    title: "Kubeconfigs and secret values readable at rest"
+    asset: A-kubeconfigs
+    boundary: TB-4
+    scenario: "A database reader or backup dump exposes target-cluster kubeconfigs and tenant secrets in plaintext."
+    impact: "Direct cluster-admin access to every managed cluster whose kubeconfig is stored."
+    control: "Secret rows store an envelope-encrypted value and join an active KMS provider; the AES-256-GCM implementation prepends a random nonce and authenticates the ciphertext."
+    codeRefs:
+      - cmd/platform-api/internal/store/secrets.go
+      - pkg/kms/aesgcm.go
+    verification:
+      - file: pkg/kms/kms_test.go
+        tests: [TestAESGCMRoundtrip, TestAESGCMWrongKey, TestAESGCMTamper]
+    status: partial
+    residualRisk: "Master-key custody, rotation and the KMS provider lifecycle are not exercised by any test in this tree; a deactivated provider makes secret reads fail without a documented recovery path."
+
+  - id: T-008
+    category: information-disclosure
+    title: "Support bundle leaks credentials or free-form PII"
+    asset: A-support-bundle
+    boundary: TB-5
+    scenario: "An operator collects a bundle to send to support and it contains a bearer token, a kubeconfig or unredacted log text."
+    impact: "Credential exposure to whoever receives the archive."
+    control: "Entries are built from typed, already-sanitised facts. Redaction runs over the decoded JSON value (so a list of lists or a bare string cannot bypass it) and over free-form text with an adversarial pattern set: space-separated CLI flags, bare JWTs, quoted values, generic URL userinfo and cloud key ids. The archive is 0600 and never overwrites; retention is bounded to 90 days and an already-elapsed window is refused at write time; upload and diagnostics calls refuse any redirect that leaves HTTPS."
+    codeRefs:
+      - cmd/hnbctl/internal/cli/collect.go
+      - cmd/hnbctl/internal/toolkit/collect.go
+      - cmd/hnbctl/internal/toolkit/diagnosis.go
+    verification:
+      - file: cmd/hnbctl/internal/toolkit/collect_redaction_test.go
+        tests: [TestRedactRemovesAdversarialSecretShapes, TestAddJSONRedactsAnyTopLevelShape, TestArchiveNeverContainsAdversarialSecrets]
+      - file: cmd/hnbctl/internal/toolkit/collect_retention_test.go
+        tests: [TestBundleRefusesElapsedRetentionWindow, TestBundleRetentionUpperBoundIsEnforced]
+      - file: cmd/hnbctl/internal/cli/collect_test.go
+        tests: [TestCollectUploadRefusesRedirectToPlainHTTP, TestCollectFactsRefuseRedirectToPlainHTTP]
+    status: enforced
+    residualRisk: "Redaction is still pattern-based: an unrecognised credential format (a vendor token with no keyword, scheme or separator) passes through. Expiry is enforced when the archive is written, not when a recipient later reads it, so the header is a claim the consumer must honour."
+
+  - id: T-009
+    category: elevation
+    title: "Provider over-privilege on the target cluster"
+    asset: A-tenant-data
+    boundary: TB-4
+    scenario: "A provider runs with cluster-admin so a compromised provider pod can read every namespace, including other tenants'."
+    impact: "Full cluster compromise from a single pod."
+    control: "The karmada provider restricts itself to the two GVRs the compatibility contract allows and refuses to start on an untested or missing API; chart RBAC is scoped per component."
+    codeRefs:
+      - deploy/compat/fleet-backend-compat.yaml
+      - cmd/karmada-provider/internal/fleetcompat/compat.go
+    verification:
+      - file: deploy/compat/test_fleet_compat.py
+        tests: [test_contract_matches_code, test_approved_without_evidence_is_rejected, test_missing_enforcement_path_is_rejected]
+    status: partial
+    residualRisk: "Only the karmada provider has a machine-checked GVR allowlist; kubernetes-provider and hnb-core-provider privileges are reviewed by reading RBAC templates, not by a gate. Whether the shipped ClusterRole is minimal has not been verified on a live cluster."
+
+  - id: T-010
+    category: spoofing
+    title: "Agent tunnel token theft impersonates a candidate cluster"
+    asset: A-credentials
+    boundary: TB-3
+    scenario: "A leaked tunnel token lets an attacker connect to the tunnel server as an enrolled agent and receive work for that target."
+    impact: "Interception of operations destined for one cluster, plus false health telemetry."
+    control: "Tunnel tokens are scoped to a target and short-TTL; wrong-scope, tampered and over-long tokens are rejected."
+    codeRefs:
+      - pkg/iam/agent_tunnel_token.go
+      - pkg/iam/agent_enrollment.go
+    verification:
+      - file: pkg/iam/agent_tunnel_token_test.go
+        tests: [TestAgentTunnelTokenRejectsWrongScopeTamperAndTTL, TestAgentTunnelSignWithTTLIssuesShortSession]
+    status: partial
+    residualRisk: "The token is a bearer credential with no channel binding (no mTLS on the tunnel), so a stolen token is usable until TTL expiry."
+
+  - id: T-011
+    category: repudiation
+    title: "Audit trail is edited or deleted"
+    asset: A-audit
+    boundary: TB-4
+    scenario: "Someone with database access deletes a security_audit_events row or an operation audit record to hide an action."
+    impact: "Loss of accountability for privileged actions."
+    control: "Audit rows are written by the middleware and the operation engine; intent audits record decision (allow/deny) with correlation ids."
+    codeRefs:
+      - cmd/apiserver/internal/middleware/audit.go
+      - cmd/platform-api/internal/store/security_audit.go
+      - database/postgresql/migrations/025_runtime_intent_audit.sql
+    verification: []
+    status: gap
+    residualRisk: "Append-only is a convention, not an enforced property: no WORM storage, no hash chain, no per-row revoke of UPDATE/DELETE for the application role."
+
+  - id: T-012
+    category: denial-of-service
+    title: "Login and anonymous endpoints are flooded"
+    asset: A-availability
+    boundary: TB-1
+    scenario: "An unauthenticated attacker floods /api/v1/auth/login or another public path."
+    impact: "Management API unavailable for every tenant."
+    control: "A per-tenant token-bucket limiter (burst 20) sits in the middleware chain; anonymous requests fall back to RemoteAddr."
+    codeRefs:
+      - cmd/apiserver/internal/middleware/ratelimit.go
+    verification: []
+    status: partial
+    residualRisk: "Behind the ingress every anonymous request shares the proxy address, so the anonymous bucket is both trivially exhausted (self-DoS) and untargeted; there is no per-credential login throttle and no test for either behaviour."
+
+  - id: T-013
+    category: spoofing
+    title: "Credentials travel without TLS"
+    asset: A-credentials
+    boundary: TB-1
+    scenario: "An operator exposes the apiserver directly, or an ingress forwards plain HTTP. Passwords, bearer tokens and the refresh cookie then cross the network in clear text."
+    impact: "Trivial credential capture on the path."
+    control: "None in the apiserver process: it serves plain HTTP and expects TLS termination upstream. The bundle upload path does enforce https."
+    codeRefs:
+      - cmd/apiserver/main.go
+      - cmd/apiserver/internal/handler/iam.go
+    verification: []
+    status: gap
+    residualRisk: "The refresh cookie sets Secure only when the request is TLS or X-Forwarded-Proto is https, and that header is attacker-controlled at TB-1. Nothing in the chart fails an install that has no TLS terminator."
+
+  - id: T-014
+    category: information-disclosure
+    title: "Console executes injected script"
+    asset: A-credentials
+    boundary: TB-2
+    scenario: "Tenant-controlled strings (names, labels, log lines) are rendered into the console without escaping, or a dependency is compromised."
+    impact: "Token theft from the page, actions performed as the victim."
+    control: "Not defined in this repository: the portal image ships the built SPA and no Content-Security-Policy or frame-ancestors header is configured in its manifests."
+    codeRefs:
+      - deploy/charts/hnb/charts/portal/templates/deployment.yaml
+      - deploy/charts/hnb/charts/portal/templates/configmap.yaml
+    verification: []
+    status: gap
+    residualRisk: "Front-end escaping is a code-review property; the access token lives in memory but the refresh cookie is reachable from the same origin, so an XSS becomes a durable session."
+
+  - id: T-015
+    category: tampering
+    title: "Provider manifest rewritten after conformance"
+    asset: A-operation-integrity
+    boundary: TB-3
+    scenario: "A row in provider_manifests is updated through SaveManifest after its conformance report was registered. Actions, capabilities, permissions or the storage driver package change while conformance_level stays production_ready and the evidence reference still names the old report. The planner then pins a manifest identity no test ever covered."
+    impact: "An unqualified provider runs in production under someone else's conformance evidence, including actions it was never certified for."
+    control: "The manifest carries an ed25519 signature over its canonical identity, verified against the same trusted keyring as conformance reports on every resolution. The canonical identity excludes qualification metadata (level, evidence, expiry) so renewals stay bound to the same input, and excludes the signature itself. The planner refuses a resolution whose attestation is absent, unsigned, mismatched, retired, incompatible with the declared Kubernetes ranges or missing a rollout strategy where one is required."
+    codeRefs:
+      - pkg/core/manifest_attestation.go
+      - cmd/platform-api/internal/api/lifecycle_provider.go
+      - cmd/platform-api/internal/engine/manifest_attestation.go
+      - database/postgresql/migrations/119_provider_manifest_attestation.sql
+    verification:
+      - file: cmd/platform-api/internal/engine/manifest_attestation_test.go
+        tests: [TestPlannerRefusesUnsoundManifestAttestations, TestPlannerRefusesAResolverThatSkipsAttestation]
+      - file: cmd/platform-api/internal/api/manifest_trust_test.go
+        tests: [TestLifecycleProviderResolverRequiresManifestAttestation, TestSignedManifestCannotBeRewrittenUnderItsConformanceEvidence]
+      - file: pkg/core/manifest_attestation_test.go
+        tests: [TestManifestSignatureVerifiesOnlyTheExactIdentity, TestManifestExpiryIsCheckedAgainstTheManifestNotTheSignature]
+    status: enforced
+    residualRisk: "Nothing forces a publisher to sign: an unsigned manifest is refused at plan time, which is the intended state but means every existing provider row stops planning until it is re-signed. Signing is an out-of-band operator action with the conformance keyring; no tooling in this repository produces the signature yet, and the keyring is a local file rather than a KMS-backed signer."

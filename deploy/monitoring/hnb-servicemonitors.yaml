@@ -4,11 +4,27 @@ metadata:
   name: hnb-alert-manager
   namespace: hnb-system
   labels:
-    release: kube-prometheus-stack
+    release: hnb-observability
 spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: alert-manager
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: hnb-platform-api
+  namespace: hnb-system
+  labels:
+    release: hnb-observability
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: platform-api
   endpoints:
     - port: http
       path: /metrics

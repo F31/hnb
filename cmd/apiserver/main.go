@@ -28,6 +28,7 @@ import (
 	dbpkg "github.com/F31/hnb/pkg/db"
 	"github.com/F31/hnb/pkg/iam"
 	"github.com/F31/hnb/pkg/messaging"
+	"github.com/F31/hnb/pkg/observability"
 	"github.com/F31/hnb/pkg/tunnel"
 )
 
@@ -36,6 +37,17 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	shutdownTracing, err := observability.Init(context.Background(), observability.ConfigFromEnv())
+	if err != nil {
+		log.Fatalf("tracing: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTracing(ctx); err != nil {
+			log.Printf("tracing shutdown: %v", err)
+		}
+	}()
 	db, err := sql.Open("postgres", cfg.DBDSN)
 	if err != nil {
 		log.Fatalf("db: %v", err)
@@ -242,7 +254,20 @@ func main() {
 	leaderElection := leader.New(nc, js, "apiserver", hostname)
 	go leaderElection.Start(context.Background())
 
-	srv := server.New(cfg.ListenAddr, dbpkg.WithHealth(httpHandler, db, nc.IsConnected))
+	// BFF is the trace entry point. StartServerSpan extracts the W3C
+	// traceparent sent by the Portal (or the canonical X-Trace-Id) so the
+	// downstream platform-api hop can continue the same trace.
+	healthHandler := dbpkg.WithHealth(httpHandler, db, nc.IsConnected)
+	tracedHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r, span := observability.StartServerSpan(r, "apiserver", "http.request")
+		defer span.End()
+		if id := observability.TraceID(r.Context()); id != "" {
+			r.Header.Set("X-Trace-Id", id)
+			w.Header().Set("X-Trace-Id", id)
+		}
+		healthHandler.ServeHTTP(w, r)
+	})
+	srv := server.New(cfg.ListenAddr, tracedHandler)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)

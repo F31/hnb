@@ -1,0 +1,153 @@
+{{- if .Values.crdProjection.enabled }}
+# HnbMaintenancePolicy projection (HARD-006 6.1).
+#
+# Read model of a node maintenance policy fact
+# (`cluster_node_maintenance_policies`): the drain and rolling-upgrade contract
+# for one runtime target, bounded by what the database CHECK constraints allow.
+#
+# Name collision to keep in mind: this is NOT the alert-silencing
+# `maintenance_windows` table from migration 003. That one mutes notifications;
+# this one governs drain behavior. They share a word and nothing else, which is
+# exactly why the CRD keeps the explicit `maxUnavailable` / `drainTimeoutSeconds`
+# / `requirePdbAck` shape instead of a generic `windows` list.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: hnbmaintenancepolicies.platform.hnb.io
+  labels:
+    app.kubernetes.io/name: hnb
+    app.kubernetes.io/component: crd-projection
+    app.kubernetes.io/part-of: hnb-platform
+  annotations:
+    helm.sh/resource-policy: keep
+    hnb.io/contract: projection-read-model
+spec:
+  group: platform.hnb.io
+  scope: Namespaced
+  names:
+    kind: HnbMaintenancePolicy
+    listKind: HnbMaintenancePolicyList
+    plural: hnbmaintenancepolicies
+    singular: hnbmaintenancepolicy
+    shortNames: [hnmp]
+    categories: [hnb, hnb-projection]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Cluster
+          type: string
+          jsonPath: .spec.clusterId
+        - name: Max unavailable
+          type: integer
+          jsonPath: .spec.maxUnavailable
+        - name: Drain timeout
+          type: integer
+          jsonPath: .spec.drainTimeoutSeconds
+        - name: PDB ack
+          type: boolean
+          jsonPath: .spec.requirePdbAck
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              description: Projected maintenance policy facts. Derived, never an instruction.
+              required: [clusterId, tenantId, maxUnavailable, drainTimeoutSeconds, requirePdbAck, provenance]
+              properties:
+                clusterId:
+                  type: string
+                  format: uuid
+                  description: >-
+                    Owning runtime target fact id, and the primary key of the
+                    fact row. One policy per target.
+                  x-kubernetes-validations:
+                    - rule: "self == oldSelf"
+                      message: >-
+                        spec.clusterId is the projection identity and is
+                        immutable; delete and recreate the projection instead
+                tenantId:
+                  type: string
+                  minLength: 1
+                  description: Tenant resolved through the owning runtime target.
+                maxUnavailable:
+                  type: integer
+                  format: int32
+                  enum: [1]
+                  description: >-
+                    The fact table constrains this to exactly 1. A wider value
+                    is a schema change in PostgreSQL first, not a CRD edit.
+                drainTimeoutSeconds:
+                  type: integer
+                  format: int32
+                  minimum: 60
+                  maximum: 86400
+                requirePdbAck:
+                  type: boolean
+                  description: >-
+                    When true, a drain that would violate a PodDisruptionBudget
+                    must fail closed instead of proceeding.
+                provenance:
+                  type: object
+                  required: [controller, factTable, factId, projectionVersion, digest, projectedAt]
+                  properties:
+                    controller:
+                      type: string
+                      pattern: "^[a-z][a-z0-9-]{1,62}$"
+                    factTable:
+                      type: string
+                      enum: [cluster_node_maintenance_policies]
+                    factId:
+                      type: string
+                      format: uuid
+                      x-kubernetes-validations:
+                        - rule: "self == oldSelf"
+                          message: >-
+                            provenance.factId is the projection identity and is
+                            immutable; delete and recreate the projection instead
+                    projectionVersion:
+                      type: integer
+                      format: int64
+                      minimum: 0
+                    digest:
+                      type: string
+                      pattern: "^sha256:[0-9a-f]{64}$"
+                    projectedAt:
+                      type: string
+                      format: date-time
+            status:
+              type: object
+              description: Written by the projection controller only.
+              properties:
+                projection:
+                  type: object
+                  properties:
+                    version:
+                      type: integer
+                      format: int64
+                      minimum: 0
+                    digest:
+                      type: string
+                      pattern: "^sha256:[0-9a-f]{64}$"
+                    projectedAt:
+                      type: string
+                      format: date-time
+                drift:
+                  type: object
+                  properties:
+                    detected:
+                      type: boolean
+                    reason:
+                      type: string
+                    firstDetectedAt:
+                      type: string
+                      format: date-time
+{{- end }}

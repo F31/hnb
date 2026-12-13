@@ -2,12 +2,14 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -42,6 +44,32 @@ func NewPropagator(kubeconfig string) (*Propagator, error) {
 	}
 
 	return &Propagator{dynClient: dynClient, kubeClient: kubeClient}, nil
+}
+
+// ServedResources returns the API resource lists the fleet backend serves. It
+// exists so the compatibility preflight can check the declared contract against
+// the real backend instead of trusting configuration.
+//
+// A partial discovery failure (one aggregated API group down) is not fatal on
+// its own: the required APIs are still checked against whatever was
+// discoverable, and the failed groups are logged. Treating any discovery error
+// as fatal would let an unrelated aggregated API blip crash-loop the fleet
+// provider; treating it as success would hide a missing required API. This
+// keeps the second guarantee without the first failure mode.
+func (p *Propagator) ServedResources() ([]*metav1.APIResourceList, error) {
+	if p.kubeClient == nil {
+		return nil, fmt.Errorf("kube client is not configured")
+	}
+	_, lists, err := p.kubeClient.Discovery().ServerGroupsAndResources()
+	if err != nil {
+		var groupErr *discovery.ErrGroupDiscoveryFailed
+		if errors.As(err, &groupErr) && len(lists) > 0 {
+			klog.Warningf("partial API discovery; groups that failed: %v", groupErr.Groups)
+			return lists, nil
+		}
+		return nil, err
+	}
+	return lists, nil
 }
 
 func (p *Propagator) ApplyPropagationPolicy(ctx context.Context, name, namespace string, clusterLabels map[string]string, placement string) error {

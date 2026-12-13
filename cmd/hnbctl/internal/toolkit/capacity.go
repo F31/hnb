@@ -247,7 +247,7 @@ func BuildCapacityReportWithOptions(profile Profile, manifest []byte, nodes []Ca
 		r.HeadroomPercent = 10
 	}
 	switch profile {
-	case ProfileMinimal, ProfileLiteHA, ProfileStandardHA, ProfileEnterprise:
+	case ProfileNano, ProfileMinimal, ProfileLiteHA, ProfileStandardHA, ProfileEnterprise:
 	default:
 		return r, fmt.Errorf("unknown deployment profile")
 	}

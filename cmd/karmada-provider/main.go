@@ -18,6 +18,7 @@ import (
 	natslib "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/F31/hnb/cmd/karmada-provider/internal/fleetcompat"
 	"github.com/F31/hnb/cmd/karmada-provider/internal/provider"
 	"github.com/F31/hnb/pkg/providerruntime"
 )
@@ -55,6 +56,13 @@ func loadConfig() *Config {
 		MemberStatusSubject:  getEnv("KARMADA_MEMBER_STATUS_SUBJECT", defaultMemberStatusSubject),
 		MemberStatusInterval: getDurationEnv("KARMADA_MEMBER_STATUS_INTERVAL", defaultMemberStatusInterval),
 	}
+}
+
+// fleetBackend reads the declared backend selector. Defaulting to karmada keeps
+// existing installs working; anything not in the compatibility contract is
+// rejected by fleetcompat with a stable reason code.
+func fleetBackend() fleetcompat.Backend {
+	return fleetcompat.Backend(strings.ToLower(strings.TrimSpace(getEnv("FLEET_BACKEND", string(fleetcompat.BackendKarmada)))))
 }
 
 func firstEnv(keys ...string) string {
@@ -131,6 +139,19 @@ func main() {
 	prop, err := provider.NewPropagator(cfg.Kubeconfig)
 	if err != nil {
 		log.Fatalf("propagator: %v", err)
+	}
+
+	// Fail closed before consuming a single message. An adapter pointed at an
+	// incompatible fleet backend must not half-work: a rejected PropagationPolicy
+	// after a successful Operation submit is a silent split brain.
+	report, err := fleetcompat.VerifyWith(fleetBackend(), prop.ServedResources)
+	if err != nil {
+		log.Fatalf("fleet backend preflight: %v", err)
+	}
+	log.Printf("fleet backend %s verified (%s); served=%v", report.Backend, report.State, report.Served)
+	if len(report.UntestedServed) > 0 {
+		log.Printf("fleet backend %s also serves untested api versions %v; upgrade the adapter before relying on them",
+			report.Backend, report.UntestedServed)
 	}
 
 	js, err := jetstream.New(nc)

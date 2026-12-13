@@ -1,0 +1,94 @@
+{{- if .Values.rbac.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Chart.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+---
+# Namespaced and projection-only. This controller describes the platform; it must
+# not be able to change it. No verb here can create a Pod, read a Secret or touch
+# a workload, so a misbehaving projection can never become an execution path.
+#
+# The verb list is what the code actually calls: `get`+`list` for the reconcile
+# read, `patch` for server-side apply (which creates on first apply; a separate
+# `create` verb is not needed and would add a plain POST path nobody uses), and
+# `delete` for pruning. `watch` is deliberately absent: watching a projection
+# would make this controller a subscriber to CRD state, which is the first half of
+# turning the CRD into an input channel. HARD-006 6.7 asserts the absence.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Chart.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+rules:
+  - apiGroups: ["platform.hnb.io"]
+    resources:
+      - runtimetargets
+      - hnboperations
+      - hnbreleases
+      - hnbbackuppolicies
+      - hnbmaintenancepolicies
+    verbs: ["get", "list", "patch", "delete"]
+  - apiGroups: ["platform.hnb.io"]
+    resources:
+      - runtimetargets/status
+      - hnboperations/status
+      - hnbreleases/status
+      - hnbbackuppolicies/status
+      - hnbmaintenancepolicies/status
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Chart.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Chart.Name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Chart.Name }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- if and .Values.rbac.create (eq (.Values.gitops.flavor | default "none") "argocd") (.Values.gitops.rbac.clusterRole | default false) }}
+---
+# Read-only, cluster-scoped, and only when asked for: Argo CD keeps its
+# Applications in its own namespace, which a namespaced Role cannot reach. The
+# grant is get/list on one resource so the platform can observe what the delivery
+# controller points at; it carries no write verb.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Chart.Name }}-gitops-read
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Chart.Name }}-gitops-read
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Chart.Name }}-gitops-read
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Chart.Name }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

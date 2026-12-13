@@ -231,7 +231,7 @@ func (l *ReleaseLock) Validate() []string {
 // knownProfileName reports whether a name is one of the certified profiles.
 func knownProfileName(name string) bool {
 	switch Profile(name) {
-	case ProfileMinimal, ProfileLiteHA, ProfileFused3, ProfileManagementFleet, ProfileStandardHA, ProfileEnterprise:
+	case ProfileNano, ProfileMinimal, ProfileLiteHA, ProfileFused3, ProfileManagementFleet, ProfileStandardHA, ProfileEnterprise:
 		return true
 	default:
 		return false

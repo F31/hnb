@@ -49,6 +49,7 @@ spec:
           image: {{ include "hnb.image" . }}
           imagePullPolicy: {{ include "hnb.imagePullPolicy" . }}
           env:
+            {{ include "hnb.otelEnv" (dict "root" $ "service" "kubernetes-provider") | nindent 12 }}
             - name: LISTEN_ADDRESS
               value: {{ .Values.listenAddress | quote }}
             - name: ALLOWED_NAMESPACES

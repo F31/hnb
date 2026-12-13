@@ -50,6 +50,7 @@ type ExecutionContext struct {
 	IdempotencyKey          string         `json:"idempotency_key"`
 	ExecutionAttemptID      string         `json:"execution_attempt_id"`
 	FencingGeneration       int64          `json:"-"`
+	TraceID                 string         `json:"-"`
 	NodeGroupAffinity       []string       `json:"node_group_affinity,omitempty"`
 	TargetClusterIDs        []string       `json:"target_cluster_ids,omitempty"`
 }
@@ -61,6 +62,7 @@ type StepResult struct {
 	Outputs      map[string]any `json:"outputs"`
 	Checkpoint   string         `json:"checkpoint"`
 	ErrorMessage string         `json:"error_message,omitempty"`
+	TraceID      string         `json:"-"`
 	StartedAt    time.Time      `json:"started_at"`
 	CompletedAt  time.Time      `json:"completed_at"`
 }

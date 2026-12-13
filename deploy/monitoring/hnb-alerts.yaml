@@ -65,3 +65,27 @@ groups:
         annotations:
           summary: PVC {{ $labels.persistentvolumeclaim }} in {{ $labels.namespace }} is below 15% free
           runbook_url: /runbooks/ops-alert-rules
+      - alert: HNBConformanceExpired
+        expr: hnb_conformance_state{state="expired"} == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Provider {{ $labels.provider_id }} conformance qualification has expired
+          runbook_url: /runbooks/production-lifecycle
+      - alert: HNBConformanceRenewalDue
+        expr: hnb_conformance_state{state="renewal_due"} == 1
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: Provider {{ $labels.provider_id }} conformance expires inside the renewal window
+          runbook_url: /runbooks/production-lifecycle
+      - alert: HNBConformanceIdentityDrift
+        expr: hnb_conformance_state{state="drift"} == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Provider {{ $labels.provider_id }} conformance report no longer matches its manifest identity
+          runbook_url: /runbooks/production-lifecycle

@@ -45,7 +45,7 @@ func TestLifecycleProviderResolverFailsClosed(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			st := newFakeStore()
 			test.mutate(st)
-			resolver := lifecycleProviderResolver{store: st, now: func() time.Time { return time.Date(2026, 8, 2, 0, 0, 0, 0, time.UTC) }}
+			resolver := lifecycleProviderResolver{store: st, keys: testManifestKeys, now: func() time.Time { return time.Date(2026, 8, 2, 0, 0, 0, 0, time.UTC) }}
 			_, err := resolver.ResolveLifecycleProvider(context.Background(), kubernetesImportDecision())
 			if code, ok := engine.CompatibilityErrorCode(err); !ok || code != test.wantCode {
 				t.Fatalf("code=%q err=%v", code, err)
@@ -55,7 +55,7 @@ func TestLifecycleProviderResolverFailsClosed(t *testing.T) {
 }
 
 func TestLifecycleProviderResolverPinsEligibleManifest(t *testing.T) {
-	resolver := lifecycleProviderResolver{store: newFakeStore(), now: func() time.Time { return time.Date(2026, 8, 2, 0, 0, 0, 0, time.UTC) }}
+	resolver := lifecycleProviderResolver{store: newFakeStore(), keys: testManifestKeys, now: func() time.Time { return time.Date(2026, 8, 2, 0, 0, 0, 0, time.UTC) }}
 	provider, err := resolver.ResolveLifecycleProvider(context.Background(), kubernetesImportDecision())
 	if err != nil {
 		t.Fatal(err)
@@ -130,10 +130,12 @@ func TestAmbiguousProviderRegistrationFailsClosed(t *testing.T) {
 func eligibleStorageDriverManifest(now time.Time) *store.ProviderManifest {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	expires := now.Add(24 * time.Hour)
-	return &store.ProviderManifest{ProviderID: "storage.example/driver", Name: "driver", Version: "1.0.0", ProtocolVersion: "2.0.0",
-		Actions: []string{"storage.driver.install", "storage.driver.upgrade", "storage.driver.uninstall"}, Compatibility: map[string]any{"licensed": true, "healthy": true},
+	manifest := &store.ProviderManifest{ProviderID: "storage.example/driver", Name: "driver", Version: "1.0.0", ProtocolVersion: "2.0.0",
+		Actions: []string{"storage.driver.install", "storage.driver.upgrade", "storage.driver.uninstall"}, Compatibility: core.ManifestCompatibility{Licensed: true, Healthy: true},
 		ConformanceLevel: "production_ready", ConformanceExpiresAt: &expires, ConformanceEvidence: []store.ConformanceEvidence{{TestName: "storage.driver.install", Category: "storage-driver-lifecycle", Passed: true, EvidenceRef: "evidence://install"}, {TestName: "storage.driver.upgrade", Category: "storage-driver-lifecycle", Passed: true, EvidenceRef: "evidence://upgrade"}, {TestName: "storage.driver.uninstall", Category: "storage-driver-lifecycle", Passed: true, EvidenceRef: "evidence://uninstall"}},
 		StorageDriverPackage: &core.StorageDriverPackage{SchemaVersion: "1.0.0", PackageID: "storage.example/driver", PackageVersion: "1.0.0", Provisioners: []string{"example.csi.io"}, Compatibility: core.StorageDriverCompatibility{KubernetesVersions: []core.VersionRange{{MinInclusive: "1.30.0", MaxExclusive: "1.34.0"}}, UpgradeFromVersions: []string{"0.9.0"}, RollbackToVersions: []string{"0.9.0"}}, Capabilities: core.StorageDriverCapabilities{VolumeModes: []string{"Block"}, AccessModes: []string{"ReadWriteOnce"}, Topology: "Supported", CapacityTracking: []string{"CSIStorageCapacity"}, Expansion: "Supported", Clone: "Unsupported", Snapshot: "Supported", Ephemeral: "Unsupported", Health: "Supported"}, PackageDigest: digest, Signature: core.PackageSignature{Format: "Cosign", KeyID: "key", SignedDigest: digest, EvidenceRef: "oci://signature"}, ConformanceEvidence: []core.StorageConformanceEvidence{{PackageVersion: "1.0.0", KubernetesVersion: "1.32.0", SuiteVersion: "1.0.0", PassedAt: now.Add(-time.Hour), ExpiresAt: expires, EvidenceRef: "oci://evidence", EvidenceDigest: "sha256:" + strings.Repeat("b", 64)}}}}
+	signFixtureManifest(manifest)
+	return manifest
 }
 
 func TestStorageDriverProviderFailsClosed(t *testing.T) {
@@ -145,10 +147,10 @@ func TestStorageDriverProviderFailsClosed(t *testing.T) {
 	}{
 		{"unknown package", func(st *fakeStore, req *engine.StorageDriverRequest) { delete(st.manifests, req.PackageID) }},
 		{"unlicensed", func(st *fakeStore, req *engine.StorageDriverRequest) {
-			st.manifests[req.PackageID].Compatibility["licensed"] = false
+			st.manifests[req.PackageID].Compatibility.Licensed = false
 		}},
 		{"unhealthy", func(st *fakeStore, req *engine.StorageDriverRequest) {
-			st.manifests[req.PackageID].Compatibility["healthy"] = false
+			st.manifests[req.PackageID].Compatibility.Healthy = false
 		}},
 		{"incompatible Kubernetes", func(_ *fakeStore, req *engine.StorageDriverRequest) { req.KubernetesVersion = "1.35.0" }},
 		{"undeclared upgrade", func(_ *fakeStore, req *engine.StorageDriverRequest) { req.CurrentVersion = "0.8.0" }},
@@ -161,7 +163,7 @@ func TestStorageDriverProviderFailsClosed(t *testing.T) {
 			st := newFakeStore()
 			st.manifests[localRequest.PackageID] = eligibleStorageDriverManifest(now)
 			test.mutate(st, &localRequest)
-			_, err := (lifecycleProviderResolver{store: st, now: func() time.Time { return now }}).ResolveStorageDriverProvider(context.Background(), localRequest)
+			_, err := (lifecycleProviderResolver{store: st, keys: testManifestKeys, now: func() time.Time { return now }}).ResolveStorageDriverProvider(context.Background(), localRequest)
 			if err == nil {
 				t.Fatal("ineligible package was resolved")
 			}
@@ -173,7 +175,7 @@ func TestStorageDriverProviderPinsManifestAuthority(t *testing.T) {
 	now := time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)
 	st := newFakeStore()
 	st.manifests["storage.example/driver"] = eligibleStorageDriverManifest(now)
-	resolved, err := (lifecycleProviderResolver{store: st, now: func() time.Time { return now }}).ResolveStorageDriverProvider(context.Background(), engine.StorageDriverRequest{Action: "upgrade", PackageID: "storage.example/driver", PackageVersion: "1.0.0", CurrentVersion: "0.9.0", KubernetesVersion: "1.32.0"})
+	resolved, err := (lifecycleProviderResolver{store: st, keys: testManifestKeys, now: func() time.Time { return now }}).ResolveStorageDriverProvider(context.Background(), engine.StorageDriverRequest{Action: "upgrade", PackageID: "storage.example/driver", PackageVersion: "1.0.0", CurrentVersion: "0.9.0", KubernetesVersion: "1.32.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,9 +188,10 @@ func TestRetainedVolumeProviderRequiresExactCurrentConformanceEvidence(t *testin
 	now := time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)
 	expires := now.Add(time.Hour)
 	manifest := &store.ProviderManifest{ProviderID: "storage.example/sanitizer", Version: "1.0.0", ProtocolVersion: "2.0.0", Actions: []string{"storage.retained-volume.sanitize"}, ConformanceLevel: "production_ready", ConformanceExpiresAt: &expires, ConformanceEvidence: []store.ConformanceEvidence{{Category: "storage-retained-volume", TestName: "storage.retained-volume.sanitize", Passed: true, EvidenceRef: "evidence://sanitize-v1"}}}
+	signFixtureManifest(manifest)
 	st := newFakeStore()
 	st.manifests[manifest.ProviderID] = manifest
-	resolver := lifecycleProviderResolver{store: st, now: func() time.Time { return now }}
+	resolver := lifecycleProviderResolver{store: st, keys: testManifestKeys, now: func() time.Time { return now }}
 	resolved, err := resolver.ResolveRetainedVolumeProvider(context.Background(), engine.RetainedVolumeProviderRequest{Action: "sanitize", ProviderID: manifest.ProviderID})
 	if err != nil || resolved.EvidenceRef == "" || resolved.ProviderDigest == "" {
 		t.Fatalf("resolved=%+v err=%v", resolved, err)

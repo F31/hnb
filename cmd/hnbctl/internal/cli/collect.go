@@ -32,7 +32,7 @@ func runCollect(_ context.Context, env *Env, args []string) Result {
 	fs.StringVar(&consoleURL, "console-url", "", "console API HTTPS origin for tenant diagnostics facts")
 	fs.StringVar(&consoleTokenFile, "console-token-file", "", "private file holding the console bearer token")
 	fs.DurationVar(&consoleTimeout, "console-timeout", 10*time.Second, "console diagnostics request timeout")
-	fs.DurationVar(&retention, "retention", 30*24*time.Hour, "bundle retention before expiry (max 90d)")
+	fs.DurationVar(&retention, "retention", toolkit.DefaultBundleRetention, "bundle retention before expiry (max 90d)")
 	fs.StringVar(&uploadURL, "upload-url", "", "HTTPS pre-signed URL for bundle transfer")
 	if err := fs.Parse(args); err != nil {
 		return fail(ReasonInvalidConfig, err.Error())
@@ -49,8 +49,8 @@ func runCollect(_ context.Context, env *Env, args []string) Result {
 	if (consoleURL == "") != (consoleTokenFile == "") {
 		return fail(ReasonInvalidConfig, "--console-url and --console-token-file must be supplied together")
 	}
-	if retention <= 0 || retention > 90*24*time.Hour {
-		return fail(ReasonInvalidConfig, "--retention must be between 1ns and 90d")
+	if retention <= 0 || retention > toolkit.MaxBundleRetention {
+		return fail(ReasonInvalidConfig, "retention must be between 1ns and 90d")
 	}
 	if uploadURL != "" {
 		parsed, err := url.Parse(uploadURL)
@@ -142,6 +142,30 @@ func runCollect(_ context.Context, env *Env, args []string) Result {
 
 }
 
+// httpsOnlyClient keeps a caller-supplied transport (tests inject a TLS trust
+// store) while forcing HTTPS on every hop. Following a redirect to plain HTTP
+// would put the archive, or the console bearer token, on the wire in clear text,
+// and the initial URL check cannot see that.
+func httpsOnlyClient(base *http.Client, timeout time.Duration) *http.Client {
+	client := &http.Client{Timeout: timeout}
+	if base != nil {
+		client.Transport = base.Transport
+		if base.Timeout > 0 {
+			client.Timeout = base.Timeout
+		}
+	}
+	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		if request.URL.Scheme != "https" {
+			return fmt.Errorf("refusing to follow a redirect to a non-HTTPS endpoint")
+		}
+		if len(via) >= 5 {
+			return fmt.Errorf("too many diagnostics redirects")
+		}
+		return nil
+	}
+	return client
+}
+
 func uploadBundle(endpoint, archive, digest string, retainUntil time.Time) error {
 	data, err := os.ReadFile(archive)
 	if err != nil {
@@ -154,13 +178,10 @@ func uploadBundle(endpoint, archive, digest string, retainUntil time.Time) error
 	request.Header.Set("Content-Type", "application/gzip")
 	request.Header.Set("X-HNB-Bundle-Digest", digest)
 	request.Header.Set("X-HNB-Retain-Until", retainUntil.UTC().Format(time.RFC3339))
-	client := &http.Client{Timeout: 30 * time.Second}
-	if platformClientOverride != nil {
-		client = platformClientOverride
-	}
+	client := httpsOnlyClient(platformClientOverride, 30*time.Second)
 	response, err := client.Do(request)
 	if err != nil {
-		return fmt.Errorf("diagnostics upload failed")
+		return fmt.Errorf("diagnostics upload failed: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
@@ -181,10 +202,7 @@ func fetchDiagnosticsFacts(baseURL, tokenFile string, timeout time.Duration) (js
 	if err != nil || strings.TrimSpace(string(token)) == "" {
 		return nil, fmt.Errorf("console token file is unavailable")
 	}
-	client := &http.Client{Timeout: timeout}
-	if platformClientOverride != nil {
-		client = platformClientOverride
-	}
+	client := httpsOnlyClient(platformClientOverride, timeout)
 	request, err := http.NewRequest(http.MethodGet, strings.TrimSuffix(baseURL, "/")+"/api/v1/diagnostics/summary", nil)
 	if err != nil {
 		return nil, fmt.Errorf("console diagnostics request is invalid")
@@ -193,7 +211,7 @@ func fetchDiagnosticsFacts(baseURL, tokenFile string, timeout time.Duration) (js
 	request.Header.Set("Accept", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("console diagnostics request failed")
+		return nil, fmt.Errorf("console diagnostics request failed: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {

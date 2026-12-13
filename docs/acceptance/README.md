@@ -7,6 +7,48 @@
 [`统一底座与四档组装契约`](../deployment/profile-composition-contract.md)、
 [`阶段计划/预算/证据校验`](product-readiness-manifests.md)。这些建设记录不提升既有认证。
 
+2026-12-13 新增：[`生产就绪门禁：重算与归档`](production-readiness.md)
+（`hnb.production-readiness/v1` 登记 12 个 HARD-00x P0 gate；`scripts/validate_production_readiness.py`
+从威胁模型/feature flags/SLO/capacity template/fleet evidence/runbooks 反推每 gate 状态，
+双向防漂移，只用 production 级、functionalTest=false、报告摘要匹配、scope 完整的证据认证；
+认证矩阵为所有 gate scope 的交集，未覆盖的 os/arch/k8s/CNI/backing 组合保持 blocked；
+只有 productionAuthorized=true 且全部 promotion claim 认证才允许归档。当前
+`productionAuthorized=false`、archive blocked、12 gate 全部 blocked/partial，无虚构认证）。
+
+2026-12-13 新增：[`生产就绪报告模板`](production-readiness-report-template.md)
+（HARD-001 的 gate→evidence→rollback 映射骨架；每个 P0 门禁一行，evidence 必须是真实报告+sha256，
+functionalTest/缺证据/过期都保持 blocked；promotion claim 只在全门禁认证且命中所有 scope 交集时认证。
+`pkg/core/readiness` 是机器可读判定，hnbctl install/upgrade 与 `GET /api/v1/production-readiness`
+共用它，`scripts/validate_readiness_wiring.py` 绑定调用点与 register 防漂移。当前仍为模板，不是授权）。
+
+2026-12-13 新增：HARD-004 安全证据防回退门禁（`scripts/validate_security_hardening.py`，fail-closed 静态门禁）。
+锁定 4.7 会话轮换（半生命周期轮换/永久停止/ForceReenroll）+ 撤销（`TunnelServer.Revoke`
+精确匹配 tenant+cluster、`CloseRevoked`、DELETE agent-session 路由、signing-key overlap window）
+与具名测试；4.8 [`安全审计证据/威胁模型评审清单`](../security/security-audit-evidence.yaml)
+（`hnb.security-audit-evidence/v1`，绑 `security_audit_events` 真实字段 + 不可变触发器 +
+15 条 threat 的 7 enforced/5 partial/3 gap 分布；approver 恒 null、无外部审计/渗透测试）。
+这是静态绑定，不是真实轮换演练或外部安全审计；gap/partial 威胁仍是未闭合风险。
+
+2026-12-13 新增：HARD-002 HA 防回退门禁（`scripts/validate_ha_hardening.py`，fail-closed 静态门禁）。
+锁定 2.1 六组件 PDB、2.2 topology spread + priority class、2.3 lite-ha 三副本
+Alertmanager + 通知幂等去重断言、2.4 无 host-cluster 静态 token（改 enrollment/renewable
+session）、2.5 [`单点清单`](ha-single-point-inventory.yaml)（`hnb.ha-single-points/v1`，
+每个 gateRef/componentRef 绑真源、evidence 只有 not-drilled/functional-drill/blocked）。
+这是防回退静态证明，不是真实 HA3N 故障演练；生产授权仍为 false。
+
+2026-12-13 新增：HARD-012 运行时回退验证（`scripts/validate_runtime_fallback.py`，fail-closed 静态门禁）。
+12.2：静态证明 projection 是只读模型——所有非测试源码无 PG 写 SQL/Exec/命令创建，
+无执行二进制把 `platform.hnb.io` 当命令来源，`crdProjection.enabled=false` 只掉 CRD 不掉负载；
+12.3：四种 stale outcome 在 HTTP 层被覆盖、deny→409/0 operations、audit 行在 403 之前写入
+（两处 call site 顺序被锁定）。这是静态验证，不是真实集群演练；生产授权仍为 false。
+
+2026-12-12 新增：[`HARD-009 management fleet / Nano-Edge evidence register`](management-fleet-nano-evidence.md)
+（`hnb.profile-evidence/v1` 登记 ManagementFleet 7 条、Nano 5 条运行时断言；`scripts/fleet_evidence.py`
+只接受 production 级、已批准、release 固定、带 sha256 artifact 与真实报告记录，且断言必须由
+`live-drill`/`live-scan`/`measured`/`upstream-run` 证明，render/unit 与模板报告被拒；register 声明的状态
+跑在 hnbctl `CurrentEvidence` 之前即报 `GATE_DRIFT` 并保持 blocked。当前两个 profile 均 `blocked`，
+真实管理集群安装、fleet failover、活集群目标侧扫描、edge 离线演练与真实 Karmada 上游都未执行）。
+
 2026-11-27 新增：[`Console information architecture`](../deployment/console-information-architecture.md)
 （五组一级菜单、部署拓扑/运维中心/平台管理迁移、旧路由保留；DB migration 113 + deployment topology page tests）。
 

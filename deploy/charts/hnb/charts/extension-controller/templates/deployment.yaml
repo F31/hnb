@@ -44,6 +44,7 @@ spec:
           image: {{ include "hnb.image" . }}
           imagePullPolicy: {{ include "hnb.imagePullPolicy" . }}
           env:
+            {{ include "hnb.otelEnv" (dict "root" $ "service" "extension-controller") | nindent 12 }}
             - name: NATS_URL
               value: {{ .Values.nats.url | default $.Values.global.nats.url }}
             - name: NATS_TLS_CERT_FILE

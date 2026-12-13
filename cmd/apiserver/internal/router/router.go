@@ -85,6 +85,7 @@ func NewWithCapabilities(db *sql.DB, ts *tunnel.TunnelServer, authMW *middleware
 	drainPreflightH := handler.NewNodeDrainPreflightHandler(db, ts)
 	backupH := handler.NewBackupInventoryHandler(db)
 	fleetSummaryH := handler.NewFleetSummaryHandler(db, ts)
+	fleetTargetsH := handler.NewFleetTargetsHandler(db)
 	alertCenterH := handler.NewAlertCenterHandler(alert.NewAlertDBStore(db))
 	storageDesiredH.ConfigureOperations(platformAPIURL, delegationSigner)
 	marketURL := ""
@@ -178,6 +179,7 @@ func NewWithCapabilities(db *sql.DB, ts *tunnel.TunnelServer, authMW *middleware
 		"resources.clusters.networkProviders.upsert":          writeGate(networkProviderH.Upsert),
 		"resources.clusters.networkProviders.delete":          writeGate(networkProviderH.Delete),
 		"fleet.summary":                                       readGate(fleetSummaryH.Summary),
+		"fleet.targets":                                       readGate(fleetTargetsH.List),
 		"resources.clusters.dictionary":                       readGate(resourceClusterH.StatusDictionary),
 		"resources.clusters.versions":                         readGate(resourceClusterH.KubernetesVersionDictionary),
 		"resources.clusters.updateDescription":                writeGate(resourceClusterH.UpdateClusterDescription),
@@ -362,7 +364,7 @@ func NewWithCapabilities(db *sql.DB, ts *tunnel.TunnelServer, authMW *middleware
 	coreMux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/users", coreHandlers["tenant-users.list"])
 	coreMux.HandleFunc("GET /api/v1/resources/clusters", coreHandlers["resources.clusters.list"])
 	coreMux.HandleFunc("GET /api/v1/fleet/summary", coreHandlers["fleet.summary"])
-	coreMux.HandleFunc("GET /api/v1/fleet/summary", coreHandlers["fleet.summary"])
+	coreMux.HandleFunc("GET /api/v1/fleet/targets", coreHandlers["fleet.targets"])
 	coreMux.HandleFunc("GET /api/v1/resources/clusters/{id}", coreHandlers["resources.clusters.get"])
 	coreMux.HandleFunc("GET /api/v1/resources/clusters/{id}/nodes", coreHandlers["resources.clusters.nodes"])
 	coreMux.HandleFunc("GET /api/v1/resources/clusters/{id}/plugins", coreHandlers["resources.clusters.plugins"])
@@ -395,7 +397,6 @@ func NewWithCapabilities(db *sql.DB, ts *tunnel.TunnelServer, authMW *middleware
 	coreMux.HandleFunc("GET /api/v1/resources/clusters/{id}/monitoring/summary", coreHandlers["resources.clusters.monitoring.summary"])
 	coreMux.HandleFunc("GET /api/v1/resources/clusters/{id}/monitoring/metrics", coreHandlers["resources.clusters.monitoring.metrics"])
 	coreMux.HandleFunc("GET /api/v1/observability/slo", coreHandlers["observability.slo"])
-	coreMux.HandleFunc("GET /api/v1/diagnostics/summary", coreHandlers["observability.diagnostics"])
 	coreMux.HandleFunc("GET /api/v1/diagnostics/summary", coreHandlers["observability.diagnostics"])
 	coreMux.HandleFunc("PATCH /api/v1/resources/clusters/{id}/description", coreHandlers["resources.clusters.updateDescription"])
 	coreMux.HandleFunc("POST /api/v1/resources/clusters/{id}/kubeconfig:download", coreHandlers["resources.clusters.downloadKubeconfig"])
@@ -471,9 +472,6 @@ func NewWithCapabilities(db *sql.DB, ts *tunnel.TunnelServer, authMW *middleware
 	coreMux.HandleFunc("GET /api/v1/alerts", coreHandlers["alerts.list"])
 	coreMux.HandleFunc("GET /api/v1/alerts/{id}", coreHandlers["alerts.get"])
 	coreMux.HandleFunc("POST /api/v1/alerts/{id}:acknowledge", coreHandlers["alerts.acknowledge"])
-	coreMux.HandleFunc("POST /api/v1/alerts/{id}:claim", coreHandlers["alerts.claim"])
-	coreMux.HandleFunc("POST /api/v1/alerts/{id}:silence", coreHandlers["alerts.silence"])
-	coreMux.HandleFunc("GET /api/v1/alerts/{id}/deliveries", coreHandlers["alerts.deliveries"])
 	coreMux.HandleFunc("POST /api/v1/alerts/{id}:claim", coreHandlers["alerts.claim"])
 	coreMux.HandleFunc("POST /api/v1/alerts/{id}:silence", coreHandlers["alerts.silence"])
 	coreMux.HandleFunc("GET /api/v1/alerts/{id}/deliveries", coreHandlers["alerts.deliveries"])

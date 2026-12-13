@@ -26,11 +26,55 @@ type ProviderManifest struct {
 	Permissions          map[string]any        `json:"permissions"`
 	ResourceRequirements map[string]any        `json:"resource_requirements"`
 	Dependencies         []ProviderDependency  `json:"dependencies"`
-	Compatibility        map[string]any        `json:"compatibility"`
+	Compatibility        ManifestCompatibility `json:"compatibility"`
+	Rollout              ManifestRollout       `json:"rollout"`
+	Signature            ManifestSignature     `json:"signature"`
+	// ExpiresAt retires the manifest version itself. It is independent of
+	// ConformanceExpiresAt: conformance can be current while the version it
+	// qualifies has already been retired.
+	ExpiresAt            *time.Time            `json:"expires_at,omitempty"`
 	ConformanceLevel     ConformanceLevel      `json:"conformance_level"`
 	ConformanceEvidence  []ConformanceEvidence `json:"conformance_evidence"`
 	ConformanceExpiresAt *time.Time            `json:"conformance_expires_at,omitempty"`
 	StorageDriverPackage *StorageDriverPackage `json:"storage_driver_package,omitempty"`
+}
+
+// ManifestCompatibility declares what a manifest version is allowed to run
+// against. It replaces an untyped map whose `licensed`/`healthy`/`artifactDigest`
+// keys were read by string lookup: a missing key and a false value were
+// indistinguishable once the row had been round-tripped through JSONB.
+type ManifestCompatibility struct {
+	ArtifactDigest     string         `json:"artifactDigest,omitempty"`
+	Licensed           bool           `json:"licensed,omitempty"`
+	Healthy            bool           `json:"healthy,omitempty"`
+	CoreVersions       []VersionRange `json:"coreVersions,omitempty"`
+	KubernetesVersions []VersionRange `json:"kubernetesVersions,omitempty"`
+	UpgradeFrom        []string       `json:"upgradeFromVersions,omitempty"`
+	RollbackTo         []string       `json:"rollbackToVersions,omitempty"`
+}
+
+// ManifestRollout is the provider-declared change strategy. An empty strategy
+// is not "immediate" by default: it is undeclared, and planning refuses it.
+type ManifestRollout struct {
+	Strategy                string `json:"strategy"`
+	BatchSize               int    `json:"batchSize,omitempty"`
+	DwellSeconds            int    `json:"dwellSeconds,omitempty"`
+	MaxUnavailable          int    `json:"maxUnavailable,omitempty"`
+	AbortOnConformanceDrift bool   `json:"abortOnConformanceDrift,omitempty"`
+}
+
+const (
+	ManifestSignatureEd25519 = "ed25519"
+)
+
+// ManifestSignature binds the manifest identity to a trusted signer. It is
+// excluded from the identity digest because a signature cannot sign itself.
+type ManifestSignature struct {
+	Format       string `json:"format"`
+	KeyID        string `json:"keyId,omitempty"`
+	SignedDigest string `json:"signedDigest,omitempty"`
+	Value        string `json:"signature,omitempty"`
+	EvidenceRef  string `json:"evidenceRef,omitempty"`
 }
 
 type ProviderDependency struct {
@@ -140,6 +184,25 @@ func (m *ProviderManifest) Validate() error {
 		case ConformanceNone, ConformanceBasic, ConformanceProductionReady:
 		default:
 			return fmt.Errorf("invalid conformance_level: %s", m.ConformanceLevel)
+		}
+	}
+	// Declared rollout and compatibility blocks are checked here; an undeclared
+	// block stays a draft that a planner will refuse, rather than an authoring
+	// error.
+	if m.Rollout.Strategy != "" {
+		if err := m.Rollout.Validate(); err != nil {
+			return fmt.Errorf("rollout: %w", err)
+		}
+	}
+	for name, ranges := range map[string][]VersionRange{
+		"compatibility.coreVersions":       m.Compatibility.CoreVersions,
+		"compatibility.kubernetesVersions": m.Compatibility.KubernetesVersions,
+	} {
+		for _, versionRange := range ranges {
+			if !semverPattern.MatchString(versionRange.MinInclusive) || !semverPattern.MatchString(versionRange.MaxExclusive) ||
+				compareSemver(versionRange.MinInclusive, versionRange.MaxExclusive) >= 0 {
+				return fmt.Errorf("%s contains an invalid range %q to %q", name, versionRange.MinInclusive, versionRange.MaxExclusive)
+			}
 		}
 	}
 	if m.StorageDriverPackage != nil {

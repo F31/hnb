@@ -4,6 +4,7 @@ import Dashboard from './pages/Dashboard.vue'
 import ApprovalList from './pages/ApprovalList.vue'
 import RecentOps from './pages/RecentOps.vue'
 import SloDashboard from './pages/SloDashboard.vue'
+import ProductionReadiness from './pages/ProductionReadiness.vue'
 import messages from './locales'
 import { setDashboardApiClient } from './api'
 
@@ -20,6 +21,7 @@ const plugin: HNBPlugin = definePlugin({
     ApprovalList,
     RecentOps,
     SloDashboard,
+    ProductionReadiness,
   },
 
   async create(ctx: PluginContext) {
@@ -43,12 +45,14 @@ const plugin: HNBPlugin = definePlugin({
         { path: '/dashboard/approvals', componentKey: 'ApprovalList' },
         { path: '/dashboard/recent', componentKey: 'RecentOps' },
         { path: '/observability/slo', componentKey: 'SloDashboard' },
+        { path: '/dashboard/production-readiness', componentKey: 'ProductionReadiness' },
       ],
       menuItems: [
         { title: t('menu.overview'), path: '/dashboard', icon: 'dashboard' },
         { title: t('menu.approvals'), path: '/dashboard/approvals', icon: 'check' },
         { title: t('menu.recent'), path: '/dashboard/recent', icon: 'history' },
         { title: t('menu.slo'), path: '/observability/slo', icon: 'monitor' },
+        { title: t('menu.readiness'), path: '/dashboard/production-readiness', icon: 'monitor' },
       ],
       async onActivate() {
         console.log('[Dashboard] plugin activated')

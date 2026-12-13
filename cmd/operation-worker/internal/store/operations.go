@@ -61,7 +61,9 @@ type OutboxEvent struct {
 	OperationID      string
 	StepID           string
 	ExpectedVersion  int64
-	Payload          any
+	// TraceID is copied into the payload; outbox_events has no trace column.
+	TraceID string
+	Payload any
 }
 
 type OperationStore struct {
@@ -208,13 +210,17 @@ func (s *OperationStore) SaveStepRetry(
 	if rows != 1 {
 		return ErrLeaseLost
 	}
-	detail, err := json.Marshal(map[string]any{
+	retryDetail := map[string]any{
 		"step_id":            stepID,
 		"retryable":          true,
 		"error":              result.ErrorMessage,
 		"lease_id":           lease.ID,
 		"fencing_generation": lease.Generation,
-	})
+	}
+	if result.TraceID != "" {
+		retryDetail["traceId"] = result.TraceID
+	}
+	detail, err := json.Marshal(retryDetail)
 	if err != nil {
 		return fmt.Errorf("marshal retry audit detail: %w", err)
 	}
@@ -515,13 +521,17 @@ func (s *OperationStore) commitStepResult(
 		return fmt.Errorf("update operation progress: %w", err)
 	}
 
-	detailJSON, err := json.Marshal(map[string]any{
+	detail := map[string]any{
 		"step_id":            stepID,
 		"status":             result.Status,
 		"lease_id":           lease.ID,
 		"fencing_generation": lease.Generation,
 		"error":              result.ErrorMessage,
-	})
+	}
+	if result.TraceID != "" {
+		detail["traceId"] = result.TraceID
+	}
+	detailJSON, err := json.Marshal(detail)
 	if err != nil {
 		return fmt.Errorf("marshal audit detail: %w", err)
 	}
@@ -551,7 +561,7 @@ func (s *OperationStore) commitStepResult(
 		}
 	}
 	if result.Status == engine.StepSucceeded {
-		if err := dispatchDependentStepRequests(ctx, tx, op, stepID); err != nil {
+		if err := dispatchDependentStepRequests(ctx, tx, op, stepID, result.TraceID); err != nil {
 			return err
 		}
 	}
@@ -869,7 +879,7 @@ func applicationBindingStatus(status engine.OperationStatus, operationType strin
 // pending steps whose dependencies have all succeeded. Without this a step
 // that depends on another step is never dispatched after its prerequisite
 // completes. The outbox unique key makes repeated dispatches idempotent.
-func dispatchDependentStepRequests(ctx context.Context, tx *sql.Tx, op *engine.Operation, completedStepID string) error {
+func dispatchDependentStepRequests(ctx context.Context, tx *sql.Tx, op *engine.Operation, completedStepID, traceID string) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT step.id, COALESCE(step.plan_step_id, ''), step.step_type,
 		       step.idempotency_key, step.version
@@ -907,13 +917,13 @@ func dispatchDependentStepRequests(ctx context.Context, tx *sql.Tx, op *engine.O
 	}
 
 	for _, st := range ready {
-		payload, err := json.Marshal(map[string]any{
+		payload, err := json.Marshal(withOutboxTraceID(map[string]any{
 			"operationId":     op.ID,
 			"stepId":          st.id,
 			"stepType":        st.stepType,
 			"idempotencyKey":  st.idempotencyKey,
 			"expectedVersion": st.version,
-		})
+		}, traceID))
 		if err != nil {
 			return fmt.Errorf("marshal step-requested payload: %w", err)
 		}
@@ -940,7 +950,7 @@ func dispatchDependentStepRequests(ctx context.Context, tx *sql.Tx, op *engine.O
 }
 
 func insertOutboxEvent(ctx context.Context, tx *sql.Tx, event OutboxEvent) error {
-	payload, err := json.Marshal(event.Payload)
+	payload, err := json.Marshal(withOutboxTraceID(event.Payload, event.TraceID))
 	if err != nil {
 		return fmt.Errorf("marshal outbox payload: %w", err)
 	}
@@ -965,6 +975,25 @@ func insertOutboxEvent(ctx context.Context, tx *sql.Tx, event OutboxEvent) error
 		return fmt.Errorf("insert outbox event: %w", err)
 	}
 	return nil
+}
+
+// withOutboxTraceID stamps the execution trace into follow-up commands and
+// events. The relay reads this field back into the NATS carrier, so a trace
+// survives the worker's own outbox hop as well as the API's outbox hop.
+func withOutboxTraceID(payload any, traceID string) any {
+	if traceID == "" {
+		return payload
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return payload
+	}
+	var object map[string]any
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return payload
+	}
+	object["traceId"] = traceID
+	return object
 }
 
 func (s *OperationStore) CreateStep(opID string, spec engine.StepSpec, idempotencyKey string) (string, error) {

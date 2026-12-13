@@ -7,6 +7,7 @@ export default definePluginMessages({
       approvals: '审批待办',
       recent: '最近操作',
       slo: 'SLO 仪表盘',
+      readiness: '生产就绪',
     },
     page: {
       title: '平台运行总览',
@@ -52,6 +53,20 @@ export default definePluginMessages({
       title: '最近操作',
       desc: '最近操作历史列表（待对接 API）',
     },
+    readiness: {
+      title: '生产就绪门禁',
+      authorized: '生产已授权',
+      yes: '是',
+      no: '否',
+      note: '只读展示 HARD-001 门禁判定；Portal 不能提升门禁状态。',
+      reasons: '阻断原因码',
+      gates: 'P0 门禁',
+      gate: '门禁',
+      status: '状态',
+      reasonCodes: '原因码',
+      certified: '已认证',
+      notCertified: '未认证',
+    },
   },
   'en-US': {
     menu: {
@@ -59,6 +74,7 @@ export default definePluginMessages({
       approvals: 'Approvals',
       recent: 'Recent Operations',
       slo: 'SLO Dashboard',
+      readiness: 'Production Readiness',
     },
     page: {
       title: 'Platform Overview',
@@ -103,6 +119,20 @@ export default definePluginMessages({
     recent: {
       title: 'Recent Operations',
       desc: 'Recent operation history (API integration pending)',
+    },
+    readiness: {
+      title: 'Production Readiness Gate',
+      authorized: 'Production authorized',
+      yes: 'Yes',
+      no: 'No',
+      note: 'Read-only view of the HARD-001 verdict; the Portal cannot promote a gate.',
+      reasons: 'Blocker reason codes',
+      gates: 'P0 gates',
+      gate: 'Gate',
+      status: 'Status',
+      reasonCodes: 'Reason codes',
+      certified: 'Certified',
+      notCertified: 'Not certified',
     },
   },
 })

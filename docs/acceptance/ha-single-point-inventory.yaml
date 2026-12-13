@@ -1,0 +1,129 @@
+# HARD-002 single-point inventory (tasks 2.5).
+#
+# Machine-readable inventory of the components that are single points in a
+# lower tier and the concrete HA mitigation that removes the single point in a
+# production-capable profile. This is a DOCUMENTATION/VERIFICATION artifact:
+# scripts/validate_ha_hardening.py binds every gateRef and componentRef to the
+# real chart/gate source, and refuses an invented certification.
+#
+# Honesty rule (same as the rest of the R0 change):
+#   - `evidence.state` is strictly one of: not-drilled | functional-drill |
+#     blocked. There is no "certified" value: a recorded functional drill on a
+#     non-authorized cluster is NOT a production certificate.
+#   - Every `gateRef` MUST be a fail-closed guard that actually exists in
+#     deploy/charts/hnb/templates/profile-gate.yaml (checked by the gate).
+#   - Every `mitigation.componentRef` MUST be a real chart component or backing
+#     mode; an inventory entry pointing at nothing fails the gate.
+schemaVersion: hnb.ha-single-points/v1
+status: draft
+review:
+  approver: null
+  reviewedAt: null
+
+# Backing modes, verbatim from profile-gate.yaml (UNKNOWN_BACKINGS guard).
+backingModes:
+  - bundled          # single-instance PostgreSQL + file JetStream; not HA
+  - in-cluster-ha    # CloudNativePG 3 instances + 3-node JetStream
+  - external         # externally managed PostgreSQL + JetStream
+
+# Production-capable profiles that must have every single point mitigated.
+# Nano/Minimal are single-node scope and are explicitly NOT production-capable.
+productionProfiles:
+  - LiteHA
+  - StandardHA
+  - Enterprise
+
+singlePoints:
+  - id: postgresql-plane
+    component: postgresql
+    singlePoint: >-
+      Bundled PostgreSQL runs a single primary; loss of its node stops all
+      platform/market/artifact writes.
+    mitigation:
+      backing: in-cluster-ha
+      mechanism: "CloudNativePG Cluster with 3 instances and automatic primary failover"
+      componentRef: postgresql
+    gateRefs:
+      - IN_CLUSTER_HA_UNCONFIGURED
+      - HA_BUNDLED_NOT_HA
+    evidence:
+      state: functional-drill
+      report: docs/acceptance/reports/20261113-incluster-ha-failover.md
+      note: "CNPG failover 15.851s RPO=0 measured on non-authorized cluster; not a production certificate."
+
+  - id: nats-jetstream
+    component: nats
+    singlePoint: >-
+      Bundled file-backed JetStream has one streaming node; loss of its node
+      drops unacknowledged events and stalls operation delivery.
+    mitigation:
+      backing: in-cluster-ha
+      mechanism: "3-node JetStream cluster with R3 stream replication"
+      componentRef: nats
+    gateRefs:
+      - IN_CLUSTER_HA_UNCONFIGURED
+      - HA_BUNDLED_NOT_HA
+    evidence:
+      state: functional-drill
+      report: docs/acceptance/reports/20261113-incluster-ha-failover.md
+      note: "JetStream node failover 12.523s measured on non-authorized cluster."
+
+  - id: alertmanager-delivery
+    component: alert-manager
+    singlePoint: >-
+      A single Alertmanager is a notification delivery single point; duplicated
+      delivery across replicas can page a recipient more than once per event.
+    mitigation:
+      backing: in-cluster-ha
+      mechanism: "3 Alertmanager replicas with leader-based grouping and idempotency-key dedup"
+      componentRef: alert-manager
+      replicaCount: 3
+    gateRefs:
+      - HA_CONTROL_NODES_INSUFFICIENT
+    evidence:
+      state: not-drilled
+      report: null
+      note: "3-replica capability rendered from lite-ha overlay; notification idempotency is asserted statically in drill_evidence.py, no live 3-replica dedup drill."
+
+  - id: provider-availability
+    component: hnb-core-provider
+    singlePoint: >-
+      A single provider replica serializes all RuntimeIntent executions of that
+      provider; its loss stalls operation execution.
+    mitigation:
+      backing: in-cluster-ha
+      mechanism: "3 replicas with topology spread across control-plane domains"
+      componentRef: hnb-core-provider
+      replicaCount: 3
+    gateRefs:
+      - HA_CONTROL_NODES_INSUFFICIENT
+    evidence:
+      state: not-drilled
+      report: null
+      note: "Replica/spread template exists; no live provider-failure drill with operations in flight."
+
+  - id: harbor-registry
+    component: harbor
+    singlePoint: >-
+      A single Harbor instance is a registry/artifact single point; loss blocks
+      image pull for new workloads.
+    mitigation:
+      backing: external
+      mechanism: "Externally managed Harbor with replication; outside the hnb chart scope"
+      componentRef: harbor
+    gateRefs:
+      - EXTERNAL_BACKING_MISCONFIGURED
+    evidence:
+      state: blocked
+      report: null
+      note: "Harbor replication installed as a separate component; no production HA/failover evidence in this tree."
+
+# Components intentionally left single-replica. These are NOT single points of
+# control-plane availability: they are fleet-managed or single-node scope.
+exemptions:
+  - component: cluster-agent
+    reason: "Runs inside managed RuntimeTargets; the fleet manages imported targets, not a local replica."
+    gateRef: MANAGEMENT_FLEET_TARGET_SIDE_COMPONENT
+  - component: kubernetes-provider
+    reason: "Uses the in-cluster API of its target; availability follows the target control plane."
+    gateRef: null

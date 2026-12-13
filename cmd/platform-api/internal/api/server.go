@@ -15,13 +15,16 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/F31/hnb/cmd/platform-api/internal/api/middleware"
 	"github.com/F31/hnb/cmd/platform-api/internal/engine"
 	stalepolicy "github.com/F31/hnb/cmd/platform-api/internal/stale"
 	"github.com/F31/hnb/cmd/platform-api/internal/store"
 	"github.com/F31/hnb/pkg/core"
+	"github.com/F31/hnb/pkg/core/readiness"
 	"github.com/F31/hnb/pkg/iam"
+	obs "github.com/F31/hnb/pkg/observability"
 )
 
 const (
@@ -87,6 +90,8 @@ var platformRoutes = []platformRoute{
 	{Method: http.MethodGet, Pattern: "/livez", ResourceKind: "", Action: "", Public: true},
 	{Method: http.MethodGet, Pattern: "/startupz", ResourceKind: "", Action: "", Public: true},
 	{Method: http.MethodGet, Pattern: "/readyz", ResourceKind: "", Action: "", Public: true},
+	{Method: http.MethodGet, Pattern: "/metrics", ResourceKind: "", Action: "", Public: true},
+	{Method: http.MethodGet, Pattern: "/v1/production-readiness", ResourceKind: "", Action: "", Public: true},
 	{Method: http.MethodPost, Pattern: "/v1/intents", ResourceKind: string(iam.ResourceIntent), Action: iam.ActionCreate},
 	{Method: http.MethodPost, Pattern: "/v1/runtime-intent-batches", ResourceKind: string(iam.ResourceCluster), Action: iam.ActionDelete},
 	{Method: http.MethodPost, Pattern: "/v1/secrets:register", ResourceKind: string(iam.ResourceSecret), Action: iam.ActionCreate},
@@ -126,12 +131,17 @@ type platformRoute struct {
 func NewServer(st store.Store, authenticator iam.AccessAuthenticator, permissionResolvers ...currentPermissionResolver) *Server {
 	s := &Server{
 		store:       st,
-		engine:      engine.NewEngine(lifecycleProviderResolver{store: st}),
 		mux:         http.NewServeMux(),
 		auth:        authenticator,
 		authz:       iam.NewEvaluator(),
 		startupTime: time.Now().UTC(),
 	}
+	// The trust file is loaded after construction, so the resolver reads the key
+	// set through the server instead of capturing an empty map at startup.
+	s.engine = engine.NewEngine(lifecycleProviderResolver{
+		store: st,
+		keys:  func() map[string]ed25519.PublicKey { return s.conformanceKeys },
+	})
 	if len(permissionResolvers) > 0 {
 		s.permissionResolver = permissionResolvers[0]
 	}
@@ -140,6 +150,8 @@ func NewServer(st store.Store, authenticator iam.AccessAuthenticator, permission
 	s.mux.HandleFunc("GET /livez", s.handleLivez)
 	s.mux.HandleFunc("GET /startupz", s.handleStartupz)
 	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
+	s.mux.Handle("GET /metrics", promhttp.Handler())
+	s.mux.HandleFunc("GET /v1/production-readiness", s.handleProductionReadiness)
 	s.mux.HandleFunc("POST /v1/intents", s.handleSubmitIntent)
 	s.mux.HandleFunc("POST /v1/runtime-intent-batches", s.handleCreateRuntimeIntentBatch)
 	s.mux.HandleFunc("POST /v1/secrets:register", s.handleRegisterSecret)
@@ -186,6 +198,17 @@ func (s *Server) ConfigureObserverIngest(handler http.Handler) {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = withTraceHeaders(w, r)
+	// The OTel server span is the single authority for the trace ID. If an
+	// upstream W3C traceparent is present it wins; otherwise the canonical
+	// X-Trace-Id computed above is adopted. Echoing the span's ID back into the
+	// header keeps audit rows, error evidence and the response consistent --
+	// the correlation requirement in HARD-007.
+	r, span := obs.StartServerSpan(r, "platform-api", "http.request")
+	defer span.End()
+	if id := obs.TraceID(r.Context()); id != "" {
+		r.Header.Set("X-Trace-Id", id)
+		w.Header().Set("X-Trace-Id", id)
+	}
 	if s.observerIngest != nil && r.Method == http.MethodPost &&
 		(r.URL.Path == "/v1/observations" || r.URL.Path == "/v1/observations/reset") {
 		s.observerIngest.ServeHTTP(w, r)
@@ -212,7 +235,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mux.ServeHTTP(w, r)
 	})
-	accessTokenMiddleware := iam.TrustedHTTPMiddleware(s.auth, "/healthz", "/livez", "/startupz", "/readyz")
+	accessTokenMiddleware := iam.TrustedHTTPMiddleware(s.auth, "/healthz", "/livez", "/startupz", "/readyz", "/metrics")
 	var authed http.Handler
 	if (r.Method == http.MethodPost && (r.URL.Path == "/v1/intents" || r.URL.Path == "/v1/secrets:register" || isRuntimeTargetKubeconfigIssuePath(r.URL.Path))) ||
 		(r.Method == http.MethodPatch && isRuntimeTargetDescriptionPath(r.URL.Path)) {
@@ -349,10 +372,35 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, resourceID, p
 		ProjectID: projectID, EnvironmentID: environmentID, NamespaceID: namespaceID,
 	})
 	if !decision.Allowed {
+		s.auditPermissionDenied(r, trusted, decision.ReasonCode, decision.Action, route.ResourceKind, resourceID)
 		writeError(w, http.StatusForbidden, decision.ReasonCode, "permission denied")
 		return false
 	}
 	return true
+}
+
+// auditPermissionDenied records a refused request as a `deny` decision.
+//
+// HARD-006 (6.6) needs the deny side to exist in `security_audit_events`, not
+// only the allow side: without it `decision = 'deny'` was unreachable, so
+// "no Operation was created under a deny" could not be checked against anything.
+// A failure to write the audit row is logged and does not change the response --
+// the request is refused either way.
+func (s *Server) auditPermissionDenied(r *http.Request, trusted iam.TrustedContext, reasonCode string, action iam.AuthorizationAction, resourceKind, resourceID string) {
+	if s.store == nil {
+		return
+	}
+	err := s.store.AppendSecurityAudit(r.Context(), store.SecurityAuditRecord{
+		TenantID: trusted.TenantID, SubjectID: trusted.SubjectID, EventType: "permission_denied",
+		Decision: "deny", ReasonCode: reasonCode, Action: string(action),
+		ResourceKind: resourceKind, ResourceID: resourceID,
+		CorrelationID: trusted.CorrelationID, TraceID: r.Header.Get("X-Trace-Id"), Outcome: "denied",
+		PolicyVersion: trusted.PolicyVersion,
+		Detail:        map[string]any{"method": r.Method, "path": r.URL.Path},
+	})
+	if err != nil {
+		log.Printf("platform-api: security audit for denied request failed: %v", err)
+	}
 }
 
 func extractPathParam(r *http.Request, pattern, name string) string {
@@ -380,6 +428,7 @@ func (s *Server) hasAuthorizationCandidate(w http.ResponseWriter, r *http.Reques
 			return true
 		}
 	}
+	s.auditPermissionDenied(r, trusted, "permission_denied", route.Action, route.ResourceKind, resourceID)
 	writeError(w, http.StatusForbidden, "permission_denied", "permission denied")
 	return false
 }
@@ -422,6 +471,21 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+}
+
+// handleProductionReadiness exposes HARD-001's machine-readable verdict. It is
+// a read-only projection of the Go readiness gate, never a write surface and
+// never a claim that can be promoted by HTTP: the same fail-closed computation
+// hnbctl uses produces it. The Portal readiness view consumes this endpoint.
+func (s *Server) handleProductionReadiness(w http.ResponseWriter, r *http.Request) {
+	verdict := readiness.CurrentReadiness(time.Now().UTC())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"schemaVersion":        "hnb.production-readiness/v1",
+		"productionAuthorized": verdict.ProductionAuthorized,
+		"reasonCodes":          verdict.ReasonCodes,
+		"gates":                verdict.Gates,
+		"note":                 "static gate snapshot; see docs/acceptance/production-readiness.md for the authoritative register",
+	})
 }
 
 // handleSubmitIntent is the canonical entry point for RuntimeIntent submission.
@@ -592,7 +656,7 @@ func (s *Server) handleSubmitIntent(w http.ResponseWriter, r *http.Request) {
 		ServiceSubject:     delegation.ServiceSubject,
 		DelegationTokenID:  delegation.TokenID,
 		DelegationKeyID:    delegation.KeyID,
-		TraceID:            r.Header.Get("X-Trace-Id"),
+		TraceID:            obs.TraceID(r.Context()),
 		AuthorizationScope: delegation.Scope,
 	}
 	if target != nil {
@@ -630,8 +694,14 @@ func (s *Server) handleSubmitIntent(w http.ResponseWriter, r *http.Request) {
 			Source:             source,
 		}
 	}
-	if intent.Spec.RiskConfirmation != nil && policyOutcome != "" {
+	// The stale-target policy outcome is recorded on the Operation itself
+	// (migration 118), not only when a risk confirmation happened to be present:
+	// it is the gate that chose between pending_approval and queued, so the row
+	// whose status it explains should carry it.
+	if policyOutcome != "" {
 		cmd.StalePolicyOutcome = string(policyOutcome)
+	}
+	if intent.Spec.RiskConfirmation != nil && policyOutcome != "" {
 		cmd.ConfirmationAccepted = true
 		cmd.ConfirmationReason = intent.Spec.RiskConfirmation.Reason
 	}
@@ -797,8 +867,10 @@ func (s *Server) appendStaleAudit(r *http.Request, trusted iam.TrustedContext, t
 	}
 	err := s.store.AppendSecurityAudit(r.Context(), store.SecurityAuditRecord{
 		TenantID: trusted.TenantID, SubjectID: trusted.SubjectID, EventType: eventType,
-		Decision: decision, ReasonCode: reasonCode, Action: string(intent.Kind), ResourceID: target.ID,
-		CorrelationID: trusted.CorrelationID, TraceID: r.Header.Get("X-Trace-Id"), Outcome: outcome, Detail: detail,
+		Decision: decision, ReasonCode: reasonCode, Action: string(intent.Kind),
+		ResourceKind: "runtimeTarget", ResourceID: target.ID,
+		CorrelationID: trusted.CorrelationID, TraceID: r.Header.Get("X-Trace-Id"), Outcome: outcome,
+		PolicyVersion: trusted.PolicyVersion, Detail: detail,
 	})
 	return err == nil
 }
@@ -1723,6 +1795,10 @@ func (s *Server) handleSaveManifest(w http.ResponseWriter, r *http.Request) {
 		Actions              []string                   `json:"actions"`
 		StorageDriverPackage *core.StorageDriverPackage `json:"storageDriverPackage,omitempty"`
 		ArtifactDigest       string                     `json:"artifactDigest,omitempty"`
+		Compatibility        core.ManifestCompatibility `json:"compatibility,omitempty"`
+		Rollout              core.ManifestRollout       `json:"rollout,omitempty"`
+		Signature            core.ManifestSignature     `json:"signature,omitempty"`
+		ExpiresAt            *time.Time                 `json:"expiresAt,omitempty"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -1738,6 +1814,12 @@ func (s *Server) handleSaveManifest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_artifact_digest", "artifactDigest must be a sha256 manifest digest")
 		return
 	}
+	if req.Rollout.Strategy != "" {
+		if err := req.Rollout.Validate(); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_rollout", "rollout declaration is not usable")
+			return
+		}
+	}
 	manifest := &store.ProviderManifest{
 		ProviderID:           providerID,
 		Name:                 req.Name,
@@ -1746,10 +1828,14 @@ func (s *Server) handleSaveManifest(w http.ResponseWriter, r *http.Request) {
 		Capabilities:         req.Capabilities,
 		Actions:              req.Actions,
 		StorageDriverPackage: req.StorageDriverPackage,
+		Compatibility:        req.Compatibility,
+		Rollout:              req.Rollout,
+		Signature:            req.Signature,
+		ExpiresAt:            req.ExpiresAt,
 		ConformanceLevel:     "none",
 	}
 	if req.ArtifactDigest != "" {
-		manifest.Compatibility = map[string]any{"artifactDigest": req.ArtifactDigest}
+		manifest.Compatibility.ArtifactDigest = req.ArtifactDigest
 	}
 	if err := s.store.SaveManifest(r.Context(), manifest); err != nil {
 		writeError(w, http.StatusInternalServerError, "save_failed", err.Error())

@@ -1,3 +1,12 @@
+---
+schemaVersion: hnb.runbook/v1
+id: RB-DRILL-001
+title: "Alert Notification Drill"
+status: legacy
+owner: platform
+scope: "controlled notification drill fire/resolve and evidence"
+---
+
 # Alert Notification Drill
 
 Scope: controlled firing/resolving of a drill alert through the real alert,
@@ -52,9 +61,25 @@ passes through normal policy/notification/silence behavior.
 7. Capture timestamps, tenant, alert ID, job IDs, channel results, and any
    suppression decision.
 
+## 60s drill and 72h soak definition
+
+`deploy/monitoring/hnb-drill-profile.yaml` is the machine-readable definition for
+the 60-second critical alert drill (`criticalAlert60s`) and the 72-hour soak
+(`soak72h`: 12 cycles at 6h intervals, zero missed cycles). It was added in R0
+7.6 but **no drill or soak has been run here**: the profile is `proposed` and
+G0.5 is blocked. The 60s deadline is an operational target stricter than the
+300s P1 delivery SLO; passing it does not prove the SLO or a burn-rate breach.
+
+Evidence is validated offline with `deploy/monitoring/drill_evidence.py` and
+attached using
+[`docs/acceptance/hardening-observability-evidence-template.md`](../acceptance/hardening-observability-evidence-template.md).
+A bundle graded `NOT_RUN` or `INVALID` closes nothing.
+
 ## Limits
 
 - The token is operator-level and can target any tenant; treat it as a secret.
 - No automatic 72h loop is implemented. Operators must schedule repeated drills
   and preserve the evidence.
 - Drill delivery uses real channels; notify recipients before running it.
+- The drill endpoint exercises alert ingestion and notification delivery. It
+  does not exercise the proposed burn-rate evaluator or a production failover.

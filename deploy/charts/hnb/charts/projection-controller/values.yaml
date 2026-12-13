@@ -1,0 +1,58 @@
+# The projection controller is a read-model builder, not a control path: it
+# reads fact tables read-only and writes platform.hnb.io CustomResources. It
+# never queues an Operation.
+#
+# Enabling it requires `crdProjection.enabled=true` in the parent chart,
+# otherwise every list call returns 404 because the CRDs are not installed.
+replicaCount: 1
+
+image:
+  repository: hnb/projection-controller
+  digest: ""
+  pullPolicy: ""
+
+# One pass interval. The controller re-reads all facts on every pass, so a
+# deleted projection is rebuilt without any stored state.
+interval: 30s
+
+# Server-side-apply field owner. Changing it hands field ownership to a new
+# manager and makes the previous objects look foreign to the drift check.
+fieldManager: hnb-projection-controller
+
+db:
+  existingSecret: ""
+  secretKey: dsn
+  dsn: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 96Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi
+
+# Delivery drift (R0 6.4/6.5). `flavor` is `none`, `argocd` or `flux`.
+#
+# Reading another controller's objects is an integration the operator must ask
+# for: with `none` the controller reports delivery drift as "not read" instead of
+# claiming a clean state it never checked. `flux` is accepted but currently lands
+# in the same "not read" state: HelmRelease drift semantics are not implemented.
+gitops:
+  flavor: none
+  # Namespace where the delivery controller keeps its objects (Argo CD's
+  # `argocd` by default).
+  namespace: argocd
+  rbac:
+    # Argo CD lives in its own namespace, so a namespaced Role cannot grant read
+    # access to it. Turning this on creates a read-only ClusterRole (get/list on
+    # `argoproj.io/applications`) bound to this ServiceAccount. Off by default:
+    # a cluster-wide grant is a decision, not a side effect of enabling drift.
+    clusterRole: false
+
+# Namespaced RBAC: the controller only ever touches the five projection kinds in
+# its own namespace, plus their status subresources. It has no access to Secrets,
+# Pods or any core workload API, so a compromised controller cannot mutate the
+# cluster it is describing.
+rbac:
+  create: true

@@ -1,0 +1,84 @@
+# Security audit evidence + threat-model review checklist (HARD-004 / 4.8).
+#
+# This is a REVIEW CHECKLIST, not a security audit and not a certification.
+# There is no external reviewer, no penetration test and no sign-off. Its job is
+# to make the honest current state machine-readable so it cannot be silently
+# upgraded to "audited" by editing a document.
+#
+# scripts/validate_security_hardening.py binds every field here to the real
+# source (audit table DDL, immutable trigger, threat-model.yaml, rotation/revoke
+# code and named tests). Editing this file alone to claim certification fails.
+schemaVersion: hnb.security-audit-evidence/v1
+status: review-draft
+review:
+  approver: null
+  reviewedAt: null
+  externalAudit: false
+  penetrationTest: false
+  note: >-
+    Internal, code-grounded review only. No external security review has
+    happened. Gap/partial threats are known residual risks accepted only for
+    evaluation installs; they do NOT authorize production.
+
+# The audit trail contract that actually exists in the migration. Every field
+# listed here must be present in security_audit_events DDL (checked verbatim).
+auditTrail:
+  table: security_audit_events
+  migration: database/postgresql/migrations/025_runtime_intent_audit.sql
+  requiredColumns:
+    - decision
+    - reason_code
+    - action
+    - resource_kind
+    - trace_id
+    - correlation_id
+    - outcome
+    - occurred_at
+  decisionDomain: [allow, deny, not_applicable]
+  immutableTrigger: security_audit_events_immutable
+  # A deny decision must carry a stable reason code and a trace id for the
+  # admission-denial scenario (HARD-004): the audit row is where they land.
+  denyDecisionRequiresReasonCode: true
+  denyDecisionRequiresTraceId: true
+
+# Threat-model review snapshot, derived from docs/security/threat-model.yaml.
+# Status distribution must match the source exactly (no invented closures).
+threatModel:
+  source: docs/security/threat-model.yaml
+  schemaVersion: hnb.threat-model/v1
+  statusDistribution:
+    enforced: 7
+    partial: 5
+    gap: 3
+  total: 15
+  # Threats that are NOT fully enforced. Each must remain non-enforced here;
+  # promoting one without changing the source fails SOURCE_DRIFT.
+  openThreats:
+    - id: T-005
+      status: partial
+      reason: "Tenant predicate is convention-driven, not enforced at the SQL layer."
+    - id: T-011
+      status: gap
+      reason: "Audit rows are append-only by trigger, but a DB admin can still drop the trigger/table."
+    - id: T-013
+      status: gap
+      reason: "apiserver exposes plain HTTP; cookie Secure relies on a spoofable X-Forwarded-Proto."
+    - id: T-014
+      status: gap
+      reason: "No automated cosign/Trivy/SBOM admission gate wired (external tooling dependency)."
+
+# Rotation / revocation evidence (4.7). The drill is a local unit/race/integration
+# test, explicitly NOT a production or cross-TTL/HA drill.
+rotationRevocation:
+  report: docs/acceptance/reports/20261017-agent-session-rotation-revocation.md
+  evidenceClass: functional-drill
+  production: false
+  drills:
+    - id: session-half-life-rotation
+      test: pkg/iam/agent_session_source_test.go::TestAgentSessionTokenSourceRotatesAtHalfLifeAndFailsClosed
+    - id: force-reenroll-on-rotated-secret
+      test: pkg/iam/agent_session_source_test.go::TestAgentSessionTokenSourceForceReenrollWithRotatedSecret
+    - id: revoke-closes-exact-connection
+      test: pkg/tunnel/client_test.go::TestTunnelRevokeClosesOnlyTheExactTenantConnection
+    - id: key-overlap-window
+      test: pkg/iam/key_manifest_test.go

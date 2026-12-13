@@ -1,3 +1,12 @@
+---
+schemaVersion: hnb.runbook/v1
+id: RB-LIFECYCLE-001
+title: "Production Lifecycle Runbook"
+status: legacy
+owner: platform
+scope: "install/upgrade/rollback, node replacement, Harbor failure, offline patch, full-group recovery"
+---
+
 # Production Lifecycle Runbook
 
 > Status: draft, code-path aligned, **not drill-certified**. Do not use this

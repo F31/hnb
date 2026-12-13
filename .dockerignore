@@ -38,6 +38,10 @@ cmd/*
 !cmd/tunnel-server/**
 !cmd/plugin-worker
 !cmd/plugin-worker/**
+!cmd/projection-controller
+!cmd/projection-controller/**
+# Vendored upstream CRD schemas (test-only, ~500 KB). The build never reads them.
+cmd/projection-controller/**/testdata
 !cmd/operation-worker
 !cmd/operation-worker/**
 !cmd/gslb-controller

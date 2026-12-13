@@ -1,0 +1,115 @@
+# Fleet backend compatibility contract.
+#
+# HNB does not implement a multi-cluster scheduler (design D8). It owns the
+# fleet UI, policy intent and evidence; scheduling and member registration stay
+# with the upstream fleet backend. This file is the single machine-readable
+# declaration of which upstream API surface each adapter is allowed to speak, so
+# that a backend upgrade fails closed instead of drifting silently.
+#
+# `status: proposed` means: the contract is enforced by tests and by the
+# karmada-provider startup preflight, but no upstream cluster has been run.
+# `evidence.realUpstreamRun: none` is a fact, not a placeholder to be filled by
+# a fixture. Do not change `state` to `supported` without a recorded run.
+schemaVersion: hnb.fleet-compat/v1
+status: proposed
+
+ownership:
+  # What HNB does and does not own in a fleet deployment.
+  hnb:
+    - fleet-ui
+    - fleet-policy-intent
+    - fleet-evidence
+    - delivery-bindings
+  upstream:
+    - scheduling
+    - member-registration
+    - member-credentials
+    - work-propagation
+  selfBuiltScheduler: false
+  targetStateStore: hnb-postgresql
+  driftStateStore: crd-status
+
+backends:
+  karmada:
+    adapter: cmd/karmada-provider
+    # supported-with-limits: the adapter is implemented and gated, but only
+    # against a fake discovery/dynamic client. No real Karmada release has been
+    # exercised, so no upstream version is claimed as tested.
+    state: supported-with-limits
+    environmentVariable: FLEET_BACKEND
+    selectorValue: karmada
+    # APIs the adapter writes or reads today. The preflight fails if any of
+    # these group/version/resource triples is absent from the backend.
+    requiredApis:
+      - group: policy.karmada.io
+        version: v1alpha1
+        resource: propagationpolicies
+        access: write
+      - group: cluster.karmada.io
+        version: v1alpha1
+        resource: clusters
+        access: read
+    # Same group, newer version. Not spoken by the adapter. If a backend serves
+    # only this version, the preflight refuses to start (FLEET_BACKEND_VERSION_UNTESTED)
+    # rather than writing a legacy object an upgraded backend may reject.
+    untestedApiVersions:
+      - policy.karmada.io/v1alpha2
+    testedUpstreamVersions: []
+    realUpstreamRun: none
+    reason: >-
+      Adapter exists and is exercised only against fake clients. A real Karmada
+      control plane, its admission webhook behaviour and its immutable policy
+      labels have not been executed in this repository.
+
+  ocm:
+    # No adapter. Selecting this backend must fail, not silently no-op.
+    adapter: null
+    state: unsupported
+    environmentVariable: FLEET_BACKEND
+    selectorValue: ocm
+    # What a future OCM adapter would need. Listed for scope only: these are not
+    # enforced today and MUST NOT be read as a compatibility claim.
+    candidateApis:
+      - group: cluster.open-cluster-management.io
+        version: v1
+        resource: managedclusters
+        access: read
+      - group: cluster.open-cluster-management.io
+        version: v1beta1
+        resource: placements
+        access: write
+    requiredApis: []
+    testedUpstreamVersions: []
+    realUpstreamRun: none
+    reason: >-
+      Only a name in the design. There is no OCM adapter, no Placement writer and
+      no ManagedCluster reader, so any claim of OCM compatibility would be false.
+
+enforcement:
+  # Where the contract is actually enforced. A declaration without an enforcing
+  # gate would be documentation, not a compatibility test.
+  preflight: cmd/karmada-provider/internal/fleetcompat
+  preflightCallSite: cmd/karmada-provider/main.go
+  contractGoTest: cmd/karmada-provider/internal/fleetcompat/compat_test.go
+  contractParityTest: deploy/compat/test_fleet_compat.py
+  reasonCodes:
+    - FLEET_BACKEND_UNKNOWN
+    - FLEET_BACKEND_UNSUPPORTED
+    - FLEET_BACKEND_DISCOVERY_FAILED
+    - FLEET_BACKEND_DISCOVERY_EMPTY
+    - FLEET_BACKEND_API_MISSING
+    - FLEET_BACKEND_VERSION_UNTESTED
+  # A preflight failure is fatal: the provider exits non-zero before consuming a
+  # single message, so an incompatible backend cannot half-work.
+  onMismatch: exit-non-zero
+
+evidence:
+  realUpstreamRun: none
+  executedAt: null
+  upstreamVersionObserved: null
+  scenarioSuite: null
+  note: >-
+    Fake-discovery tests prove the gate's decision table, not upstream
+    compatibility. Closing 9.5 requires a recorded run against a real Karmada
+    (and, only if an adapter is ever written, OCM) with the observed upstream
+    version and the preflight output attached.

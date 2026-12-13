@@ -16,6 +16,18 @@
     "expiresAt": "2027-08-01T00:00:00Z"
   },
   "intentId": "actor-1",
+  "manifestAttestation": {
+    "providerId": "runtime-target.lifecycle.edge",
+    "providerVersion": "1.0.0",
+    "manifestDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "signerKeyId": "fixture-signer",
+    "signedDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "signatureVerified": true,
+    "compatibility": {},
+    "rollout": {
+      "strategy": "immediate"
+    }
+  },
   "planId": "plan-edge-upgrade-1",
   "policyDecisionRefs": [
     "matrix:1.0.0",
@@ -26,7 +38,7 @@
   },
   "releaseRef": "target:018f6c2a-4a64-7b58-9cc3-9f70462f36c3",
   "secretReferences": [],
-  "semanticDigest": "sha256:93b326d0d4931c0592cb4ad4f2100acceb51175b7f51438a43acfebd822b73c8",
+  "semanticDigest": "sha256:0cb9c142854593fbb649d5a7810746caa5b5fbff5f493bc58627bd184199a3cd",
   "steps": [
     {
       "stepId": "runtime_target.edge.upgrade",

@@ -76,6 +76,7 @@ const (
 type Profile string
 
 const (
+	ProfileNano            Profile = "Nano"
 	ProfileMinimal         Profile = "Minimal"
 	ProfileLiteHA          Profile = "LiteHA"
 	ProfileFused3          Profile = "Fused3"
@@ -309,7 +310,7 @@ func (c *DeploymentConfig) validate(ev *EvidenceMatrix, preparing bool) []string
 		problems = append(problems, "mode=managed requires a platform context and tenant-bound SecretReference contract that is not implemented; use server-authoritative cluster commands when available")
 	}
 	switch c.Spec.Profile {
-	case ProfileMinimal, ProfileLiteHA, ProfileManagementFleet, ProfileStandardHA, ProfileEnterprise:
+	case ProfileNano, ProfileMinimal, ProfileLiteHA, ProfileManagementFleet, ProfileStandardHA, ProfileEnterprise:
 	default:
 		problems = append(problems, fmt.Sprintf("invalid profile %q", c.Spec.Profile))
 	}
@@ -321,14 +322,46 @@ func (c *DeploymentConfig) validate(ev *EvidenceMatrix, preparing bool) []string
 	}
 	problems = append(problems, c.Spec.Cluster.validate(c.Spec.Mode, ev)...)
 	problems = append(problems, c.Spec.Platform.validate()...)
+	problems = append(problems, c.validateProfileBackings()...)
 	problems = append(problems, c.Spec.Artifacts.validate(preparing)...)
 	problems = append(problems, c.Spec.Timeouts.validate()...)
 	return problems
 }
 
+// validateProfileBackings enforces the profiles whose backing kind is part of
+// their definition rather than an operator preference. ManagementFleet does not
+// host business workloads or a local data plane: a bundled PostgreSQL or
+// JetStream would make it a different product with different ownership and
+// failover semantics. Nano/Edge is the opposite case: it is a single-node edge
+// scope whose only supported data plane is the bundled one, and claiming an HA
+// or externally owned backing there would exceed the evidence. Other profiles
+// keep their backing choice in the evidence matrix, where a candidate may still
+// be rejected for missing coverage.
+func (c *DeploymentConfig) validateProfileBackings() []string {
+	infra := c.Spec.Platform.Infrastructure
+	var problems []string
+	switch c.Spec.Profile {
+	case ProfileManagementFleet:
+		if infra.PostgreSQL.Mode != "external" {
+			problems = append(problems, "ManagementFleet requires infrastructure.postgresql.mode=external")
+		}
+		if infra.NATS.Mode != "external" {
+			problems = append(problems, "ManagementFleet requires infrastructure.nats.mode=external")
+		}
+	case ProfileNano:
+		if infra.PostgreSQL.Mode != "bundled" {
+			problems = append(problems, "Nano requires infrastructure.postgresql.mode=bundled")
+		}
+		if infra.NATS.Mode != "bundled" {
+			problems = append(problems, "Nano requires infrastructure.nats.mode=bundled")
+		}
+	}
+	return problems
+}
+
 func knownTopology(value string) bool {
 	switch value {
-	case "separated", "fused3", "ha3n":
+	case "single-node", "separated", "fused3", "ha3n":
 		return true
 	default:
 		return false

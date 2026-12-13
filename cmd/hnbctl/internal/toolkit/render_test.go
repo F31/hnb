@@ -115,6 +115,26 @@ func TestRenderRefusesWrongPackageInlineCredentialsAndCrossNamespace(t *testing.
 	}
 }
 
+// The bindings are the only place the effective backing is visible, so the
+// render gate is where an operator override is judged. A profile certified for
+// in-cluster-ha must not render with bundled or external merely because the
+// profile name is certified.
+func TestRenderRefusesBackingNotCoveredByEvidence(t *testing.T) {
+	cfg, lock, chart, bindings := renderFixture(t)
+	cfg.Spec.Profile = ProfileLiteHA
+	if _, err := RenderLockedChart(context.Background(), cfg, lock, chart, bindings, "full"); err != nil &&
+		strings.Contains(err.Error(), "certified evidence") {
+		t.Fatalf("LiteHA on its certified backing must not be refused for evidence: %v", err)
+	}
+	for _, backing := range []string{BackingBundled, BackingExternal} {
+		override := []byte("global: {backings: " + backing + "}\n")
+		_, err := RenderLockedChart(context.Background(), cfg, lock, chart, override, "full")
+		if err == nil || !strings.Contains(err.Error(), "no certified evidence for backing "+backing) {
+			t.Fatalf("LiteHA with %s backing must be refused: %v", backing, err)
+		}
+	}
+}
+
 func TestExistingPlanStartsInfrastructureBeforeMigration(t *testing.T) {
 	cfg, lock, _, _ := renderFixture(t)
 	cfg.Spec.Cluster.Strategy = StrategyExisting

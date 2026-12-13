@@ -113,7 +113,7 @@ func TestCommitStepSuccessDispatchesDependentStep(t *testing.T) {
 
 	// Re-running the dispatch after the same prerequisite must not add a
 	// duplicate command because the outbox unique key is stable.
-	if err := dispatchDependentStepRequests(ctx, mustTx(t, db), newOperationForDispatch(opID, tenantID), preID); err != nil {
+	if err := dispatchDependentStepRequests(ctx, mustTx(t, db), newOperationForDispatch(opID, tenantID), preID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRowContext(ctx, `

@@ -1,7 +1,7 @@
 # runtime-driver-execution Specification
 
 ## Purpose
-TBD - created by archiving change runtime-driver-integration. Update Purpose after archive.
+定义 Operation Worker 到 Runtime Provider 的执行侧契约：显式且 fail-closed 的 Provider 路由、版本化执行契约、可恢复的失败与取消语义、Provider 隔离与安全边界，以及 Runtime Driver v2 的 fencing 契约。本 capability 只约束「Step 如何被路由与执行」，不定义 Operation 状态机（`composition-operation`）与运行目标分类（`runtime-target`）。
 ## Requirements
 ### Requirement: [RDI-001] 显式 Provider 路由
 Operation Worker SHALL 仅将 Step 路由到启动时显式配置且与权威 `provider_id` 精确匹配的 Runtime Provider；缺失、重复、无效或未知路由 SHALL fail closed。

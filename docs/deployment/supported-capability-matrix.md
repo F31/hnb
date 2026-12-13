@@ -1,6 +1,6 @@
 # 已支持能力矩阵（S4 5.7，随 0.1.1 候选包发布）
 
-本矩阵与 `cmd/hnbctl/internal/toolkit/evidence.go`（`CurrentEvidence`，版本 2026-11-08）
+本矩阵与 `cmd/hnbctl/internal/toolkit/evidence.go`（`CurrentEvidence`，版本 2026-11-13）
 和 `docs/acceptance/registry.yaml` 一致，是安装门禁（`EvidenceGate`）的对外说明。
 未列能力一律视为不支持；blocked 项不得由其它证据推导通过。
 
@@ -27,16 +27,19 @@ ubuntu-26.04 仅作 existing 路线实装证据，不在 CertifiedOS 内。
 |---|---|---|---|
 | Kubernetes | 1.36.5 | certified | `reports/20261011-provider-ssh-ubuntu2404.md` |
 | Kubernetes | 1.36.4 | certified | `reports/20261108-s4-candidate-0.1.1-kind-install.md`（kind 干净安装） |
+| Kubernetes | 1.36.6 | certified | `reports/20261113-incluster-ha-failover.md`（3 控制平面故障域） |
 | Cilium | 1.20.1 | certified | 同 1.36.5 报告 |
 
 ## 3. 平台档位（Profile）与路线
 
 | 档位 | 数据面 | 状态 | 说明 |
 |---|---|---|---|
-| Minimal | bundled（PG/NATS 随 chart） | **certified** | existing 路线全平台 E2E（20261016）；0.1.1 干净 kind 复装 succeeded（run `2fb558ed`、`2d7eff21`） |
-| LiteHA | in-cluster-ha / external | blocked | 无 HA 故障域、PG failover、JetStream 节点演练与 RPO/RTO |
-| Fused3 | in-cluster-ha / external | blocked (candidate) | 3 台 control-plane+workload 融合拓扑；preflight code slice 和 topology tests 已加，独立 3 AZ/节点故障/资源竞争验收未执行 |
+| Minimal | bundled | **certified** | existing 路线全平台 E2E（20261016）；0.1.1 干净 kind 复装 succeeded（run `2fb558ed`、`2d7eff21`）。bundled = PG/NATS 随 chart 单实例 |
+| LiteHA | in-cluster-ha | **certified** | 3 控制平面故障域；CNPG 主库 failover RTO 15.851s、已提交行 RPO=0；JetStream 节点 failover RTO 12.523s（`reports/20261113-incluster-ha-failover.md`）。lab 级实测，不是生产容量或跨 AZ 承诺；生产 gate 见 §10，仍 BLOCKED。external 数据面**未认证**：`hnb-ext` 第二套外部 PG/NATS 已清理、无切换/RPO/RTO 报告，因此该档位在 external backing 下被 render/升级门禁拒绝 |
+| Fused3 | in-cluster-ha | blocked (candidate) | 3 台 control-plane+workload 融合拓扑；preflight code slice 和 topology tests 已加，独立 3 AZ/节点故障/资源竞争验收未执行 |
 | HA3N | in-cluster-ha / external | blocked (candidate) | 3+N 单集群；preflight `HNB_TOPOLOGY=ha3n`/`HNB_MIN_WORKERS` 已加；真实 N=2/3、worker/zone 故障和扩容 E2E 未执行 |
+| ManagementFleet | external（强制） | blocked (candidate) | 管理面 only；hnbctl 与 chart 拒绝 bundled/in-cluster-ha PG/NATS；chart 以 `MANAGEMENT_FLEET_TARGET_SIDE_COMPONENT` 拒绝 `cluster-agent`/`hnb-core-provider`，渲染断言无 DaemonSet 且保留 RuntimeTarget 导入组件；真实外部 PG/NATS、fleet failover 与 no-workload-host 证据未执行（9.6） |
+| Nano/Edge | bundled（强制，1Gi） | blocked (candidate) | 单节点边缘范围；8 个单副本组件，隐藏并拒绝 portal/market/extension/plugins/routing/alerts/network-registry/CNI；chart 以 `NANO_UNSUPPORTED_COMPONENT`/`NANO_SINGLE_REPLICA_ONLY`/`NANO_REQUIRES_BUNDLED_SINGLE_NODE` 失败关闭；边缘实装、离线重连、升级与资源预算证据未执行（9.6） |
 | StandardHA | in-cluster-ha / external | blocked | 无认证 HA 拓扑证据 |
 | Enterprise | in-cluster-ha / external | blocked | 无容量与恢复证据 |
 
@@ -46,8 +49,14 @@ ubuntu-26.04 仅作 existing 路线实装证据，不在 CertifiedOS 内。
 | bootstrap（裸机建集群） | blocked | 权属边界与全平台 bootstrap E2E 未验证 |
 | 离线包 | blocked | 无禁公网环境闭包证据（7.2/7.3） |
 
-档位升级路径（Minimal→LiteHA→StandardHA→Enterprise）全部 blocked。
+档位升级路径：Minimal→LiteHA **certified**（3 控制平面 failover 实测）；LiteHA→StandardHA、
+StandardHA→Enterprise 仍 blocked（无对应 HA 拓扑与容量/恢复证据）。
 Fused3 是 LiteHA 的拓扑变体，不是新的能力档位；未完成独立验收前不得作为生产 profile。
+
+「数据面」列是认证范围的一部分，不是可选偏好：`certified` 只对列出的 backing 成立。
+`EvidenceGate` 按 profile 自身的默认 backing 判定，`RenderLockedChart` 按渲染值里的
+`global.backings` 覆盖判定，两处都不接受超出该列的 backing。档位名通过而 backing 不通过，
+属于未认证组合，一律失败关闭。
 
 ## 4. Provider conformance（时效性资格）
 
@@ -57,8 +66,25 @@ Fused3 是 LiteHA 的拓扑变体，不是新的能力档位；未完成独立�
 
 - conformance 为时效资格，过期后平台门禁拒绝新 Operation，须按 `scripts/lab/sign-conformance-s4.go`
   重跑六类证据并重新签名上报。
+- 续期自动化（11.5）：platform-api 的 conformance sweeper 每 5 分钟
+  （`HNB_CONFORMANCE_RENEWAL_INTERVAL`）扫描全部已登记 provider，`ExpireConformance` 原子降级已过期
+  行为 `none`；进入 7 天窗口（`HNB_CONFORMANCE_RENEWAL_WINDOW`）标 `renewal_due`，manifest 被改写但
+  仍携带旧报告标 `drift`。三类状态经 `hnb_conformance_state{provider_id,state}` 从 platform-api
+  `/metrics` 暴露，由 `hnb-servicemonitors.yaml` 的 platform-api 目标抓取，触发
+  `HNBConformanceRenewalDue`/`Expired`/`IdentityDrift` 告警（reason code
+  `CONFORMANCE_RENEWAL_DUE`/`EXPIRED`/`IDENTITY_DRIFT`）。`scripts/validate_conformance_alerting.py`
+  双向校验状态常量、告警与抓取目标一致；缺任一环均 fail-closed。
+  **边界**：此切片自动化「检测 + 降级 + 告警」，重跑 runner 并重新签名上报仍需人工；过期检测依赖
+  sweeper 进程存活，无独立 active probe。
 - kubernetes-provider 应用交付动作（deploy/delete/service/httproute）在 0.1.1 候选实机通过，
   但尚未做独立 conformance 登记；import 之外动作的矩阵资格维持未登记。
+- 兼容矩阵（`contracts/schema/runtime-target/v1/compatibility-matrix.json`）与执行侧三方绑定由
+  `scripts/validate_provider_compat.py` 校验：协议版本须与 operation-worker、lifecycle provider
+  一致；provider id 集合须与 worker 可路由集合、provider 实现集合相等；target kind 须可被读模型投影；
+  `REQUIRED` 动作必须有 step action，被标 `UNSUPPORTED` 却已实现的动作只能存在于具名例外表；
+  Gateway API 的「写方 provider」与「读方 inventory」须对同一资源使用同一版本
+  （`gateways/gatewayclasses/httproutes` = `v1`，`referencegrants` = `v1beta1`）。
+  门禁读不懂源码时响亮失败，不跳过。
 
 ## 5. 应用交付（S3）
 

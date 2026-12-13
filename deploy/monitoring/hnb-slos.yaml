@@ -1,0 +1,191 @@
+# Machine-readable SLO definitions for HARD-007 / R0 7.4.
+#
+# These definitions are PROPOSED, not approved: G0.5 remains blocked until the
+# approver, support window and business probes in
+# docs/deployment/production-slo-rto-rpo.md are signed off. `readiness` is a
+# statement about the evidence signal in THIS repository, not a promise that a
+# production SLO is currently being measured.
+schemaVersion: hnb.slo/v1
+status: proposed
+approval:
+  gate: G0.5
+  state: blocked
+  reference: docs/deployment/production-slo-rto-rpo.md
+
+conventions:
+  window: 30d
+  missingEvidence: unknown
+  maintenance: excludeApprovedWindowsOnly
+  p1Mapping: alert_instances.severity = critical
+  deliveryClock: notification_jobs.scheduled_at -> delivery_records.delivered_at
+  restoreClock: declared_failure_at -> business_probe_ok
+  unknownPolicy: "Absent samples, query errors and zero-denominator windows stay Unknown; never report them as 100%."
+
+slos:
+  - id: api-availability
+    service: apiserver
+    title: Management API availability
+    sli:
+      type: ratio
+      objectivePercent: 99.9
+      window: 30d
+      good: "Authenticated API and login probes return success in the same sampling interval."
+      total: "All scheduled probe samples in the window, excluding approved maintenance."
+      query: |
+        avg(avg_over_time(probe_success{job="hnb-api-probe"}[5m]))
+    evidence:
+      backend: prometheus
+      requiredSignals: ["probe_success"]
+      readiness: blocked
+      gap: "No blackbox exporter or API request counter is shipped by this repository; probe_success is not emitted here."
+      onMissing: unknown
+    errorBudget:
+      type: ratio
+      allowedBadRatio: 0.001
+    burnRate:
+      short: {window: 1h, multiplier: 14.4}
+      long: {window: 6h, multiplier: 6}
+      maxBudgetFraction: 0.05
+      minEvents: 20
+    runbook: docs/runbooks/slo-capacity-certificate.md
+
+  - id: operation-success
+    service: platform-api
+    title: Operation terminal success ratio
+    sli:
+      type: ratio
+      objectivePercent: 99.0
+      window: 30d
+      good: "An operation reaches status 'succeeded'."
+      total: "Operations reaching 'succeeded' or 'failed'; blocked/unsupported and cancelled work is not planned and is not sampled."
+      query: |
+        WITH terminal AS (
+          SELECT status
+          FROM operations
+          WHERE tenant_id = :tenant_id
+            AND created_at >= now() - :window
+            AND status IN ('succeeded', 'failed')
+        )
+        SELECT count(*) FILTER (WHERE status = 'succeeded')::float8
+               / NULLIF(count(*), 0) AS ratio
+        FROM terminal
+    evidence:
+      backend: postgresql
+      requiredSignals:
+        - operations.status
+        - operations.tenant_id
+        - operations.created_at
+      readiness: available
+      onMissing: unknown
+    errorBudget:
+      type: ratio
+      allowedBadRatio: 0.01
+    burnRate:
+      short: {window: 1h, multiplier: 14.4}
+      long: {window: 6h, multiplier: 6}
+      maxBudgetFraction: 0.05
+      minEvents: 20
+    runbook: docs/runbooks/slo-capacity-certificate.md
+
+  - id: provider-latency
+    service: operation-worker
+    title: Provider step latency below 30s at p95
+    sli:
+      type: ratio
+      objectivePercent: 95.0
+      quantile: 0.95
+      thresholdSeconds: 30
+      window: 30d
+      good: "A provider step finishes within 30s (docs/performance-budgets.md, Operation step execution)."
+      total: "All completed provider step observations in the window; retries and queue wait stay separate samples."
+      query: |
+        sum(rate(hnb_provider_step_duration_seconds_bucket{le="30"}[5m]))
+        /
+        sum(rate(hnb_provider_step_duration_seconds_count[5m]))
+    evidence:
+      backend: prometheus
+      requiredSignals:
+        - hnb_provider_step_duration_seconds_bucket
+        - hnb_provider_step_duration_seconds_count
+      readiness: blocked
+      gap: "The worker HTTP driver emits no latency histogram and no spanmetrics rule derives one from Tempo spans."
+      onMissing: unknown
+    errorBudget:
+      type: ratio
+      allowedBadRatio: 0.05
+    burnRate:
+      short: {window: 1h, multiplier: 14.4}
+      long: {window: 6h, multiplier: 6}
+      maxBudgetFraction: 0.05
+      minEvents: 20
+    runbook: docs/deployment/decision-baseline.md
+
+  - id: alert-delivery
+    service: alert-manager
+    title: P1 alert delivery within 5 minutes
+    sli:
+      type: ratio
+      objectivePercent: 95.0
+      thresholdSeconds: 300
+      window: 30d
+      good: "A critical alert receives a delivery receipt within 300s of job scheduling."
+      total: "Delivered/read receipts for critical alerts first seen in the window; suppressed and failed jobs are bad samples, not omissions."
+      query: |
+        WITH receipts AS (
+          SELECT EXTRACT(EPOCH FROM (dr.delivered_at - nj.scheduled_at)) AS seconds
+          FROM delivery_records dr
+          JOIN notification_jobs nj ON nj.id = dr.job_id
+          JOIN alert_instances ai ON ai.id = nj.alert_id
+          WHERE ai.severity = 'critical'
+            AND ai.first_seen_at >= now() - :window
+            AND dr.state IN ('delivered', 'read')
+            AND dr.delivered_at >= nj.scheduled_at
+        )
+        SELECT count(*) FILTER (WHERE seconds <= 300)::float8
+               / NULLIF(count(*), 0) AS ratio
+        FROM receipts
+    evidence:
+      backend: postgresql
+      requiredSignals:
+        - alert_instances.severity
+        - alert_instances.first_seen_at
+        - notification_jobs.scheduled_at
+        - notification_jobs.alert_id
+        - delivery_records.delivered_at
+        - delivery_records.state
+      readiness: available
+      onMissing: unknown
+    errorBudget:
+      type: ratio
+      allowedBadRatio: 0.05
+    burnRate:
+      short: {window: 1h, multiplier: 14.4}
+      long: {window: 6h, multiplier: 6}
+      maxBudgetFraction: 0.05
+      minEvents: 20
+    runbook: docs/runbooks/slo-capacity-certificate.md
+
+  - id: restore-rto
+    service: platform
+    title: Restore RTO within 30 minutes
+    sli:
+      type: event
+      window: per-drill
+      objectiveSeconds: 1800
+      start: "declared failure / restore decision timestamp"
+      end: "business read/write probe succeeds after restore"
+      query: |
+        rto_seconds = finished_at - declared_failure_at
+        recovered = business_probe_ok == true
+    evidence:
+      backend: drill
+      artifact: docs/acceptance/reports/20261114-rto-rpo-drill.md
+      measuredSeconds: 33
+      scope: "PostgreSQL-only controlled drill; not a production failover or a full restore-set certificate."
+      readiness: drill-only
+      gap: "No continuous business probe or full restore-set drill feeds this SLI; the 33s result is one controlled PG-only marker drill and must not be extrapolated."
+      onMissing: unknown
+    errorBudget:
+      type: event
+      allowedMisses: 0
+    runbook: docs/restore-runbook.md

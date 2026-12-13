@@ -1,3 +1,12 @@
+---
+schemaVersion: hnb.runbook/v1
+id: RB-SLO-001
+title: "SLO / Capacity / Certificate Runbook"
+status: legacy
+owner: platform
+scope: "SLO dashboard, capacity evidence, certificate expiry and rotation"
+---
+
 # SLO / Capacity / Certificate Runbook
 
 Scope: Portal SLO dashboard (`/observability/slo`) and the backend endpoint

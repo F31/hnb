@@ -51,6 +51,7 @@ spec:
           image: {{ if .Values.global.imageRegistry }}{{ .Values.global.imageRegistry }}/{{ end }}{{ .Values.image.repository }}@{{ required "backup-worker.image.digest is required" .Values.image.digest }}
           imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" }}
           env:
+            {{ include "hnb.otelEnv" (dict "root" $ "service" "backup-worker") | nindent 12 }}
             - name: BACKUP_DIR
               value: {{ .Values.backup.directory | quote }}
             - name: BACKUP_PREFIX

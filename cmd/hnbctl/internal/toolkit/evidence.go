@@ -139,19 +139,52 @@ func (m *EvidenceMatrix) ProfileCertifiedFor(p Profile, backing string) bool {
 	return false
 }
 
+// ProfileBackings returns the data-plane backings a profile is certified for,
+// and whether the profile appears in the matrix at all. An entry that declares
+// no backing set is treated as "any backing", which is why callers must not
+// read an empty result as "none are allowed".
+func (m *EvidenceMatrix) ProfileBackings(p Profile) ([]string, bool) {
+	if m == nil {
+		return nil, false
+	}
+	for _, pr := range m.Profiles {
+		if pr.Name == string(p) {
+			return pr.Backings, true
+		}
+	}
+	return nil, false
+}
+
 // EvidenceGate applies the certified-capability gate to a config. This is
 // separate from structural Validate so an operator can edit a draft, while
 // install/resume refuses to act on combinations without certified evidence.
+//
+// The gate resolves the backing from the profile shape, because a config cannot
+// express the difference between bundled and in-cluster-ha: both enable the
+// bundled data-plane subcharts and only the rendered `global.backings` tells
+// them apart. An operator override is therefore enforced where it becomes
+// visible — RenderLockedChart — and this gate covers the profile's own default.
 func EvidenceGate(cfg *DeploymentConfig, m *EvidenceMatrix) []string {
 	if m == nil {
 		return []string{"capability evidence matrix is unavailable"}
 	}
 	var problems []string
-	if !m.ProfileCertified(cfg.Spec.Profile) {
+	backing := ""
+	if shape, ok := ProfileShape(cfg.Spec.Profile); ok {
+		backing = shape.Backings
+	}
+	if !m.ProfileCertifiedFor(cfg.Spec.Profile, backing) {
 		reason := "profile " + string(cfg.Spec.Profile) + " has no certified evidence"
+		if backing != "" {
+			reason += " for backing " + backing
+		}
 		for _, pr := range m.Profiles {
 			if pr.Name == string(cfg.Spec.Profile) {
-				reason = "profile " + string(cfg.Spec.Profile) + " is not certified: " + joinReasons(pr.Reasons)
+				reason = "profile " + string(cfg.Spec.Profile) + " is not certified"
+				if backing != "" {
+					reason += " for backing " + backing
+				}
+				reason += ": " + joinReasons(pr.Reasons)
 			}
 		}
 		problems = append(problems, reason)
@@ -215,13 +248,17 @@ var CurrentEvidence = &EvidenceMatrix{
 		{Version: "1.36.6", Status: "certified", Report: "docs/acceptance/reports/20261113-incluster-ha-failover.md"},
 	},
 	CNI: []EvidenceVersion{
-		{Plugin: "cilium", Version: "1.20.1", Status: "certified", Report: "docs/acceptance/reports/20261011-provider-ssh-ubuntu2404.md (cilium)"},
+		// Report must stay a bare path: " (cilium)" in the path made the
+		// reference unresolvable, and a citation nobody can open is not
+		// evidence. The plugin is already named in Plugin.
+		{Plugin: "cilium", Version: "1.20.1", Status: "certified", Report: "docs/acceptance/reports/20261011-provider-ssh-ubuntu2404.md"},
 	},
 	Profiles: []EvidenceProfile{
 		{Name: "Minimal", Status: "certified", Backings: []string{"bundled"}, Reasons: []string{"existing-route bundled full platform delivery E2E passed; see docs/acceptance/reports/20261016-existing-minimal-e2e.md. Bootstrap route remains blocked by its own route gate."}},
 		{Name: "LiteHA", Status: "certified", Backings: []string{"in-cluster-ha"}, Reasons: []string{"3 control-plane domains; CNPG primary failover RTO 15.851s with RPO=0 for committed row; JetStream node failover RTO 12.523s; see docs/acceptance/reports/20261113-incluster-ha-failover.md"}},
 		{Name: "Fused3", Status: "blocked", Backings: []string{"in-cluster-ha"}, Reasons: []string{"Fused-3 topology preflight/profile exists, but independent host-level failure, zone, resource-contention and quorum evidence is not yet executed"}},
 		{Name: "ManagementFleet", Status: "blocked", Backings: []string{"external"}, Reasons: []string{"management-only profile exists but external PG/NATS, multi-target fleet failover and no-workload-host evidence is not executed"}},
+		{Name: "Nano", Status: "blocked", Backings: []string{"bundled"}, Reasons: []string{"single-node edge capability boundary exists (render gate rejects unsupported components), but no edge install, offline/reconnect drill, upgrade-from-Minimal or resource-budget evidence is executed"}},
 		{Name: "StandardHA", Status: "blocked", Backings: []string{"in-cluster-ha", "external"}, Reasons: []string{"no certified HA topology evidence"}},
 		{Name: "Enterprise", Status: "blocked", Backings: []string{"in-cluster-ha", "external"}, Reasons: []string{"no capacity or recovery evidence"}},
 	},
@@ -236,4 +273,4 @@ var CurrentEvidence = &EvidenceMatrix{
 	},
 }
 
-var profilePattern = regexp.MustCompile(`^(Minimal|LiteHA|Fused3|ManagementFleet|StandardHA|Enterprise)$`)
+var profilePattern = regexp.MustCompile(`^(Nano|Minimal|LiteHA|Fused3|ManagementFleet|StandardHA|Enterprise)$`)

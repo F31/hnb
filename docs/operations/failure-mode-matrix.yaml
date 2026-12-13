@@ -1,0 +1,307 @@
+# Failure-mode matrix for the R0 production platform (HARD-010 / 10.4).
+#
+# One row per way a component actually fails, with what the operator can see
+# today and what they are supposed to do. The point is to keep the honest
+# answer visible: most recoveries are documented, most detections are not.
+#
+# detection.level is strictly one of:
+#   stored  -> a persisted column or read model the API already returns, so a
+#              human or a dashboard can see the state without new code
+#   defined -> a rule, SLO or probe is DEFINED in this tree but nothing in this
+#              repository evaluates it; treat it as "would alert if wired"
+#   gap     -> nothing observes this failure. Absence of an alert is not health.
+#
+# evidence.state is strictly one of:
+#   functional-drill -> a drill ran, but on a functional/evaluation cluster with
+#                       productionAuthorized=false; not a production certificate
+#   not-drilled      -> no run of this failure mode is recorded in this tree
+#
+# scripts/validate_architecture_docs.py checks that every componentRef, runbook
+# and detection ref exists, and that no row claims a level it cannot back.
+schemaVersion: hnb.failure-modes/v1
+status: draft
+review:
+  approver: null
+  reviewedAt: null
+
+modes:
+  - id: FM-001
+    component: apiserver
+    componentRef: cmd/apiserver
+    failure: "A single replica is lost (node drain, OOM kill, rollout)"
+    impact: "In-flight requests fail; the console shows errors until the pod is rescheduled. No data loss."
+    detection:
+      level: gap
+      refs: []
+      note: "The api-availability SLO has no probe: probe_success is not emitted anywhere in this repository, so the objective is unmeasurable today."
+    recovery:
+      runbook: docs/runbooks/ha-failover.md
+      steps: "Delete the pod and confirm the replacement becomes Ready; verify /health and /ready on the new replica."
+      bound: "not-declared"
+    evidence:
+      state: not-drilled
+      refs: []
+
+  - id: FM-002
+    component: apiserver
+    componentRef: cmd/apiserver
+    failure: "Process cannot start (bad config, duplicate route registration, missing secret)"
+    impact: "Total management API outage; every tenant is affected because there is one shared control plane."
+    detection:
+      level: gap
+      refs: []
+      note: "CrashLoopBackOff is visible in kubectl but no rule, alert or SLO watches restart counts."
+    recovery:
+      runbook: docs/runbooks/production-lifecycle.md
+      steps: "Read the container log for the fatal reason, correct the config or material, then re-apply. A duplicate mux pattern panics at startup by design."
+      bound: "not-declared"
+    evidence:
+      state: not-drilled
+      refs: []
+
+  - id: FM-003
+    component: platform-api
+    componentRef: cmd/platform-api
+    failure: "Process unavailable"
+    impact: "Intent submission, operation creation and tenant/secret reads fail; already-queued outbox work continues."
+    detection:
+      level: gap
+      refs: []
+      note: "No request counter or probe is shipped, so there is no signal to alert on."
+    recovery:
+      runbook: docs/runbooks/production-lifecycle.md
+      steps: "Restart the deployment; confirm the outbox relay reconnects and queued operations resume."
+      bound: "not-declared"
+    evidence:
+      state: not-drilled
+      refs: []
+
+  - id: FM-004
+    component: operation-worker
+    componentRef: cmd/operation-worker
+    failure: "Worker stopped for longer than the bounded window"
+    impact: "Operations stall; the outbox grows; leases expire and steps may be retried on recovery."
+    detection:
+      level: gap
+      refs: []
+      note: "No outbox-depth metric or lag alert exists. The duplicate-suppression window is 600s in JetStream, which bounds how long a safe stop may last."
+    recovery:
+      runbook: docs/runbooks/capacity-benchmark.md
+      steps: "Restart the worker, let the backlog drain, and verify each duplicate command produced exactly one execution and one completion."
+      bound: "300-600s stop window, inside the 600s JetStream dedupe window; the drain bound itself is NOT APPROVED"
+    evidence:
+      state: not-drilled
+      refs:
+        - docs/runbooks/capacity-benchmark.md
+
+  - id: FM-005
+    component: nats
+    componentRef: cmd/operation-worker/internal/nats
+    failure: "JetStream stream unavailable or a node lost"
+    impact: "Command publication blocks and retries; outbox rows accumulate; nothing is lost while the outbox retains them."
+    detection:
+      level: gap
+      refs: []
+      note: "No stream-depth or consumer-lag signal is collected."
+    recovery:
+      runbook: docs/runbooks/ha-failover.md
+      steps: "Restore the stream or node, confirm the relay publishes the accumulated outbox, then let the worker drain."
+      bound: "not-declared"
+    evidence:
+      state: not-drilled
+      refs: []
+
+  - id: FM-006
+    component: postgresql
+    componentRef: deploy/charts/hnb/charts/postgresql
+    failure: "Primary lost (pod or node)"
+    impact: "All writes fail; reads may continue on a replica. Failover is manual in the bundled topology."
+    detection:
+      level: gap
+      refs: []
+      note: "There is no PostgreSQL exporter or failover alert shipped here. A 15.851s promotion figure exists only as a drill measurement, not as a monitored objective."
+    recovery:
+      runbook: docs/runbooks/ha-failover.md
+      steps: "Promote the replica, repoint the DSNs, then confirm the API reconnects; verify idempotency keys did not double-apply."
+      bound: "not-declared"
+    evidence:
+      state: functional-drill
+      refs:
+        - docs/acceptance/reports/20261114-rto-rpo-drill.md
+
+  - id: FM-007
+    component: postgresql
+    componentRef: cmd/backup-worker
+    failure: "Data loss requiring restore from backup"
+    impact: "Tenant state rolls back to the last successful dump; operations accepted after that point are lost."
+    detection:
+      level: defined
+      refs:
+        - deploy/monitoring/hnb-slos.yaml
+      note: "restore-rto is defined but drill-only: the clock starts at a declared failure time, not at detection, so it cannot alert on its own."
+    recovery:
+      runbook: docs/runbooks/backup-restore.md
+      steps: "Restore into a clean database, verify the marker rows, then re-point the platform; a restore is only accepted with restoreAuthorized=true."
+      bound: "not-declared in production; the functional drill recorded rtoSeconds 33 / rpoSeconds 24"
+    evidence:
+      state: functional-drill
+      refs:
+        - docs/acceptance/reports/20261114-rto-rpo-drill.md
+      note: "functionalTest=true and productionAuthorized=false in that report, so it is evidence that the procedure works, not a production RTO certificate."
+
+  - id: FM-008
+    component: kms
+    componentRef: pkg/kms
+    failure: "KMS provider deactivated or master key unavailable"
+    impact: "Secret and kubeconfig reads fail closed; every operation that needs target credentials fails."
+    detection:
+      level: gap
+      refs: []
+      note: "Secret resolution filters on kp.is_active, so a deactivated provider silently makes reads return no rows rather than error loudly."
+    recovery:
+      runbook: docs/runbooks/security-rollout.md
+      steps: "Reactivate or re-register the provider, confirm the secret version still resolves, then retry the failed operation."
+      bound: "not-declared"
+    evidence:
+      state: not-drilled
+      refs: []
+
+  - id: FM-009
+    component: tunnel-server
+    componentRef: cmd/tunnel-server
+    failure: "Tunnel server unavailable"
+    impact: "All candidate-side agents disconnect; no operations can reach targets; health goes stale for every target."
+    detection:
+      level: stored
+      refs:
+        - cmd/apiserver/internal/handler/fleet_targets.go
+      note: "runtime_targets.freshness_state and connectivity_state are returned verbatim, so a stale fleet is visible without new instrumentation."
+    recovery:
+      runbook: docs/runbooks/production-lifecycle.md
+      steps: "Restart the tunnel server, confirm agents reconnect, then verify freshness returns to FRESH rather than assuming reconnect worked."
+      bound: "not-declared"
+    evidence:
+      state: not-drilled
+      refs: []
+
+  - id: FM-010
+    component: cluster-agent
+    componentRef: cmd/cluster-agent
+    failure: "Agent offline on a candidate cluster"
+    impact: "That target stops reporting and cannot execute; other targets are unaffected."
+    detection:
+      level: stored
+      refs:
+        - cmd/apiserver/internal/handler/fleet_targets.go
+      note: "Fleet targets exposes UNKNOWN/DISCONNECTED/STALE as stored states; it does not infer health, so an absent row stays UNKNOWN instead of looking healthy."
+    recovery:
+      runbook: docs/runbooks/production-lifecycle.md
+      steps: "Restart the agent; if its session expired, re-enroll with a fresh scoped token and confirm the target returns to CONNECTED."
+      bound: "not-declared"
+    evidence:
+      state: not-drilled
+      refs:
+        - docs/acceptance/reports/20261112-s2-disconnect-reconnect.md
+
+  - id: FM-011
+    component: providers
+    componentRef: cmd/kubernetes-provider
+    failure: "Provider crash during a step, or a target API it cannot serve"
+    impact: "The step fails and the operation records a failure; the control plane keeps running. karmada-provider refuses to start on an untested API instead of degrading."
+    detection:
+      level: defined
+      refs:
+        - deploy/monitoring/hnb-slos.yaml
+      note: "operation-success is defined over operation rows; provider-latency is blocked because no latency samples are emitted. Nothing evaluates them in this repository."
+    recovery:
+      runbook: docs/runbooks/production-lifecycle.md
+      steps: "Inspect the operation failure, correct provider credentials or the target API version, then retry the step; do not re-create the operation."
+      bound: "not-declared"
+    evidence:
+      state: not-drilled
+      refs: []
+
+  - id: FM-012
+    component: projection-controller
+    componentRef: cmd/projection-controller
+    failure: "Controller stopped while desired state changes"
+    impact: "CRDs stop converging; drift accumulates silently because status.drift is only written by the running controller."
+    detection:
+      level: gap
+      refs: []
+      note: "No heartbeat or reconcile-lag signal exists, and a stopped controller cannot report its own drift."
+    recovery:
+      runbook: docs/runbooks/ha-failover.md
+      steps: "Restart the single writer (Recreate strategy), then watch status.drift disappear only after a real re-reconcile; a removed drift field must not be assumed correct."
+      bound: "not-declared"
+    evidence:
+      state: not-drilled
+      refs: []
+
+  - id: FM-013
+    component: backup-worker
+    componentRef: cmd/backup-worker
+    failure: "Backup job fails or is never scheduled"
+    impact: "RPO degrades silently: restores still work, but to an older dump than anyone believes."
+    detection:
+      level: gap
+      refs: []
+      note: "No last-successful-backup timestamp is exposed as a metric, and no rule watches job failure."
+    recovery:
+      runbook: docs/runbooks/backup-restore.md
+      steps: "Check the job history for the missing run, fix the cause, run a backup immediately, and verify the dump opens before trusting it."
+      bound: "not-declared"
+    evidence:
+      state: not-drilled
+      refs: []
+
+  - id: FM-014
+    component: monitoring
+    componentRef: deploy/monitoring
+    failure: "Prometheus/Alertmanager/Loki/Tempo unavailable"
+    impact: "The platform keeps serving but becomes blind: SLOs report Unknown, alerts cannot fire, and trace/log correlation is lost."
+    detection:
+      level: gap
+      refs: []
+      note: "This is the failure that removes detection itself; there is no watchdog outside the stack."
+    recovery:
+      runbook: docs/runbooks/ops-alert-rules.md
+      steps: "Restore the stack, then confirm objectives resume reporting values instead of Unknown; do not backfill the gap."
+      bound: "not-declared"
+    evidence:
+      state: not-drilled
+      refs: []
+
+  - id: FM-015
+    component: portal
+    componentRef: deploy/charts/hnb/charts/portal
+    failure: "Console unavailable or serving a stale build"
+    impact: "Operators cannot use the UI; the API and all operations continue."
+    detection:
+      level: gap
+      refs: []
+      note: "No availability probe or front-end error budget is defined."
+    recovery:
+      runbook: docs/runbooks/production-lifecycle.md
+      steps: "Restart the deployment and confirm the served asset digest matches the released build."
+      bound: "not-declared"
+    evidence:
+      state: not-drilled
+      refs: []
+
+  - id: FM-016
+    component: gateway
+    componentRef: cmd/hnb-core-provider
+    failure: "TLS certificate expired on a published hostname"
+    impact: "Console and API calls fail TLS verification for that host; other listeners are unaffected."
+    detection:
+      level: gap
+      refs: []
+      note: "network_inventory inspects certificate expiry, but only when an operator queries it; nothing sweeps certificates on a schedule."
+    recovery:
+      runbook: docs/runbooks/security-rollout.md
+      steps: "Renew the certificate secret, confirm the listener reloads, then re-query the inventory diagnostics rather than assuming the reload happened."
+      bound: "not-declared"
+    evidence:
+      state: not-drilled
+      refs: []

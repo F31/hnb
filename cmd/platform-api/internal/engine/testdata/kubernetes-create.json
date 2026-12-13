@@ -16,6 +16,18 @@
     "expiresAt": "2027-08-01T00:00:00Z"
   },
   "intentId": "actor-1",
+  "manifestAttestation": {
+    "providerId": "runtime-target.lifecycle.kubernetes",
+    "providerVersion": "1.0.0",
+    "manifestDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "signerKeyId": "fixture-signer",
+    "signedDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "signatureVerified": true,
+    "compatibility": {},
+    "rollout": {
+      "strategy": "immediate"
+    }
+  },
   "planId": "plan-k8s-create-1",
   "policyDecisionRefs": [
     "matrix:1.0.0",
@@ -33,7 +45,7 @@
       "version": "1"
     }
   ],
-  "semanticDigest": "sha256:9f403d7df7407ef9540c65c8fdab72e3fcb95685d1616a3385d260fcaea0c2de",
+  "semanticDigest": "sha256:7f613b2f64397f340506cd91d2be1b408151401302d9bcbe774a77a8f26567c2",
   "steps": [
     {
       "stepId": "runtime_target.kubernetes.provision-and-register",

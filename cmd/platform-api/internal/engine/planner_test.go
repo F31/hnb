@@ -12,13 +12,13 @@ func (storagePlannerResolver) ResolveLifecycleProvider(context.Context, Compatib
 	return ProviderResolution{}, nil
 }
 func (storagePlannerResolver) ResolveStorageProvider(_ context.Context, action string) (ProviderResolution, error) {
-	return ProviderResolution{ProviderID: "kubernetes-provider", ProviderVersion: "0.2.0", ProviderDigest: "sha256:" + strings.Repeat("a", 64), EvidenceRef: "evidence://storage.binding." + action}, nil
+	return attested(ProviderResolution{ProviderID: "kubernetes-provider", ProviderVersion: "0.2.0", ProviderDigest: "sha256:" + strings.Repeat("a", 64), EvidenceRef: "evidence://storage.binding." + action}), nil
 }
 func (storagePlannerResolver) ResolveStorageDriverProvider(_ context.Context, request StorageDriverRequest) (ProviderResolution, error) {
-	return ProviderResolution{ProviderID: request.PackageID, ProviderVersion: request.PackageVersion, ProviderDigest: "sha256:" + strings.Repeat("a", 64), EvidenceRef: "evidence://storage.driver." + request.Action, PackageID: request.PackageID, PackageVersion: request.PackageVersion, PackageDigest: "sha256:" + strings.Repeat("b", 64), Provisioners: []string{"example.csi.io"}, CapabilityClaims: map[string]any{"expansion": "Supported"}, RollbackVersion: request.CurrentVersion}, nil
+	return attested(ProviderResolution{ProviderID: request.PackageID, ProviderVersion: request.PackageVersion, ProviderDigest: "sha256:" + strings.Repeat("a", 64), EvidenceRef: "evidence://storage.driver." + request.Action, PackageID: request.PackageID, PackageVersion: request.PackageVersion, PackageDigest: "sha256:" + strings.Repeat("b", 64), Provisioners: []string{"example.csi.io"}, CapabilityClaims: map[string]any{"expansion": "Supported"}, RollbackVersion: request.CurrentVersion}), nil
 }
 func (storagePlannerResolver) ResolveRetainedVolumeProvider(_ context.Context, request RetainedVolumeProviderRequest) (ProviderResolution, error) {
-	return ProviderResolution{ProviderID: request.ProviderID, ProviderVersion: "1.0.0", ProviderDigest: "sha256:" + strings.Repeat("c", 64), EvidenceRef: "evidence://storage.retained-volume." + request.Action}, nil
+	return attested(ProviderResolution{ProviderID: request.ProviderID, ProviderVersion: "1.0.0", ProviderDigest: "sha256:" + strings.Repeat("c", 64), EvidenceRef: "evidence://storage.retained-volume." + request.Action}), nil
 }
 
 func TestPlanDeterminism(t *testing.T) {

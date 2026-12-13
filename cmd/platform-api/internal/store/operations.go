@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -553,7 +554,11 @@ type outboxEvent struct {
 	EnvironmentID   string
 	ActorID         string
 	CorrelationID   string
-	Payload         any
+	// TraceID is the canonical 32-hex ID adopted at API entry. It travels in
+	// the outbox payload (there is no outbox column) and is recovered from the
+	// intent_received audit row when a later approval dispatches steps.
+	TraceID string
+	Payload any
 }
 
 // insertStepRequestedEvent writes one pending step-requested command for the
@@ -585,7 +590,11 @@ func insertStepRequestedEvent(ctx context.Context, tx *sql.Tx, op *Operation, st
 }
 
 func insertOutboxEvent(ctx context.Context, tx *sql.Tx, event outboxEvent) error {
-	payload, err := json.Marshal(event.Payload)
+	traceID := event.TraceID
+	if traceID == "" && event.OperationID != "" {
+		traceID = traceIDForOperationTx(ctx, tx, event.OperationID)
+	}
+	payload, err := json.Marshal(withOutboxTraceID(event.Payload, traceID))
 	if err != nil {
 		return fmt.Errorf("marshal outbox payload: %w", err)
 	}
@@ -611,6 +620,42 @@ func insertOutboxEvent(ctx context.Context, tx *sql.Tx, event outboxEvent) error
 		return fmt.Errorf("insert step-requested outbox event: %w", err)
 	}
 	return nil
+}
+
+// withOutboxTraceID stamps the durable trace carrier into the event payload.
+// Outbox events intentionally have no trace_id column: their payload is the
+// command that the relay publishes, and adding a field there keeps the trace
+// next to the step request it belongs to.
+func withOutboxTraceID(payload any, traceID string) any {
+	if traceID == "" {
+		return payload
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return payload
+	}
+	var object map[string]any
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return payload
+	}
+	object["traceId"] = traceID
+	return object
+}
+
+// traceIDForOperationTx recovers the submission-time trace from the audit
+// evidence written in the same (or an earlier) transaction. It avoids a new
+// column on operations while keeping the original trace across approval,
+// which may be submitted in a later HTTP request with a different trace.
+func traceIDForOperationTx(ctx context.Context, tx *sql.Tx, operationID string) string {
+	var traceID sql.NullString
+	if err := tx.QueryRowContext(ctx, `
+		SELECT trace_id FROM security_audit_events
+		WHERE operation_id = $1 AND event_type = 'intent_received'
+		ORDER BY occurred_at DESC LIMIT 1`, operationID,
+	).Scan(&traceID); err != nil || !traceID.Valid {
+		return ""
+	}
+	return traceID.String
 }
 
 func planStepID(step StepInput, index int) string {
@@ -725,6 +770,79 @@ type IntentSubmitCommand struct {
 	ProvisionTarget       *ProvisionRuntimeTarget
 }
 
+// ErrPolicyVersionMalformed reports a policy snapshot label that is not
+// `<policy_key>:<version>`. It is returned instead of silently dropping the
+// reference: an unparsable label would leave the Operation unauditable while
+// looking like a successful submission.
+var ErrPolicyVersionMalformed = errors.New("policy version is not <policy_key>:<version>")
+
+// operationPolicyRef is the policy decision an Operation was admitted under
+// (HARD-006 6.6). It mirrors the columns added by migration 118.
+type operationPolicyRef struct {
+	Key         string
+	Version     int64
+	Decision    string
+	VersionedID string
+}
+
+// resolveOperationPolicyRef derives the policy reference recorded on the
+// Operation row from the caller's IAM policy snapshot label.
+//
+// Decision is always `allow`: the row only exists because every gate on the way
+// to SubmitIntent (permission snapshot, stale-target admission, confirmation)
+// passed. A `deny` outcome is written to the audit trail before the request is
+// refused and never reaches Operation creation, so `policy_decision IS DISTINCT
+// FROM 'allow'` on a live row is a defect signal rather than a normal state.
+//
+// A blank label yields a nil reference (NULL columns) rather than an error, so
+// internal callers that have no policy snapshot keep working; a *malformed*
+// label is an error because it must not be mistaken for "no policy".
+func resolveOperationPolicyRef(ctx context.Context, tx *sql.Tx, tenantID, policyVersion string) (*operationPolicyRef, error) {
+	label := strings.TrimSpace(policyVersion)
+	if label == "" {
+		return nil, nil
+	}
+	key, version, ok := splitPolicyVersion(label)
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", ErrPolicyVersionMalformed, label)
+	}
+	ref := &operationPolicyRef{Key: key, Version: version, Decision: "allow"}
+	// The FK is only satisfiable when the version is materialised as a row.
+	// The built-in default policy is served from the IAM snapshot and has no
+	// row, which is a recorded gap, not a write failure.
+	var versionedID string
+	err := tx.QueryRowContext(ctx, `
+		SELECT id FROM authorization_policy_versions
+		WHERE tenant_id = $1 AND policy_key = $2 AND version = $3`,
+		tenantID, ref.Key, ref.Version).Scan(&versionedID)
+	switch {
+	case err == nil:
+		ref.VersionedID = versionedID
+	case errors.Is(err, sql.ErrNoRows):
+	default:
+		return nil, fmt.Errorf("resolve policy version %q: %w", label, err)
+	}
+	return ref, nil
+}
+
+// splitPolicyVersion parses the IAM policy snapshot label `<policy_key>:<version>`.
+// The key may itself contain colons, so the split happens at the last one.
+func splitPolicyVersion(label string) (string, int64, bool) {
+	idx := strings.LastIndex(label, ":")
+	if idx <= 0 || idx == len(label)-1 {
+		return "", 0, false
+	}
+	version, err := strconv.ParseInt(label[idx+1:], 10, 64)
+	if err != nil || version <= 0 {
+		return "", 0, false
+	}
+	key := strings.TrimSpace(label[:idx])
+	if key == "" {
+		return "", 0, false
+	}
+	return key, version, true
+}
+
 // SubmitIntent atomically persists runtime_intent, execution_plan, operation,
 // steps, audit evidence, read model, and outbox events in a single transaction
 // (OP-007). Idempotency is scoped to (tenant + intentKind + idempotencyKey).
@@ -779,6 +897,11 @@ func (s *PGStore) SubmitIntent(ctx context.Context, cmd IntentSubmitCommand) (*O
 		}
 	}
 
+	policyRef, err := resolveOperationPolicyRef(ctx, tx, cmd.TenantID, cmd.PolicyVersion)
+	if err != nil {
+		return nil, false, err
+	}
+
 	planJSON, err := json.Marshal(cmd.ExecutionPlan)
 	if err != nil {
 		return nil, false, fmt.Errorf("marshal execution plan JSON: %w", err)
@@ -825,20 +948,28 @@ func (s *PGStore) SubmitIntent(ctx context.Context, cmd IntentSubmitCommand) (*O
 	})
 
 	var existingOpID string
+	// Policy reference columns come last so the positional arguments of the
+	// existing tuple keep their order. Nulls (not empty strings) are written when
+	// no policy snapshot was supplied; the all-or-none CHECK in migration 118
+	// refuses a half-populated reference.
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO operations (
 			id, tenant_id, project_id, environment_id, namespace_id,
 			plan_id, operation_type, status, initiated_by,
 			correlation_id, idempotency_key, plan_digest, status_reason,
-			total_steps, tags
+			total_steps, tags,
+			policy_key, policy_version, policy_decision, stale_policy_outcome
 		) VALUES ($1, $2, NULLIF($3,''), NULLIF($4,''), NULLIF($5,''),
-			$6, $7, $8, $9, $10, $11, $12, '', $13, $14)
+			$6, $7, $8, $9, $10, $11, $12, '', $13, $14,
+			$15, $16, $17, $18)
 		ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
 		RETURNING id`,
 		opID, cmd.TenantID, "", "", "",
 		planID, operationType, initialStatus, cmd.InitiatedBy,
 		correlationID, lookupKey, planDigestHex,
 		len(cmd.ExecutionPlan.Steps), string(tagsJSON),
+		policyKeyArg(policyRef), policyVersionArg(policyRef), policyDecisionArg(policyRef),
+		nullIfEmpty(cmd.StalePolicyOutcome),
 	).Scan(&existingOpID)
 	if errors.Is(err, sql.ErrNoRows) {
 		commitment, getErr := getIntentCommitmentTx(ctx, tx, cmd.TenantID, string(cmd.Intent.Kind), cmd.CommitmentAction, idemKey)
@@ -932,7 +1063,7 @@ func (s *PGStore) SubmitIntent(ctx context.Context, cmd IntentSubmitCommand) (*O
 		return nil, false, err
 	}
 
-	if err := insertSecurityAudit(ctx, tx, cmd, opID, planID, intentDigest); err != nil {
+	if err := insertSecurityAudit(ctx, tx, cmd, opID, planID, intentDigest, policyRef); err != nil {
 		return nil, false, err
 	}
 
@@ -977,6 +1108,7 @@ func (s *PGStore) SubmitIntent(ctx context.Context, cmd IntentSubmitCommand) (*O
 				TenantID:       cmd.TenantID,
 				ActorID:        cmd.InitiatedBy,
 				CorrelationID:  correlationID,
+				TraceID:        cmd.TraceID,
 				Payload:        payload,
 			}); err != nil {
 				return nil, false, err
@@ -1197,7 +1329,7 @@ func insertRuntimeIntent(ctx context.Context, tx *sql.Tx, cmd IntentSubmitComman
 	return err
 }
 
-func insertSecurityAudit(ctx context.Context, tx *sql.Tx, cmd IntentSubmitCommand, opID, planID, intentDigest string) error {
+func insertSecurityAudit(ctx context.Context, tx *sql.Tx, cmd IntentSubmitCommand, opID, planID, intentDigest string, policyRef *operationPolicyRef) error {
 	scopeJSON, err := json.Marshal(cmd.AuthorizationScope)
 	if err != nil {
 		return fmt.Errorf("marshal authorization scope: %w", err)
@@ -1220,19 +1352,29 @@ func insertSecurityAudit(ctx context.Context, tx *sql.Tx, cmd IntentSubmitComman
 		"delegation_key_id":     cmd.DelegationKeyID,
 		"policy_version":        cmd.PolicyVersion,
 	}
+	// The audit row carries the same policy reference as the Operation row, so
+	// the two can be joined on identity rather than on a free-text label. The
+	// UUID is NULL when the policy version has no materialised row.
+	var policyVersionID any
+	if policyRef != nil && policyRef.VersionedID != "" {
+		policyVersionID = policyRef.VersionedID
+	}
 	decisionJSON, _ := json.Marshal(detail)
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO security_audit_events (
 			tenant_id, subject_id, event_type, decision, reason_code,
 			action, resource_kind, resource_id, scope,
 			correlation_id, trace_id, outcome, detail, execution_plan_id, operation_id,
-			service_subject, actor_membership_id, delegation_token_id, delegation_key_id
+			service_subject, actor_membership_id, delegation_token_id, delegation_key_id,
+			policy_version_id
 		) VALUES ($1, $2, 'intent_received', 'allow', '',
 			$3, 'cluster', NULLIF($4,''), $5,
-			$6, $7, 'accepted', $8, $9, $10, $11, NULLIF($12,''), $13, $14)`,
+			$6, $7, 'accepted', $8, $9, $10, $11, NULLIF($12,''), $13, $14,
+			$15)`,
 		cmd.TenantID, cmd.SubjectID, cmd.CommitmentAction, cmd.RuntimeTargetID, string(scopeJSON),
 		cmd.CorrelationID, cmd.TraceID, string(decisionJSON), planID, opID, cmd.ServiceSubject,
 		cmd.MembershipID, cmd.DelegationTokenID, cmd.DelegationKeyID,
+		policyVersionID,
 	)
 	if err != nil {
 		return fmt.Errorf("insert security audit event: %w", err)
@@ -1254,6 +1396,37 @@ func optionalUUID(value string) string {
 		return ""
 	}
 	return value
+}
+
+// nullIfEmpty writes SQL NULL instead of an empty string. The policy columns in
+// migration 118 are all-or-none, so "" must never be mistaken for a recorded
+// reference.
+func nullIfEmpty(value string) any {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return value
+}
+
+func policyKeyArg(ref *operationPolicyRef) any {
+	if ref == nil {
+		return nil
+	}
+	return ref.Key
+}
+
+func policyVersionArg(ref *operationPolicyRef) any {
+	if ref == nil {
+		return nil
+	}
+	return ref.Version
+}
+
+func policyDecisionArg(ref *operationPolicyRef) any {
+	if ref == nil {
+		return nil
+	}
+	return ref.Decision
 }
 
 func getIntentCommitmentTx(ctx context.Context, tx *sql.Tx, tenantID, kind, action, idempotencyKey string) (*IntentCommitment, error) {

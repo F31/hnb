@@ -14,7 +14,10 @@
     "contracts:test": "node --test scripts/contracts.test.mjs",
     "contracts:check": "npm run contracts:test && npm run readiness:test && npm run contracts:validate",
     "readiness:check": "node scripts/validate-product-readiness.mjs",
-    "readiness:test": "node --test scripts/validate-product-readiness.test.mjs"
+    "readiness:test": "node --test scripts/validate-product-readiness.test.mjs",
+    "docs:facts": "node scripts/repo-facts.mjs",
+    "docs:check": "node scripts/validate-docs-facts.mjs",
+    "docs:test": "node --test scripts/repo-facts.test.mjs scripts/validate-docs-facts.test.mjs"
   },
   "devDependencies": {
     "@bufbuild/protobuf": "2.12.1",

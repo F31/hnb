@@ -211,3 +211,57 @@ func TestCollectRejectsLooseConsoleTokenFile(t *testing.T) {
 		t.Fatal("collect wrote an archive despite a loose token file")
 	}
 }
+
+// 上传 307 跳到明文 http：必须在跳转前拒绝，且明文端点一次都不能被访问。
+func TestCollectUploadRefusesRedirectToPlainHTTP(t *testing.T) {
+	var plaintextHit bool
+	plaintext := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		plaintextHit = true
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer plaintext.Close()
+	redirector := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plaintext.URL+"/upload", http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+	platformClientOverride = redirector.Client()
+	t.Cleanup(func() { platformClientOverride = nil })
+
+	output := filepath.Join(t.TempDir(), "diagnostics.tar.gz")
+	code, _, errOut := runCLI(t, "collect", "--output", output, "--upload-url", redirector.URL)
+	if code == ExitSuccess {
+		t.Fatalf("upload followed a redirect to plain HTTP: %s", errOut)
+	}
+	if plaintextHit {
+		t.Fatal("the bundle was sent to a plaintext endpoint")
+	}
+	if !strings.Contains(errOut, "non-HTTPS") {
+		t.Fatalf("refusal did not name the cause: %s", errOut)
+	}
+}
+
+// 诊断取数同理：跳转明文会把 bearer token 送出去。
+func TestCollectFactsRefuseRedirectToPlainHTTP(t *testing.T) {
+	var plaintextHit bool
+	plaintext := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		plaintextHit = true
+		_, _ = w.Write([]byte(`{"code":0}`))
+	}))
+	defer plaintext.Close()
+	redirector := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plaintext.URL+"/api/v1/diagnostics/summary", http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+	platformClientOverride = redirector.Client()
+	t.Cleanup(func() { platformClientOverride = nil })
+
+	output := filepath.Join(t.TempDir(), "diagnostics.tar.gz")
+	code, _, errOut := runCLI(t, "collect", "--output", output,
+		"--console-url", redirector.URL, "--console-token-file", writeTokenFile(t))
+	if code == ExitSuccess {
+		t.Fatalf("diagnostics fetch followed a redirect to plain HTTP: %s", errOut)
+	}
+	if plaintextHit {
+		t.Fatal("the console bearer token was sent to a plaintext endpoint")
+	}
+}

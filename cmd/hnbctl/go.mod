@@ -3,6 +3,7 @@ module github.com/F31/hnb/cmd/hnbctl
 go 1.24.0
 
 require (
+	github.com/F31/hnb/pkg/core v0.0.0
 	github.com/F31/hnb/pkg/db v0.0.0
 	github.com/F31/hnb/pkg/iam v0.0.0
 	github.com/F31/hnb/pkg/provision v0.0.0
@@ -40,6 +41,8 @@ require (
 	sigs.k8s.io/structured-merge-diff/v6 v6.3.0 // indirect
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
+
+replace github.com/F31/hnb/pkg/core => ../../pkg/core
 
 replace github.com/F31/hnb/pkg/db => ../../pkg/db
 

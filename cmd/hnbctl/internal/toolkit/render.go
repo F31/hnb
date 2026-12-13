@@ -52,16 +52,28 @@ func RenderLockedChart(ctx context.Context, cfg *DeploymentConfig, lock *Release
 	if !matched {
 		return nil, fmt.Errorf("chart package does not match release lock")
 	}
+	// The render stage is the first place the effective backing is visible: a
+	// config cannot distinguish bundled from in-cluster-ha, but the bindings
+	// declare it. A profile certified only for in-cluster-ha must not render
+	// with bundled or external just because the profile name is certified.
+	backing := ""
+	if shape, ok := ProfileShape(cfg.Spec.Profile); ok {
+		backing = shape.Backings
+	}
 	values := map[string]any{}
 	if err := yaml.Unmarshal(bindings, &values); err != nil {
 		return nil, fmt.Errorf("invalid binding values")
 	}
 	if global, ok := values["global"].(map[string]any); ok {
-		if backing, _ := global["backings"].(string); backing != "" {
-			if !knownBacking(backing) {
-				return nil, fmt.Errorf("unknown global.backings %q", backing)
+		if declared, _ := global["backings"].(string); declared != "" {
+			if !knownBacking(declared) {
+				return nil, fmt.Errorf("unknown global.backings %q", declared)
 			}
+			backing = declared
 		}
+	}
+	if cfg.Spec.Profile != ProfileMinimal && !CurrentEvidence.ProfileCertifiedFor(cfg.Spec.Profile, backing) {
+		return nil, fmt.Errorf("profile %s has no certified evidence for backing %s", cfg.Spec.Profile, backing)
 	}
 	// Reject inline connection credentials even if a later override would hide
 	// them: they must never be copied to Helm values or retained output.
@@ -175,6 +187,10 @@ func RenderLockedChart(ctx context.Context, cfg *DeploymentConfig, lock *Release
 	reader := tar.NewReader(gz)
 	overlayNames := []string{"minimal"}
 	switch cfg.Spec.Profile {
+	case ProfileNano:
+		// Nano/Edge is its own composition, not Minimal minus components: the
+		// overlay must also be able to omit resources Minimal declares.
+		overlayNames = []string{"nano"}
 	case ProfileLiteHA:
 		overlayNames = append(overlayNames, "lite-ha")
 	case ProfileFused3:

@@ -10,6 +10,62 @@ env:
   GO_VERSION: "1.26.0"
 
 jobs:
+  docs-facts:
+    name: Documentation Facts
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # No npm install: these gates are dependency-free on purpose, so a broken
+      # lockfile cannot mask documentation drift.
+      - run: node scripts/validate-docs-facts.mjs
+      - run: node --test scripts/repo-facts.test.mjs scripts/validate-docs-facts.test.mjs
+
+  # The Python gates below were written over several slices but no workflow ran
+  # them: `deploy/monitoring`, `deploy/compat` and `scripts` all had suites that
+  # only ever passed on a developer machine. A gate nothing executes is a
+  # comment, so they run here with a pinned interpreter.
+  python-gates:
+    name: Python Gates
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install --quiet pyyaml
+      - run: python3 scripts/validate_architecture_docs.py
+      - run: python3 scripts/validate_runbooks.py
+      - run: python3 scripts/validate_provider_compat.py
+      - run: python3 scripts/validate_conformance_alerting.py
+      - run: python3 scripts/validate_feature_flags.py
+      # 12.2/12.3: fail-closed static proof that the projection stays a read
+      # model (DB-only path survives disabling CRDs) and the stale policy runs
+      # audit-first over all four outcomes. Live drills remain separate.
+      - run: python3 scripts/validate_runtime_fallback.py
+      # HARD-001 gate body: bind the Go readiness verdict to the CLI call sites
+      # and the register so install/upgrade cannot revert to a false-true claim.
+      - run: python3 scripts/validate_readiness_wiring.py
+      # HARD-002 HA-safe defaults: lock PDB coverage, topology spread +
+      # priority classes, 3-replica Alertmanager, enrollment-based agent session
+      # (no static host-cluster token), and the single-point inventory against
+      # regression. Live HA3N / failover drills remain separate evidence.
+      - run: python3 scripts/validate_ha_hardening.py
+      # HARD-004 security evidence: lock session rotation/revocation semantics
+      # and deny the audit-trail/threat-checklist from claiming a fake approval.
+      # Live rotation drills and external security audits remain separate.
+      - run: python3 scripts/validate_security_hardening.py
+      - run: python3 scripts/validate_migration_rollback.py
+      # HARD-001 readiness is coherent-but-BLOCKED today; the gate validates
+      # register/source coherence (not authorization) so CI stays green while
+      # honest. A release job that needs production adds --require-authorized.
+      - run: python3 scripts/validate_production_readiness.py
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - run: python3 -m unittest discover -s deploy/monitoring -p 'test_*.py'
+      - run: python3 -m unittest discover -s deploy/compat -p 'test_*.py'
+
   cluster-contract-drift:
     name: Cluster Contract Drift
     runs-on: ubuntu-24.04
@@ -138,3 +194,61 @@ jobs:
       - name: Lint Helm chart
         run: |
           helm lint deploy/charts/hnb
+
+  # 12.5: chart render tests were run only on developer machines. Four of them
+  # shell out to `go run ./ capacity`, so this job needs Go and Helm together.
+  chart-tests:
+    name: Chart Render Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: helm/kind-action@v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install --quiet pyyaml
+      - name: Chart render / profile / CRD tests
+        run: cd deploy/charts/hnb && python3 -m unittest test_candidate_components test_profiles test_crds
+
+  # 12.5: the Vue UI suite had no CI job; contracts:test only covers the
+  # generated API contracts, not a single component test.
+  ui-tests:
+    name: UI Tests
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Unit tests
+        run: pnpm test:run
+      - name: Typecheck
+        run: pnpm typecheck
+
+  # 12.5: openspec validate was never run by CI. The active change is held to
+  # strict mode; the whole repo is checked in non-strict mode because 17 legacy
+  # specs fail strict validation on long-text warnings unrelated to this change.
+  openspec-gate:
+    name: OpenSpec Validation
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Active change (strict)
+        run: npx --yes @fission-ai/openspec@2.3.0 validate production-platform-hardening --type change --strict
+      - name: Whole repo (non-strict)
+        run: npx --yes @fission-ai/openspec@2.3.0 validate --all

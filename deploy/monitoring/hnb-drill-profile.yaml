@@ -1,0 +1,83 @@
+# Machine-readable 60s critical alert drill + 72h soak definition (HARD-007 / 7.6).
+#
+# PROPOSED, not executed. This file defines what an operator must capture; it is
+# not evidence that a drill, a soak, Alertmanager delivery, a burn-rate breach
+# or a production failover has happened. `status: proposed` cannot be promoted
+# without the G0.5 approval recorded in docs/deployment/production-slo-rto-rpo.md.
+#
+# The 60s deadline is an operational drill target, stricter than the 300s P1
+# delivery SLO in hnb-slos.yaml. Passing this drill does not prove the 30d SLO.
+schemaVersion: hnb.drill-profile/v1
+status: proposed
+approval:
+  gate: G0.5
+  state: blocked
+  reference: docs/deployment/production-slo-rto-rpo.md
+
+procedure:
+  alertDrill: docs/runbooks/alert-drill.md
+  burnRate: docs/runbooks/slo-burnrate-alerts.md
+  evidenceTemplate: docs/acceptance/hardening-observability-evidence-template.md
+
+criticalAlert60s:
+  id: critical-alert-60s
+  endpoint: "POST /api/v1/alerts/drill"
+  auth: "Authorization: Bearer <operator drill token from Secret>"
+  trigger:
+    tenantId: from-environment
+    severity: critical
+    fingerprint: notification-drill
+    labels: {source: drill, drill: "true"}
+  timeline:
+    firedAt: t0
+    deliveryDeadlineSeconds: 60
+    resolvedAt: "t0 + 60s"
+  passCriteria:
+    - "Firing response carries status=firing and a non-empty eventId."
+    - "Exactly one notification_jobs row per cycle, keyed by the drill fingerprint/idempotency key."
+    - "Every channel in the runtime configuration snapshot has a delivered/read receipt within 60s of scheduled_at."
+    - "No duplicate delivery receipt for the same job and channel."
+    - "The same trace ID is present in the entry span, alert audit, notification job audit and log artifacts."
+    - "Resolution creates a distinct recovery event and clears the drill alert."
+  verification:
+    channels: runtime-configuration-snapshot
+    clock: "notification_jobs.scheduled_at -> delivery_records.delivered_at"
+    unknownPolicy: "Missing receipt, query error or zero denominator means Unknown, never pass."
+  scope:
+    excludes:
+      - "burn-rate evaluator (prometheus signals blocked; postgresql evaluator not shipped)"
+      - "30d SLO error budget or real breach paging"
+      - "production failover / full restore-set RTO"
+
+soak72h:
+  id: soak-72h
+  windowHours: 72
+  intervalHours: 6
+  requiredCycles: 12
+  maxMissedCycles: 0
+  perCycle: critical-alert-60s
+  continuousSamples:
+    - slo: operation-success
+      backend: postgresql
+      intervalMinutes: 5
+    - slo: alert-delivery
+      backend: postgresql
+      intervalMinutes: 5
+    - slo: api-availability
+      backend: prometheus
+      intervalMinutes: 5
+      readiness: blocked
+  passCriteria:
+    - "All 12 cycles attempted; a skipped cycle is recorded, never silently omitted."
+    - "Every cycle satisfies criticalAlert60s.passCriteria."
+    - "Continuous SLO samples are retained with their query timestamps and tenant scope."
+    - "blocked signals stay Unknown; they are not counted as healthy samples."
+
+evidenceSchema: hnb.drill-evidence/v1
+grading:
+  productionRequires:
+    level: production
+    productionAuthorized: true
+    functionalTest: false
+    approvedSlo: true
+  rule: "lab/functional evidence is a rehearsal only; it cannot close G0.5 or HARD-007."

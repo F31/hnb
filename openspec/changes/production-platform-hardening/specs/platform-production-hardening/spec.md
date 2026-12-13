@@ -1,3 +1,11 @@
+## Purpose
+
+定义平台从「控制面 MVP」走向「可生产、可规模化、可生态化」的横切加固门槛：生产就绪门禁（`HARD-001`）及其依赖的 HA 与单点消除、备份恢复执行、安全与供应链基线、Provider 运行时收敛、声明式控制与 GitOps 交接、可观测性与 SLO、容量与性能证据、Fleet 与轻量 profile、文档与运维可交付、兼容与一致性、迁移与回滚安全。
+
+本 capability 只定义「是否可授权生产」的判据与证据要求，不定义各业务平面的功能行为——HA 拓扑、备份对象、Provider 契约、CRD 投影的具体语义仍由对应领域 capability 承载（`runtime-target`、`composition-operation`、`provider-conformance`、`extension-runtime`、`workload-storage-control-plane` 等）。它也不定义发布流水线本身，只要求证据必须可追溯到真实执行，不得以 fixture/lab/synthetic 替代。
+
+核心判据有三条：任一 P0 门禁 blocked、stale 或仅有 fixture 证据时 `productionAuthorized=false`；证据提升只覆盖其明确声明的 OS/arch/Kubernetes/CNI/backing 矩阵，未覆盖组合一律保持 blocked；加固变更默认可加、可回滚，破坏性或不可逆迁移须显式开闸并留回滚路径。
+
 ## ADDED Requirements
 
 ### Requirement: HARD-001 Production readiness gate

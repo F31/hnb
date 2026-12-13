@@ -319,3 +319,36 @@ func testExecution() engine.ExecutionContext {
 		FencingGeneration:  42,
 	}
 }
+
+func TestHTTPRunnerInjectsExecutionTraceIntoProviderCall(t *testing.T) {
+	const traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+	execution := testExecution()
+	execution.TraceID = traceID
+	var seenTraceparent, seenTraceID string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		seenTraceparent = req.Header.Get("traceparent")
+		seenTraceID = req.Header.Get("X-Trace-Id")
+		_ = json.NewEncoder(w).Encode(executeResponse{
+			SchemaVersion:      contractVersion,
+			ExecutionAttemptID: execution.ExecutionAttemptID,
+			FencingGeneration:  "42",
+			Status:             "succeeded",
+		})
+	}))
+	defer server.Close()
+
+	runner, err := NewHTTPRunner(testProviderConfig(execution.ProviderID, server.URL), server.Client())
+	if err != nil {
+		t.Fatalf("new runner: %v", err)
+	}
+	if _, _, err := runner.Execute(context.Background(), execution); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if seenTraceID != traceID {
+		t.Fatalf("provider X-Trace-Id = %q, want %q", seenTraceID, traceID)
+	}
+	parts := strings.Split(seenTraceparent, "-")
+	if len(parts) != 4 || parts[1] != traceID || len(parts[2]) != 16 {
+		t.Fatalf("provider traceparent = %q, want 00-%s-<16hex>-01", seenTraceparent, traceID)
+	}
+}

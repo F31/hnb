@@ -39,7 +39,7 @@ Portal SHALL 提供简单、标准和专家模式；简单模式面向业务对�
 ### Requirement: [UX-004] Web 告警中心与实时通知
 Portal SHALL 提供租户隔离的告警中心、通知铃铛和未读计数，并通过鉴权后的 Platform API SSE/WebSocket 或 Read Model 实时更新；用户 SHALL 可按权限筛选、查看、确认、认领、静默和解除静默告警，并跳转到关联资源、Operation、日志、指标、链路和 Runbook。Portal SHALL NOT 直接连接内部消息系统或外部通知 Provider。
 
-**Traceability:** ALERT-001, ALERT-002, ALERT-004, ALERT-009, TENANT-002
+**Traceability:** ALERT-001, ALERT-002, ALERT-004, ALERT-009, TENANT-006
 
 #### Scenario: 租户收到实时告警
 - **GIVEN** 租户 A 的授权用户已登录 Portal

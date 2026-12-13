@@ -18,6 +18,11 @@ func RunRoles(ctx context.Context, roles ...Role) error {
 	if len(roles) == 0 {
 		return errors.New("at least one provider role is required")
 	}
+	shutdown, err := InitTracing(ctx)
+	if err != nil {
+		return fmt.Errorf("tracing: %w", err)
+	}
+	defer func() { _ = shutdown(context.Background()) }()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	errs := make(chan error, len(roles))

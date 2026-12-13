@@ -8,6 +8,13 @@
 - Environment: [specify test environment]
 - HNB Core version: [version]
 - Date: [test date]
+- Measurement harness: `scripts/capacity_benchmark.py` (see
+  [`docs/runbooks/capacity-benchmark.md`](runbooks/capacity-benchmark.md)).
+  It has not been run against a real platform yet, so the `Measured` columns
+  below remain blank rather than being filled with fixture numbers. Publication
+  of a supported envelope is gated by `scripts/capacity_envelope.py` and
+  [`docs/acceptance/capacity-envelope-template.md`](acceptance/capacity-envelope-template.md),
+  which is currently **NOT PUBLISHED**.
 
 ## Control Plane API Latency (P95)
 | Endpoint | Budget | Measured | Status |
@@ -36,6 +43,26 @@
 | RuntimeIntent submission | > 100 req/s | | |
 | List operations | > 500 req/s | | |
 | Concurrent heartbeats | > 1000 req/s | | |
+
+## Backlog recovery (HARD-008 / 8.5)
+
+The documented stop window is 300–600 seconds, inside the 600-second JetStream
+duplicate-suppression window configured in `cmd/operation-worker/internal/nats`.
+Recovery evidence must show the outbox fully published, the NATS command backlog
+drained, at least one exercised duplicate, and **zero** duplicate side effects.
+The profile is `deploy/monitoring/hnb-backlog-recovery.yaml`; its
+`recoveryBound.drainSeconds` is intentionally `null` and **NOT APPROVED**.
+
+| Metric | Budget | Status |
+|--------|--------|--------|
+| Outbox/NATS drain after bounded stop | measured value required | NOT APPROVED |
+| Duplicate side effects | 0 | defined, not yet demonstrated in production |
+
+The real PG/NATS integration test skips without `HNB_TEST_POSTGRES_DSN` and
+`HNB_TEST_NATS_URL`; its own 12-second deadline is a harness guard, not an
+approved platform bound. See
+[`docs/runbooks/capacity-benchmark.md`](runbooks/capacity-benchmark.md#backlog-recovery-85)
+for the evidence gate and its fail-closed grading.
 
 ## Data Plane
 | Path | Budget | Measured | Status |

@@ -54,6 +54,7 @@ spec:
           image: {{ if .Values.global.imageRegistry }}{{ .Values.global.imageRegistry }}/{{ end }}{{ .Values.image.repository }}@{{ required "hnb-core-provider.image.digest is required" .Values.image.digest }}
           imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" }}
           env:
+            {{ include "hnb.otelEnv" (dict "root" $ "service" "hnb-core-provider") | nindent 12 }}
             - name: PROVIDER_ROLES
               value: {{ .Values.providerRoles | quote }}
             - name: METRICS_LISTEN_ADDRESS

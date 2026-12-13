@@ -1,0 +1,63 @@
+# Profile acceptance evidence register for HARD-009 (management fleet + Nano/Edge).
+#
+# This file is a REGISTER, not evidence. Every `evidence` list is empty because
+# no production run exists for either profile. Empty lists are the honest state,
+# not a placeholder to be filled with a render test or a fixture.
+#
+# What counts as evidence is decided by `scripts/fleet_evidence.py`: a record is
+# only counted when it is `level: production`, `functionalTest: false`,
+# `productionAuthorized: true`, approved, release-pinned and carries an artifact
+# digest plus a report file that exists. Each assertion must additionally be
+# proven by a runtime method (`live-drill`, `live-scan`, `measured`,
+# `upstream-run`); `render`/`unit` proof is rejected, because the chart gates and
+# hnbctl shape tests already prove the manifest boundary and nothing more.
+#
+# `status` and `certificationClaim` are recomputed by the gate and must agree
+# with it. `/fleet/targets` exists, the Nano overlay renders and the Karmada
+# contract is enforced, but none of that installs a management cluster, runs a
+# fleet failover, boots an edge node offline, or exercises a real Karmada.
+schemaVersion: hnb.profile-evidence/v1
+requirementId: HARD-009
+status: blocked
+certificationClaim: none
+hnbctlEvidenceGateStatus: blocked
+
+profiles:
+  ManagementFleet:
+    description: >-
+      Management-only profile on external PostgreSQL and external JetStream. It
+      imports business clusters as targets and must run no target-side workloads.
+    taskRefs: ["9.1", "9.2", "9.4", "9.5", "9.6"]
+    requiredAssertions:
+      # 9.1 — external data plane is actually bound and actually used.
+      - external-postgresql-bound
+      - external-jetstream-bound
+      # 9.1 — the management cluster does not quietly keep a bundled data plane.
+      - bundled-data-plane-absent
+      # 9.1 — single-point loss of the external data plane does not stall delivery.
+      - fleet-failover
+      # 9.2 — live cluster scan: no in-cluster agent, no provider roles, no DaemonSet.
+      - no-target-side-workloads
+      # 9.4 — the read model answers a real tenant with verbatim health states.
+      - fleet-read-model-live
+      # 9.5 — a real Karmada control plane serves the declared API surface.
+      - fleet-upstream-real-run
+    evidence: []
+
+  Nano:
+    description: >-
+      Single-node candidate-side profile on bundled PostgreSQL/JetStream with
+      eight single-replica workloads and no portal, market, routing or CNI.
+    taskRefs: ["9.3", "9.6"]
+    requiredAssertions:
+      # 9.3 — the overlay installs on a real edge node and serves core/tunnel/agent.
+      - edge-node-install
+      # 9.3 — offline/reconnect does not lose registered targets or queue commands.
+      - offline-reconnect
+      # 9.3 — upgrade is one-way: Nano->Minimal accepted, reverse rejected live.
+      - upgrade-direction-enforced
+      # 9.3 — measured footprint fits the single-node budget on the stated hardware.
+      - resource-budget
+      # 9.3 — Nano is never counted as an HA topology.
+      - single-node-no-ha-claim
+    evidence: []

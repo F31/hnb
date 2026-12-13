@@ -28,6 +28,10 @@ rules:
     - 新增或修改 Requirement 时必须填写 Traceability，引用落地方案需求编号或上游 Requirement ID。
     - Delta spec 仅使用 ADDED、MODIFIED、REMOVED Requirements；MODIFIED 必须给出完整新文本。
     - 主规格描述已批准并可验收的系统行为；尚未实现或拟变更的行为必须先进入 change delta，不得直接改写主规格。
+    - 「MODIFIED 的 `### Requirement:` 标题必须与主规格逐字一致（含 ID 与原中文标题）」为硬规则：放宽语义只能改正文，改标题会被 archive 判为 `header not found`。确需改名须走独立的 REMOVED + 新增流程，不得在 delta 中静默替换。
+    - 「MODIFIED 是整块替换」为硬规则：原 Requirement 的全部 Scenario 必须抄入新块，原 Traceability 的上游 ID 必须合并保留。漏抄会触发 `omits scenario(s) the current spec still has`。
+    - 新建 capability 的 delta 必须包含 `## Purpose` 段；缺失时 archive 会写入 `TBD - created by archiving change ...` 占位，视为未完成。
+    - 「Requirement 正文 >500 字符」记录为**本项目接受的风格**（主规格既有 19 条超长，属密实文风），不作为归档阻塞项。仅当正文同时包含多个可独立验收的行为时才要求拆分。
   design:
     - 必须包含上下文、目标/非目标、架构图、数据模型、API/事件契约、状态机、失败模式和替代方案。
     - 必须评估租户隔离、Secret、供应链、权限、审计、性能预算、容量、升级、回滚、灾备和可观测性；不适用项必须说明理由。
@@ -37,4 +41,7 @@ rules:
     - 任务按可独立验证的增量拆分，单项建议不超过一个工作日。
     - 必须评估 Schema/API、数据库迁移、实现、单元测试、集成测试、契约测试、E2E、文档和回滚验证；不适用项必须标记 N/A 并说明理由。
     - 每个任务引用 Requirement ID；完成时附测试或演练证据。
-    - 归档前必须运行 `openspec validate --all --strict`；如工作流提供 verify 步骤，还必须完成 verify，随后通过 archive 将 delta 合并到主规格。
+    - 归档前必须运行 `openspec validate --all`（**非 strict**）；若 `--strict` 仅因「Requirement 正文 >500 字符」失败而 0 个 `[ERROR]`，不阻塞归档，但必须在归档记录中写明该读数。存在任何 `[ERROR]` 时一律不得归档。
+    - 归档前还必须人工确认三项硬检查：`MODIFIED` 标题与主规格逐字一致、`MODIFIED` 未丢原 Scenario、新建 capability 的 delta 含 `## Purpose`。
+    - 如工作流提供 verify 步骤，还必须完成 verify，随后通过 archive 将 delta 合并到主规格。
+    - 工具：本机无全局 `openspec`，使用 `npx -y @fission-ai/openspec@2.3.0`（包名 `@fission-ai/openspec`；`openspec` 为 0.0.0 占位包）。

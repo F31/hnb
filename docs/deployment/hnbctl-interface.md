@@ -257,10 +257,11 @@ hnbctl capacity ... --evidence hnb.yaml --material-verified
 
 ## 形态升级与按需扩容（planning）
 
-- 形态（Minimal/LiteHA/Fused3/StandardHA/Enterprise）表达为可比较的**能力向量**
+- 形态（Nano/Minimal/LiteHA/Fused3/ManagementFleet/StandardHA/Enterprise）表达为可比较的**能力向量**
   （capabilities/components/HA 故障域/backings/storage/resources），由
   `deploy/charts/hnb/overlays` 单一事实源派生并受 parity 测试守护；偏序
-  `Minimal ⊂ Lite ⊂ Standard ⊂ Pro`；Fused3 是 LiteHA 的融合拓扑变体，
+  `Minimal ⊂ Lite ⊂ Standard ⊂ Pro`；Nano 位于 Minimal 之下且刻意裁剪能力，
+  只能单向升级到 Minimal；Fused3 是 LiteHA 的融合拓扑变体，
   能力向量相同但 topology/digest 独立，未独立认证前不得替代 LiteHA 生产证据。
 - `backings` 三值：`bundled`（Minimal 单实例，默认）、`in-cluster-ha`（HA 档默认，
   控制节点内部署 CloudNativePG PostgreSQL + 3 节点 JetStream）、`external`（外部托管，

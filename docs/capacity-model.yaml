@@ -1,0 +1,82 @@
+# Capacity model constants (HARD-010 / 10.4).
+#
+# This file and cmd/hnbctl/internal/toolkit/capacity.go are one thing: the gate
+# `scripts/validate_architecture_docs.py` extracts these numbers from the Go
+# source and fails if they disagree, so changing the model without changing the
+# document is not possible.
+#
+# It is a PLANNING model. Node inputs are operator-declared, not observed, and
+# `installAuthorized` is a separate evidence-backed decision (see below).
+schemaVersion: hnb.capacity-model/v1
+status: planning-only
+implementation: cmd/hnbctl/internal/toolkit/capacity.go
+reportSchema: capacity-report/v1
+
+defaults:
+  # Per-node system reserve, subtracted from declared capacity before any pod is
+  # placed. Overridable per node with reserveCpuMilli / reserveMemoryMi /
+  # reserveDiskGi.
+  reservePerNode:
+    delivery:
+      cpuMilli: 1000
+      memoryMi: 2048
+      diskGi: 20
+    startup:
+      cpuMilli: 500
+      memoryMi: 1024
+      diskGi: 10
+  # Reported headroom, and the multiplier actually applied to requests.
+  headroomPercent:
+    delivery: 30
+    startup: 10
+  multiplierPercent:
+    delivery: 130
+    startup: 110
+  # Download cache budget is a flat per-node figure, not derived from images.
+  downloadCacheGiPerNode: 20
+  # Backup budget equals the manifest PVC total, counted again as node disk when
+  # backup placement is local.
+  backupEqualsRequestedDisk: true
+
+nodeMinimums:
+  # Declared nodes must be STRICTLY greater than the cpu/memory minimums and at
+  # least the disk minimum, otherwise the declaration is rejected as undersized.
+  cpuMilliExclusive: 1000
+  memoryMiExclusive: 2048
+  diskGiMinimum: 10
+  cpuMilliMaximum: 1000000000
+  memoryMiMaximum: 1000000000
+  diskGiMaximum: 1000000000
+
+supportedKinds: [Deployment, StatefulSet, Job, Pod, PersistentVolumeClaim]
+unsupportedKinds:
+  - DaemonSet
+  - CronJob
+  - List
+
+reasonCodes:
+  - code: POD_EXCEEDS_SINGLE_NODE_CAPACITY
+    meaning: "A single pod's requests do not fit on any declared node after that node's reserve."
+  - code: EXTERNAL_PVC_CAPACITY_UNVERIFIED
+    meaning: "A pod mounts a PVC that the rendered manifest does not define, so its size is unknown."
+  - code: MINIMAL_OPTIONAL_PACK_ENABLED
+    meaning: "A Minimal profile render contains an optional pack (edge-provider, karmada-provider, gslb-controller)."
+  - code: HA_FAILURE_DOMAINS_INSUFFICIENT
+    meaning: "A non-Minimal profile has fewer than three control-plane failure domains."
+  - code: HA_PROFILE_UNCERTIFIED
+    meaning: "No HA profile is certified; this code is emitted for every non-Minimal planning run on purpose."
+  - code: DECLARED_CAPACITY_INSUFFICIENT
+    meaning: "Declared totals are below required totals after headroom and reserve."
+  - code: INSTALL_AUTHORIZATION_DENIED
+    meaning: "An evidence config was supplied and its gate rejected the install."
+  - code: OFFLINE_MATERIAL_UNVERIFIED
+    meaning: "Evidence passed but the caller did not declare verified offline material."
+  - code: INSTALL_CAPACITY_BLOCKED
+    meaning: "Evidence and material were fine but the declared capacity does not fit."
+
+boundaries:
+  - "DaemonSet, CronJob and List are rejected rather than silently counted as one pod."
+  - "Init containers are modelled as max(init) versus sum(containers), matching scheduler semantics; restartable init containers (sidecars) are rejected."
+  - "Node capacity is declared by the operator; the report never claims it observed a real node."
+  - "A fitting report does not authorize an install: hnbctl requires certified evidence, a passed EvidenceGate and verified offline material."
+  - "The startup scope exists for evaluation hosts only and is never a production certification."

@@ -44,6 +44,7 @@ spec:
           image: {{ include "hnb.image" . }}
           imagePullPolicy: {{ include "hnb.imagePullPolicy" . }}
           env:
+            {{ include "hnb.otelEnv" (dict "root" $ "service" "runtime-target-lifecycle-provider") | nindent 12 }}
             - name: PROVIDER_ID
               value: {{ required "runtime-target-lifecycle-provider.providerId is required" .Values.providerId | quote }}
             - name: LISTEN_ADDRESS

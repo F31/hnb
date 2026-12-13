@@ -1,0 +1,78 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: hnb-slo-burnrate
+  labels:
+    release: hnb-observability
+spec:
+  groups:
+  - name: hnb-slo-burnrate
+    rules:
+    - alert: HNBApiAvailabilityFastBurn
+      expr: "(\n  (1 - avg(avg_over_time(probe_success{job=\"hnb-api-probe\"}[1h])))\n  > 0.0144\n  and count_over_time(probe_success{job=\"hnb-api-probe\"}[1h]) >= 20\n)"
+      for: 0s
+      labels:
+        slo: api-availability
+        service: apiserver
+        tier: fast
+        severity: critical
+        readiness: blocked
+      annotations:
+        service: apiserver
+        window: 1h
+        burnRate: 14.4x over 1h consumes 2% of the 30d error budget
+        runbook_url: docs/runbooks/slo-burnrate-alerts.md
+        summary: Management API availability is burning its error budget fast
+        readiness: blocked
+        gap: probe_success has no producer in this repository; the rule is inactive until an external blackbox exporter is configured.
+    - alert: HNBApiAvailabilitySlowBurn
+      expr: "(\n  (1 - avg(avg_over_time(probe_success{job=\"hnb-api-probe\"}[6h])))\n  > 0.006\n  and count_over_time(probe_success{job=\"hnb-api-probe\"}[6h]) >= 20\n)"
+      for: 0s
+      labels:
+        slo: api-availability
+        service: apiserver
+        tier: slow
+        severity: warning
+        readiness: blocked
+      annotations:
+        service: apiserver
+        window: 6h
+        burnRate: 6x over 6h consumes 5% of the 30d error budget
+        runbook_url: docs/runbooks/slo-burnrate-alerts.md
+        summary: Management API availability is burning its error budget slowly
+        readiness: blocked
+        gap: probe_success has no producer in this repository; the rule is inactive until an external blackbox exporter is configured.
+    - alert: HNBProviderLatencyFastBurn
+      expr: "(\n  (1 - sum(rate(hnb_provider_step_duration_seconds_bucket{le=\"30\"}[1h]))\n         / sum(rate(hnb_provider_step_duration_seconds_count[1h])))\n  > 0.72\n  and sum(increase(hnb_provider_step_duration_seconds_count[1h])) >= 20\n)"
+      for: 0s
+      labels:
+        slo: provider-latency
+        service: operation-worker
+        tier: fast
+        severity: critical
+        readiness: blocked
+      annotations:
+        service: operation-worker
+        window: 1h
+        burnRate: 14.4x over 1h consumes 2% of the 30d error budget
+        runbook_url: docs/runbooks/slo-burnrate-alerts.md
+        summary: Provider step latency is burning its error budget fast
+        readiness: blocked
+        gap: No latency histogram or spanmetrics rule exists; the rule is inactive until a producer is added.
+    - alert: HNBProviderLatencySlowBurn
+      expr: "(\n  (1 - sum(rate(hnb_provider_step_duration_seconds_bucket{le=\"30\"}[6h]))\n         / sum(rate(hnb_provider_step_duration_seconds_count[6h])))\n  > 0.3\n  and sum(increase(hnb_provider_step_duration_seconds_count[6h])) >= 20\n)"
+      for: 0s
+      labels:
+        slo: provider-latency
+        service: operation-worker
+        tier: slow
+        severity: warning
+        readiness: blocked
+      annotations:
+        service: operation-worker
+        window: 6h
+        burnRate: 6x over 6h consumes 5% of the 30d error budget
+        runbook_url: docs/runbooks/slo-burnrate-alerts.md
+        summary: Provider step latency is burning its error budget slowly
+        readiness: blocked
+        gap: No latency histogram or spanmetrics rule exists; the rule is inactive until a producer is added.

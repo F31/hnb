@@ -14,12 +14,14 @@ import (
 
 	"github.com/F31/hnb/cmd/platform-api/internal/api"
 	"github.com/F31/hnb/cmd/platform-api/internal/config"
+	conformance "github.com/F31/hnb/cmd/platform-api/internal/conformance"
 	"github.com/F31/hnb/cmd/platform-api/internal/observer"
 	stalepolicy "github.com/F31/hnb/cmd/platform-api/internal/stale"
 	"github.com/F31/hnb/cmd/platform-api/internal/store"
 	dbpkg "github.com/F31/hnb/pkg/db"
 	"github.com/F31/hnb/pkg/iam"
 	"github.com/F31/hnb/pkg/kms"
+	"github.com/F31/hnb/pkg/observability"
 )
 
 func main() {
@@ -30,6 +32,17 @@ func main() {
 	if err := cfg.Validate(); err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	shutdownTracing, err := observability.Init(context.Background(), observability.ConfigFromEnv())
+	if err != nil {
+		log.Fatalf("tracing: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTracing(ctx); err != nil {
+			log.Printf("tracing shutdown: %v", err)
+		}
+	}()
 	keySet, err := iam.LoadReloadingKeySet(context.Background(), iam.ReloadingKeySetConfig{ManifestPath: cfg.TokenKeyManifestPath, Issuer: cfg.TokenIssuer, OnSuccess: func(stats iam.KeyReloadStats) {
 		log.Printf("identity key manifest generation %d loaded", stats.Generation)
 	}})
@@ -72,6 +85,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("store: %v", err)
 	}
+	renewalCtx, renewalCancel := context.WithCancel(context.Background())
+	defer renewalCancel()
+	renewalInterval, renewalWindow := conformance.ScheduleFromEnv(os.Getenv)
+	go conformance.NewRenewer(st, renewalInterval, renewalWindow, conformance.Publish, nil).Run(renewalCtx)
 	permissionResolver := iam.NewIAMDBStore(db, cfg.TokenIssuer)
 	challengeKey, err := os.ReadFile(cfg.StaleChallengeKeyFile)
 	if err != nil {

@@ -1,3 +1,12 @@
+---
+schemaVersion: hnb.runbook/v1
+id: RB-NOTIFY-001
+title: "Notification Delivery Runbook"
+status: legacy
+owner: platform
+scope: "portal/webhook/email/SMS delivery, SMTP and retry evidence"
+---
+
 # Notification Delivery Runbook
 
 Scope: `notification_jobs` -> `delivery_records` -> channel delivery for

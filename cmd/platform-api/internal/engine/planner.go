@@ -62,6 +62,7 @@ type ExecutionPlan struct {
 	ApprovedParameters       map[string]any         `json:"approvedParameters"`
 	SecretReferences         []SecretReferenceEntry `json:"secretReferences"`
 	CompatibilityDecision    *CompatibilityDecision `json:"compatibilityDecision,omitempty"`
+	ManifestAttestation      *ManifestAttestation   `json:"manifestAttestation,omitempty"`
 	TargetSnapshot           *TargetSnapshot        `json:"targetSnapshot,omitempty"`
 	Steps                    []Step                 `json:"steps"`
 	CreatedAt                time.Time              `json:"createdAt"`
@@ -99,9 +100,11 @@ func (p *Planner) PlanContext(ctx context.Context, intent *RuntimeIntent, tenant
 	steps := p.generateSteps(intent)
 	var compatibility *CompatibilityDecision
 	var targetSnapshot *TargetSnapshot
+	var attestation *ManifestAttestation
 	providerVersions := map[string]string{"platform": "1.0"}
 	artifactDigests := []string{}
 	policyDecisionRefs := []string{}
+	now := p.now().UTC()
 	if IsClusterIntentKind(intent.Kind) {
 		if p.matrix == nil {
 			return nil, &CompatibilityError{Code: CodeProviderRouteNotFound, Reason: "runtime target compatibility matrix is unavailable"}
@@ -123,6 +126,10 @@ func (p *Planner) PlanContext(ctx context.Context, intent *RuntimeIntent, tenant
 		if provider.ProviderID != decision.ProviderID || provider.ProviderVersion == "" || provider.ProviderDigest == "" {
 			return nil, &CompatibilityError{Code: CodeProviderIncompatible, Reason: "lifecycle provider resolution is incomplete"}
 		}
+		attestation, err = verifyManifestAttestation(now, provider, intent, decision.Action)
+		if err != nil {
+			return nil, err
+		}
 		steps, targetSnapshot = lifecycleSteps(intent, tenantID, decision, provider)
 		compatibility = &decision
 		providerVersions = map[string]string{provider.ProviderID: provider.ProviderVersion}
@@ -143,6 +150,10 @@ func (p *Planner) PlanContext(ctx context.Context, intent *RuntimeIntent, tenant
 			if err != nil {
 				return nil, err
 			}
+			attestation, err = verifyManifestAttestation(now, provider, intent, action)
+			if err != nil {
+				return nil, err
+			}
 			steps, targetSnapshot = storageDriverSteps(intent, tenantID, action, provider)
 			providerVersions = map[string]string{provider.ProviderID: provider.ProviderVersion}
 			artifactDigests = []string{provider.ProviderDigest, provider.PackageDigest}
@@ -153,6 +164,10 @@ func (p *Planner) PlanContext(ctx context.Context, intent *RuntimeIntent, tenant
 				action = "sanitize"
 			}
 			provider, err := resolver.ResolveRetainedVolumeProvider(ctx, RetainedVolumeProviderRequest{Action: action, ProviderID: intent.Spec.WorkflowProviderRef})
+			if err != nil {
+				return nil, err
+			}
+			attestation, err = verifyManifestAttestation(now, provider, intent, action)
 			if err != nil {
 				return nil, err
 			}
@@ -167,6 +182,10 @@ func (p *Planner) PlanContext(ctx context.Context, intent *RuntimeIntent, tenant
 			}
 			if provider.ProviderID != "kubernetes-provider" || provider.ProviderVersion == "" || provider.ProviderDigest == "" {
 				return nil, &CompatibilityError{Code: CodeProviderIncompatible, Reason: "storage provider resolution is incomplete"}
+			}
+			attestation, err = verifyManifestAttestation(now, provider, intent, action)
+			if err != nil {
+				return nil, err
 			}
 			steps, targetSnapshot = storageBindingSteps(intent, tenantID, action, provider)
 			providerVersions = map[string]string{provider.ProviderID: provider.ProviderVersion}
@@ -186,9 +205,8 @@ func (p *Planner) PlanContext(ctx context.Context, intent *RuntimeIntent, tenant
 		return nil, fmt.Errorf("step count %d out of range [1,256]", len(steps))
 	}
 
-	digest := computePlanDigest(intent, tenantID, steps, compatibility, targetSnapshot, providerVersions, artifactDigests)
+	digest := computePlanDigest(intent, tenantID, steps, compatibility, attestation, targetSnapshot, providerVersions, artifactDigests)
 
-	now := p.now().UTC()
 	idemKey := intent.Metadata.IdempotencyKey
 	idLen := len(idemKey)
 	if idLen > 120 {
@@ -228,6 +246,7 @@ func (p *Planner) PlanContext(ctx context.Context, intent *RuntimeIntent, tenant
 		ApprovedParameters:       approvedParameters,
 		SecretReferences:         lifecycleSecretReferences(intent),
 		CompatibilityDecision:    compatibility,
+		ManifestAttestation:      attestation,
 		TargetSnapshot:           targetSnapshot,
 		Steps:                    steps,
 		CreatedAt:                now,
@@ -574,10 +593,11 @@ func validateDAG(steps []Step) error {
 	return nil
 }
 
-func computePlanDigest(intent *RuntimeIntent, tenantID string, steps []Step, compatibility *CompatibilityDecision, targetSnapshot *TargetSnapshot, providerVersions map[string]string, artifactDigests []string) string {
+func computePlanDigest(intent *RuntimeIntent, tenantID string, steps []Step, compatibility *CompatibilityDecision, attestation *ManifestAttestation, targetSnapshot *TargetSnapshot, providerVersions map[string]string, artifactDigests []string) string {
 	doc := planDoc{
 		TenantID: tenantID, IntentDigest: intent.ComputeIntentDigest(), Steps: steps,
-		Compatibility: compatibility, TargetSnapshot: targetSnapshot, ProviderVersions: providerVersions, ArtifactDigests: artifactDigests,
+		Compatibility: compatibility, ManifestAttestation: attestation, TargetSnapshot: targetSnapshot,
+		ProviderVersions: providerVersions, ArtifactDigests: artifactDigests,
 	}
 	data, _ := json.Marshal(doc)
 	h := sha256.Sum256(data)
@@ -596,11 +616,12 @@ func computeCapabilitySnapshotDigest(targetRef string, compatibility *Compatibil
 }
 
 type planDoc struct {
-	TenantID         string                 `json:"tenant_id"`
-	IntentDigest     string                 `json:"intent_digest"`
-	Steps            []Step                 `json:"steps"`
-	Compatibility    *CompatibilityDecision `json:"compatibility,omitempty"`
-	TargetSnapshot   *TargetSnapshot        `json:"targetSnapshot,omitempty"`
-	ProviderVersions map[string]string      `json:"providerVersions,omitempty"`
-	ArtifactDigests  []string               `json:"artifactDigests,omitempty"`
+	TenantID            string                 `json:"tenant_id"`
+	IntentDigest        string                 `json:"intent_digest"`
+	Steps               []Step                 `json:"steps"`
+	Compatibility       *CompatibilityDecision `json:"compatibility,omitempty"`
+	ManifestAttestation *ManifestAttestation   `json:"manifestAttestation,omitempty"`
+	TargetSnapshot      *TargetSnapshot        `json:"targetSnapshot,omitempty"`
+	ProviderVersions    map[string]string      `json:"providerVersions,omitempty"`
+	ArtifactDigests     []string               `json:"artifactDigests,omitempty"`
 }

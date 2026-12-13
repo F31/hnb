@@ -22,6 +22,7 @@ import (
 	dbpkg "github.com/F31/hnb/pkg/db"
 	"github.com/F31/hnb/pkg/iam"
 	"github.com/F31/hnb/pkg/messaging"
+	"github.com/F31/hnb/pkg/observability"
 
 	"github.com/F31/hnb/pkg/core"
 )
@@ -39,6 +40,21 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	// The worker consumes NATS messages; per-message span propagation across
+	// the outbox is HARD-007 7.2. Installing the provider here makes the SDK
+	// available to that path and to provider calls without adding any work in
+	// an unconfigured deployment (Init is a no-op without an endpoint).
+	shutdownTracing, err := observability.Init(context.Background(), observability.ConfigFromEnv())
+	if err != nil {
+		log.Fatalf("tracing: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTracing(ctx); err != nil {
+			log.Printf("tracing shutdown: %v", err)
+		}
+	}()
 
 	db, err := sql.Open("postgres", cfg.DSN())
 	if err != nil {

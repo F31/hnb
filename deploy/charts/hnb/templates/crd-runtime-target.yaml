@@ -1,0 +1,271 @@
+{{- if .Values.crdProjection.enabled }}
+# RuntimeTarget projection (HARD-006 6.1).
+#
+# This object is a READ MODEL of an approved runtime target fact stored in
+# PostgreSQL (`runtime_targets`). It is not the target itself and not an input:
+# creating or editing it never registers a target, never changes scheduling and
+# never authorizes an Operation. The projection controller is the only writer,
+# and a CR whose `spec.provenance` does not match a live fact row must be
+# treated as drift, not as truth.
+#
+# Why `templates/` and not `crds/`: the hnbctl render path runs `helm template`
+# without `--include-crds`, so a `crds/` directory would be published but never
+# applied. Every rendered resource is applied with `kubectl apply`, which makes
+# schema updates part of the normal install/upgrade instead of a stale
+# first-install artifact.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: runtimetargets.platform.hnb.io
+  labels:
+    app.kubernetes.io/name: hnb
+    app.kubernetes.io/component: crd-projection
+    app.kubernetes.io/part-of: hnb-platform
+  annotations:
+    # Projection objects are derived: an uninstall must not delete the CRD and
+    # with it every projection object and finalizer state, because the facts
+    # stay in PostgreSQL and would be re-projected anyway.
+    helm.sh/resource-policy: keep
+    hnb.io/contract: projection-read-model
+spec:
+  group: platform.hnb.io
+  scope: Namespaced
+  names:
+    kind: RuntimeTarget
+    listKind: RuntimeTargetList
+    plural: runtimetargets
+    singular: runtimetarget
+    shortNames: [hrt]
+    categories: [hnb, hnb-projection]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Type
+          type: string
+          jsonPath: .spec.targetType
+        - name: Target status
+          type: string
+          jsonPath: .status.observed.targetStatus
+        - name: Health
+          type: string
+          jsonPath: .status.observed.healthState
+        - name: Freshness
+          type: string
+          jsonPath: .status.observed.freshnessState
+        - name: Projection
+          type: integer
+          jsonPath: .status.projection.version
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              description: >-
+                Projected facts copied from `runtime_targets`. Every field here
+                is derived; none is an instruction to the platform.
+              required:
+                [targetId, tenantId, targetType, connectionType, staleThresholdSeconds, provenance]
+              properties:
+                targetId:
+                  type: string
+                  format: uuid
+                  description: Primary key of the `runtime_targets` fact row.
+                  x-kubernetes-validations:
+                    - rule: "self == oldSelf"
+                      message: >-
+                        spec.targetId identifies the projected fact and is
+                        immutable; delete and recreate the projection instead
+                tenantId:
+                  type: string
+                  minLength: 1
+                  description: Owning tenant. Isolation is by this field plus RBAC, not by namespace.
+                projectId:
+                  type: string
+                workspaceId:
+                  type: string
+                  format: uuid
+                environmentId:
+                  type: string
+                clusterId:
+                  type: string
+                  format: uuid
+                  description: Cluster identity when the target is backed by one.
+                targetKind:
+                  type: string
+                  enum: [KubernetesTarget, EdgeRuntimeTarget]
+                name:
+                  type: string
+                  minLength: 1
+                displayName:
+                  type: string
+                description:
+                  type: string
+                targetType:
+                  type: string
+                  enum: [kubernetes, container_engine, edge_runtime, external_service]
+                distribution:
+                  type: string
+                edgeType:
+                  type: string
+                  enum: [kubeedge, openyurt, superedge, custom]
+                edgeConfig:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                  description: Free-form edge runtime config from `edge_config` JSONB.
+                connectionType:
+                  type: string
+                  enum: [agent, direct, cloudhub]
+                connectionEndpoint:
+                  type: string
+                agentVersion:
+                  type: string
+                kubernetesVersion:
+                  type: string
+                labels:
+                  type: object
+                  additionalProperties:
+                    type: string
+                staleThresholdSeconds:
+                  type: integer
+                  format: int32
+                  minimum: 1
+                credentialRef:
+                  type: object
+                  description: >-
+                    Reference to credential material. The CRD never carries the
+                    material itself; an inline secret would be readable by every
+                    principal that can list projections.
+                  properties:
+                    provider:
+                      type: string
+                    scope:
+                      type: string
+                    name:
+                      type: string
+                    version:
+                      type: string
+                provenance:
+                  type: object
+                  description: >-
+                    Fact anchor. A projection without a matching live fact row is
+                    drift, and drift never authorizes execution.
+                  required: [controller, factTable, factId, projectionVersion, digest, projectedAt]
+                  properties:
+                    controller:
+                      type: string
+                      pattern: "^[a-z][a-z0-9-]{1,62}$"
+                    factTable:
+                      type: string
+                      enum: [runtime_targets]
+                    factId:
+                      type: string
+                      format: uuid
+                      x-kubernetes-validations:
+                        - rule: "self == oldSelf"
+                          message: >-
+                            provenance.factId is the projection identity and is
+                            immutable; delete and recreate the projection instead
+                    projectionVersion:
+                      type: integer
+                      format: int64
+                      minimum: 0
+                    digest:
+                      type: string
+                      pattern: "^sha256:[0-9a-f]{64}$"
+                    projectedAt:
+                      type: string
+                      format: date-time
+            status:
+              type: object
+              description: Written by the projection controller only.
+              properties:
+                observed:
+                  type: object
+                  properties:
+                    targetStatus:
+                      type: string
+                      enum: [online, offline, unknown, degraded, decommissioned]
+                    lifecycleState:
+                      type: string
+                      enum: [UNKNOWN, REGISTERING, PROVISIONING, ACTIVE, UPGRADING, FAILED, DELETING, TERMINATED]
+                    healthState:
+                      type: string
+                      enum: [UNKNOWN, HEALTHY, DEGRADED, UNHEALTHY]
+                    connectivityState:
+                      type: string
+                      enum: [UNKNOWN, CONNECTED, DISCONNECTED]
+                    freshnessState:
+                      type: string
+                      enum: [UNKNOWN, FRESH, STALE]
+                    observationSource:
+                      type: string
+                      enum: [agent, cloudcore]
+                    observationGeneration:
+                      type: integer
+                      format: int64
+                      minimum: 0
+                    observationRevision:
+                      type: integer
+                      format: int64
+                      minimum: 0
+                    isActive:
+                      type: boolean
+                    observedAt:
+                      type: string
+                      format: date-time
+                    lastKnownStateAt:
+                      type: string
+                      format: date-time
+                projection:
+                  type: object
+                  properties:
+                    version:
+                      type: integer
+                      format: int64
+                      minimum: 0
+                    digest:
+                      type: string
+                      pattern: "^sha256:[0-9a-f]{64}$"
+                    projectedAt:
+                      type: string
+                      format: date-time
+                drift:
+                  type: object
+                  description: >-
+                    Set when the projection disagrees with the fact row or when a
+                    second writer touched it. Surfaced, never auto-approved.
+                  properties:
+                    detected:
+                      type: boolean
+                    reason:
+                      type: string
+                    firstDetectedAt:
+                      type: string
+                      format: date-time
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, status]
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+{{- end }}

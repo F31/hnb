@@ -79,6 +79,7 @@ var apiserverRoutes = []iam.RouteMetadata{
 	{Method: http.MethodGet, Pattern: "/api/v1/workspaces/{workspace_id}/users", ResourceKind: "workspace", ResourceIDParam: "workspace_id", Action: iam.ActionRead},
 	{Method: http.MethodGet, Pattern: "/api/v1/resources/clusters", ResourceKind: string(iam.ResourceCluster), Action: iam.ActionList},
 	{Method: http.MethodGet, Pattern: "/api/v1/fleet/summary", ResourceKind: string(iam.ResourceCluster), Action: iam.ActionList},
+	{Method: http.MethodGet, Pattern: "/api/v1/fleet/targets", ResourceKind: string(iam.ResourceCluster), Action: iam.ActionList},
 	{Method: http.MethodGet, Pattern: "/api/v1/resources/clusters/{id}", ResourceKind: string(iam.ResourceCluster), ResourceIDParam: "id", Action: iam.ActionRead},
 	{Method: http.MethodGet, Pattern: "/api/v1/resources/clusters/{id}/nodes", ResourceKind: string(iam.ResourceCluster), ResourceIDParam: "id", Action: iam.ActionRead},
 	{Method: http.MethodGet, Pattern: "/api/v1/resources/clusters/{id}/plugins", ResourceKind: string(iam.ResourceCluster), ResourceIDParam: "id", Action: iam.ActionRead},

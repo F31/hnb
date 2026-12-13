@@ -1,0 +1,87 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Chart.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  # Exactly one writer. Every pass is a full server-side apply, so two replicas
+  # would race on the same objects and produce spurious drift records. Recreate
+  # (not RollingUpdate) keeps two pods from ever overlapping across a rollout.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Chart.Name }}
+    spec:
+      serviceAccountName: {{ .Chart.Name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.runAsUser | default 65532 }}
+        runAsGroup: {{ .Values.runAsUser | default 65532 }}
+        fsGroup: {{ .Values.runAsUser | default 65532 }}
+        fsGroupChangePolicy: OnRootMismatch
+      {{- $scheduling := (default dict .Values.global).scheduling | default dict }}
+      {{- if $scheduling.enabled }}
+      priorityClassName: {{ $scheduling.priorityClassStandard | default "hnb-platform-standard" }}
+      topologySpreadConstraints:
+        - maxSkew: {{ $scheduling.maxSkew | default 1 }}
+          topologyKey: {{ $scheduling.topologyKey | default "kubernetes.io/hostname" }}
+          whenUnsatisfiable: {{ $scheduling.whenUnsatisfiable | default "ScheduleAnyway" }}
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Chart.Name }}
+      {{- end }}
+      containers:
+        - name: {{ .Chart.Name }}
+          image: {{ include "hnb.image" . }}
+          imagePullPolicy: {{ include "hnb.imagePullPolicy" . }}
+          env:
+            - name: DB_DSN
+              {{- if .Values.db.existingSecret }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.existingSecret | quote }}
+                  key: {{ .Values.db.secretKey | default "dsn" | quote }}
+              {{- else }}
+              value: {{ .Values.db.dsn | default $.Values.global.postgresql.dsn | quote }}
+              {{- end }}
+            # Projections live next to the platform, not in a per-tenant
+            # namespace: the repository has no stable tenant control namespace.
+            - name: PROJECTION_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+            - name: PROJECTION_INTERVAL
+              value: {{ .Values.interval | default "30s" | quote }}
+            - name: PROJECTION_CONTROLLER_NAME
+              value: {{ .Chart.Name | quote }}
+            - name: PROJECTION_FIELD_MANAGER
+              value: {{ .Values.fieldManager | default "hnb-projection-controller" | quote }}
+            # Delivery drift: off unless the operator names a flavor. The
+            # controller reads that controller's objects and never writes them.
+            - name: PROJECTION_GITOPS
+              value: {{ .Values.gitops.flavor | default "none" | quote }}
+            - name: PROJECTION_GITOPS_NAMESPACE
+              value: {{ .Values.gitops.namespace | default "argocd" | quote }}
+          ports:
+            - containerPort: 8080
+              name: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}

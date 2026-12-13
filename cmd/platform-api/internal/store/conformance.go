@@ -10,7 +10,13 @@ import (
 	"github.com/F31/hnb/pkg/core"
 )
 
-var ErrConformanceIdentityChanged = errors.New("provider manifest identity changed")
+var (
+	ErrConformanceIdentityChanged = errors.New("provider manifest identity changed")
+	// ErrConformanceNotQualified is returned by CheckProviderConformance when a
+	// provider is absent, unqualified, expired, or no longer covered by the
+	// report retained on its manifest. The caller must never treat these as OK.
+	ErrConformanceNotQualified = errors.New("provider conformance is not current")
+)
 
 func (s *PGStore) RegisterConformance(ctx context.Context, signed core.SignedConformanceReport) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -80,7 +86,7 @@ func (s *PGStore) RegisterConformance(ctx context.Context, signed core.SignedCon
 
 func ConformanceMatchesManifest(manifest *ProviderManifest, report core.ConformanceReport) bool {
 	if manifest.ProviderID != report.ProviderID || manifest.Version != report.ProviderVersion ||
-		manifest.ProtocolVersion != "2.0.0" || manifest.Compatibility["artifactDigest"] != report.ArtifactDigest ||
+		manifest.ProtocolVersion != "2.0.0" || manifest.Compatibility.ArtifactDigest != report.ArtifactDigest ||
 		ManifestIdentityDigest(manifest) != report.ManifestDigest {
 		return false
 	}
@@ -112,15 +118,70 @@ func (s *PGStore) ExpireConformance(ctx context.Context) ([]string, error) {
 	return expired, nil
 }
 
+// ListConformanceProviderIDs returns the ids whose qualification state the
+// renewal sweeper must observe. Rows with no conformance_expires_at never
+// carried a registration and cannot expire or drift, so they are excluded.
+func (s *PGStore) ListConformanceProviderIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT provider_id FROM provider_manifests
+		WHERE conformance_expires_at IS NOT NULL
+		ORDER BY provider_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// CheckProviderConformance fails closed: a provider that is missing, unreadable,
+// unqualified, expired, or bound to a rewritten manifest is not conformant.
+// Every branch that used to return nil made this method unusable as a gate.
 func (s *PGStore) CheckProviderConformance(ctx context.Context, providerID string) error {
 	manifest, err := s.GetManifest(ctx, providerID)
 	if err != nil {
-		return nil
+		if errors.Is(err, ErrNotFound) {
+			return ErrConformanceNotQualified
+		}
+		return err
 	}
-	if manifest.ConformanceExpiresAt != nil && !manifest.ConformanceExpiresAt.IsZero() {
-		return nil
+	if manifest.ConformanceLevel != "production_ready" || manifest.ConformanceExpiresAt == nil ||
+		!time.Now().UTC().Before(manifest.ConformanceExpiresAt.UTC()) || !ConformanceReportMatches(manifest) {
+		return ErrConformanceNotQualified
 	}
 	return nil
+}
+
+// ConformanceReportMatches re-reads the retained signed report and compares the
+// digest it was signed over with the current manifest identity. It is exported
+// so the renewal analyzer and this gate use one definition of drift. A missing,
+// unreadable, or empty digest never counts as a match.
+func ConformanceReportMatches(manifest *ProviderManifest) bool {
+	raw, ok := manifest.ResourceRequirements["conformanceReport"]
+	if !ok {
+		return false
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return false
+	}
+	var signed struct {
+		Report struct {
+			ManifestDigest string `json:"manifestDigest"`
+		} `json:"report"`
+	}
+	if err := json.Unmarshal(encoded, &signed); err != nil {
+		return false
+	}
+	current := ManifestIdentityDigest(manifest)
+	return current != "" && signed.Report.ManifestDigest == current
 }
 
 func (s *PGStore) UpdateConformanceLevel(ctx context.Context, providerID, level string, expiresAt *time.Time) error {

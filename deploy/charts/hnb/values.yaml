@@ -3,6 +3,14 @@ availability:
   # skipped so a maintenance drain is not blocked by a one-replica PDB.
   enabled: true
 
+crdProjection:
+  # Emit the platform.hnb.io projection CRDs (RuntimeTarget, HnbOperation,
+  # HnbRelease, HnbBackupPolicy, HnbMaintenancePolicy). These are read models of
+  # PostgreSQL facts: installing them creates no controller and no CR, and no
+  # execution path reads them as a command. Disabling must leave the DB-only
+  # path fully working (HARD-012), so nothing else may depend on this being true.
+  enabled: true
+
 global:
   # startup is an opt-in initial composition, not complete Minimal acceptance.
   deploymentStage: full
@@ -45,6 +53,18 @@ global:
     accountSecretPrefix: hnb
   postgresql:
     dsn: postgres://postgres:postgres@postgres:5432/hnb?sslmode=disable
+  # OTel Collector wiring. Disabled by default: no component builds an exporter
+  # or opens a network connection until an operator supplies an endpoint.
+  # The chart only renders environment variables; the 7.3 backend values live
+  # under deploy/monitoring/ and are installed as separate releases. Point
+  # endpoint at hnb-otel-collector:4317 when that release is present.
+  observability:
+    enabled: false
+    endpoint: ""
+    insecure: true
+    sampleRatio: 1
+    environment: ""
+    serviceVersion: ""
 
 # Bundled infrastructure for the Minimal profile. Each owned plane gets its own
 # database/role and Secret; credentials are generated at install time and are
@@ -356,3 +376,22 @@ alert-manager:
     limits:
       cpu: 100m
       memory: 128Mi
+
+# Projects PostgreSQL facts into the platform.hnb.io CustomResources (HARD-006
+# 6.2). Off by default: it is a read-model builder that needs the CRDs from
+# `crdProjection.enabled` to exist, and it is the only component that writes
+# those objects. Turning it on changes nothing about how operations execute --
+# the projection is never an input.
+projection-controller:
+  enabled: false
+  replicaCount: 1
+  image:
+    repository: hnb/projection-controller
+  interval: 30s
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi

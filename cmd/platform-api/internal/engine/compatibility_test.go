@@ -13,10 +13,10 @@ import (
 type testLifecycleResolver struct{}
 
 func (testLifecycleResolver) ResolveLifecycleProvider(_ context.Context, decision CompatibilityDecision) (ProviderResolution, error) {
-	return ProviderResolution{
+	return attested(ProviderResolution{
 		ProviderID: decision.ProviderID, ProviderVersion: "1.2.3",
 		ProviderDigest: "sha256:" + strings.Repeat("a", 64), EvidenceRef: "evidence://" + decision.Action,
-	}, nil
+	}), nil
 }
 
 func TestEmbeddedCompatibilityMatrixMatchesCanonicalContract(t *testing.T) {
@@ -136,5 +136,44 @@ func TestPlannerPinsMatrixAndProviderResolution(t *testing.T) {
 		if step.ProviderID != "runtime-target.lifecycle.kubernetes" {
 			t.Fatalf("step has no exact provider route: %+v", step)
 		}
+	}
+}
+
+// Gateway intents all share one matrix action, and that action is refused for
+// edge targets. If the mapping broke (for example an HTTPRoute intent landing on
+// `network-policy`), an edge target would silently accept an object it cannot
+// program, and the plan would still look authorized.
+func TestGatewayIntentsShareOneActionAndRespectTargetKind(t *testing.T) {
+	now := func() time.Time { return time.Date(2026, 8, 2, 0, 0, 0, 0, time.UTC) }
+	matrix, err := NewCompatibilityMatrix(defaultCompatibilityMatrixJSON, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []IntentKind{
+		IntentApplyGateway, IntentDeleteGateway, IntentRollbackGateway,
+		IntentApplyHTTPRoute, IntentDeleteHTTPRoute, IntentRollbackHTTPRoute,
+	} {
+		decision, err := matrix.Evaluate(kind, "KubernetesTarget")
+		if err != nil {
+			t.Fatalf("%v on KubernetesTarget: %v", kind, err)
+		}
+		if decision.Action != "gateway" || decision.Status != "REQUIRED" {
+			t.Fatalf("%v mapped to %q/%q, want gateway/REQUIRED", kind, decision.Action, decision.Status)
+		}
+		if _, err := matrix.Evaluate(kind, "EdgeRuntimeTarget"); err == nil {
+			t.Fatalf("%v on EdgeRuntimeTarget must be refused", kind)
+		} else if code, _ := CompatibilityErrorCode(err); code != CodeTargetActionUnsupported {
+			t.Fatalf("%v on EdgeRuntimeTarget: code=%q err=%v", kind, code, err)
+		}
+	}
+	// An intent with no lifecycle action must be refused rather than inheriting
+	// a default cell.
+	if _, err := matrix.Evaluate(IntentKind("UnknownIntent"), "KubernetesTarget"); err == nil {
+		t.Fatal("an intent without a lifecycle action must be refused")
+	} else if code, _ := CompatibilityErrorCode(err); code != CodeTargetActionUnsupported {
+		t.Fatalf("code=%q err=%v", code, err)
+	}
+	if _, err := matrix.Evaluate(IntentApplyGateway, "VirtualMachineTarget"); err == nil {
+		t.Fatal("an unlisted target kind must be refused")
 	}
 }

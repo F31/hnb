@@ -1,22 +1,39 @@
-# Production-oriented kube-prometheus-stack values for HNB.
-# Replace storageClassName, object storage and the HNB webhook Secret before use.
+# Target: prometheus-community/kube-prometheus-stack 95.0.0 (observed 2026-12-12).
+# Values are configuration only: they have NOT been rendered against the chart
+# or installed in a cluster here. Replace every REPLACE_* before use.
+# Install with release name "hnb-observability" in namespace "hnb-observability".
 prometheus:
   prometheusSpec:
     replicas: 2
+    # hard anti-affinity is chart key, not a raw affinity object; 2 replicas
+    # still need two schedulable control-plane domains to stay available.
+    podAntiAffinity: "hard"
     retention: 15d
-    retentionSize: 80GB
+    retentionSize: 80GiB
+    # Pin the upstream default: KPS 95 renders ruleSelector.matchLabels.release
+    # = <Release.Name> only when the selector is empty AND this flag is true.
+    # hnb-burnrate-prometheusrule.yaml carries release: hnb-observability to
+    # match. Do not set a custom selector without updating that manifest.
+    ruleSelector: {}
+    ruleSelectorNilUsesHelmValues: true
     resources:
       requests: {cpu: 500m, memory: 1Gi}
       limits: {cpu: "2", memory: 4Gi}
     storageSpec:
       volumeClaimTemplate:
         spec:
-          storageClassName: REPLACE_ME
+          storageClassName: REPLACE_STORAGE_CLASS
           accessModes: ["ReadWriteOnce"]
           resources:
             requests:
               storage: 100Gi
-    # Scrape HNB pods that carry prometheus.io/scrape annotations.
+    # Prometheus aggregates across its two replicas; HA here is availability,
+    # not globally deduplicated query semantics (that needs Thanos Query).
+    externalLabels:
+      cluster: REPLACE_CLUSTER_ID
+    # Scrape only the pods that explicitly opt in with prometheus.io annotations.
+    # platform-api/operation-worker do not expose /metrics yet, so no scrape job
+    # is declared for them here.
     additionalScrapeConfigs:
       - job_name: hnb-annotated-pods
         kubernetes_sd_configs:
@@ -57,17 +74,24 @@ alertmanager:
             http_config:
               authorization:
                 type: Bearer
+                # No inline token: the Secret is mounted into Alertmanager by
+                # alertmanagerSpec.secrets below.
                 credentials_file: /etc/alertmanager/secrets/hnb-alertmanager-webhook/token
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 2
   alertmanagerSpec:
     replicas: 3
     retention: 120h
+    podAntiAffinity: "hard"
     resources:
       requests: {cpu: 50m, memory: 64Mi}
       limits: {cpu: 500m, memory: 256Mi}
-    storageSpec:
+    # kube-prometheus-stack 95 uses alertmanagerSpec.storage, not storageSpec.
+    storage:
       volumeClaimTemplate:
         spec:
-          storageClassName: REPLACE_ME
+          storageClassName: REPLACE_STORAGE_CLASS
           accessModes: ["ReadWriteOnce"]
           resources:
             requests:
@@ -78,7 +102,7 @@ grafana:
   replicas: 2
   persistence:
     enabled: true
-    storageClassName: REPLACE_ME
+    storageClassName: REPLACE_STORAGE_CLASS
     size: 10Gi
   admin:
     existingSecret: hnb-grafana-admin
@@ -87,3 +111,40 @@ grafana:
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {cpu: 500m, memory: 512Mi}
+  datasources:
+    uid: hnb-prometheus
+    name: Prometheus
+    url: "http://{{ .Release.Name }}-kube-prometheus-stack-prometheus:9090"
+    isDefaultDatasource: true
+  additionalDataSources:
+    - name: Loki
+      uid: hnb-loki
+      type: loki
+      access: proxy
+      url: http://hnb-loki-gateway:3100
+      editable: false
+      jsonData:
+        derivedFields:
+          - datasourceUid: hnb-tempo
+            matcherRegex: "traceID=(\\w+)"
+            name: Trace
+            url: "$${__value.raw}"
+    - name: Tempo
+      uid: hnb-tempo
+      type: tempo
+      access: proxy
+      url: http://hnb-tempo:3200
+      editable: false
+      jsonData:
+        tracesToLogsV2:
+          datasourceUid: hnb-loki
+          spanStartTimeShift: -5m
+          spanEndTimeShift: 5m
+          tags:
+            - key: service.name
+              value: app
+        tracesToMetrics:
+          datasourceUid: hnb-prometheus
+          queries:
+            - name: request rate
+              query: sum(rate(http_server_request_duration_seconds_count{service_name=~"${__tags.service.name}"}[5m]))

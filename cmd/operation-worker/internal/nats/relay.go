@@ -11,6 +11,8 @@ import (
 
 	natslib "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/F31/hnb/pkg/observability"
 )
 
 const (
@@ -146,7 +148,9 @@ func (r *OutboxRelay) publishOne(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("select pending outbox event: %w", err)
 	}
 
+	traceID := traceIDFromOutboxPayload(record.payload)
 	envelope := eventEnvelope{
+		TraceID:        traceID,
 		MessageID:      record.messageID,
 		MessageType:    record.messageType,
 		SchemaVersion:  record.schemaVersion,
@@ -175,6 +179,9 @@ func (r *OutboxRelay) publishOne(ctx context.Context) (bool, error) {
 	}
 	message := natslib.NewMsg(record.subject)
 	message.Header.Set(jetstream.MsgIDHeader, record.messageID)
+	if traceID != "" {
+		injectTraceHeaders(message.Header, observability.WithRemoteTraceID(ctx, traceID))
+	}
 	message.Data = payload
 	if _, err := r.js.PublishMsg(ctx, message); err != nil {
 		return false, r.markFailedAttempt(ctx, tx, record, err)

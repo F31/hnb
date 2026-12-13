@@ -13,6 +13,13 @@
 - 渲染成功 **不等于** 认证。HA 档在具备独立的故障域/主实例故障/JetStream 节点
   故障演练与 RPO/RTO 证据前保持 **未认证**，安装仍被能力证据门禁阻断
   （`cmd/hnbctl/internal/toolkit/evidence.go` 的 `Profiles`/`ProfilePaths`）。
+- 认证按 **档位 × 数据面** 记账，不是按档位名：`CurrentEvidence` 里
+  `Profiles[].Backings` 就是该档认证的 backing 集合。当前只有
+  LiteHA/in-cluster-ha 有演练报告，因此 `hnbctl render|install --profile LiteHA
+  --backing external` 会被拒绝（`profile LiteHA has no certified evidence for
+  backing external`）；`bundled` 同理由 chart 以 `HA_BUNDLED_NOT_HA` 拒绝。
+  chart 的 `profile-gate.yaml` 仍允许 external 结构，用于**采集**该 backing 的
+  证据；`hnbctl` 只渲染已认证的组合。
 
 ## backing 选择
 

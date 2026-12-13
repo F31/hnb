@@ -227,11 +227,18 @@ type SecurityAuditRecord struct {
 	Decision      string
 	ReasonCode    string
 	Action        string
-	ResourceID    string
 	CorrelationID string
 	TraceID       string
 	Outcome       string
 	Detail        map[string]any
+	// ResourceKind names the resource the event is about. Empty writes NULL;
+	// the store does not guess a kind on the caller's behalf.
+	ResourceKind string
+	ResourceID   string
+	// PolicyVersion is the IAM policy snapshot label (`<key>:<version>`) the
+	// decision was taken under. The store resolves it to
+	// `authorization_policy_versions.id` when that version has a row.
+	PolicyVersion string
 }
 
 type SecurityAuditStore interface {
@@ -246,6 +253,7 @@ type ManifestStore interface {
 	CheckCompatibility(ctx context.Context, coreVersion, providerID, providerVersion, targetType string) (*CompatibilityEntry, error)
 	SaveCompatibility(ctx context.Context, entry *CompatibilityEntry) error
 	ExpireConformance(ctx context.Context) ([]string, error)
+	ListConformanceProviderIDs(ctx context.Context) ([]string, error)
 	CheckProviderConformance(ctx context.Context, providerID string) error
 	UpdateConformanceLevel(ctx context.Context, providerID, level string, expiresAt *time.Time) error
 	RegisterConformance(ctx context.Context, report core.SignedConformanceReport) error

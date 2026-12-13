@@ -90,6 +90,9 @@ func (m *mysqlStubStore) SaveCompatibility(ctx context.Context, entry *Compatibi
 func (m *mysqlStubStore) ExpireConformance(ctx context.Context) ([]string, error) {
 	return nil, ErrMySQLNotImplemented
 }
+func (m *mysqlStubStore) ListConformanceProviderIDs(ctx context.Context) ([]string, error) {
+	return nil, ErrMySQLNotImplemented
+}
 func (m *mysqlStubStore) CheckProviderConformance(ctx context.Context, providerID string) error {
 	return ErrMySQLNotImplemented
 }

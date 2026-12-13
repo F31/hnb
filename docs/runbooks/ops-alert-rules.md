@@ -1,3 +1,12 @@
+---
+schemaVersion: hnb.runbook/v1
+id: RB-ALERTS-001
+title: "Operations Alert Rules"
+status: legacy
+owner: platform
+scope: "built-in target/node/outbox alert rules and resolution"
+---
+
 # Operations Alert Rules
 
 Built-in `ops-evaluator` checks run every `OPS_ALERT_INTERVAL` (default 1m) and

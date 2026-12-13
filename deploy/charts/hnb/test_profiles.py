@@ -38,6 +38,28 @@ class ProfileTests(unittest.TestCase):
                     self.assertIn("cpu", c["resources"]["requests"])
                     self.assertIn("memory", c["resources"]["requests"])
 
+    def test_otel_env_is_opt_in_and_names_each_service(self):
+        off = self.render(["minimal"])
+        self.assertEqual(off.returncode, 0, off.stderr)
+        self.assertNotIn("HNB_OTEL_ENABLED", off.stdout)
+
+        on = self.render(["minimal"], [
+            "--set", "global.observability.enabled=true",
+            "--set", "global.observability.endpoint=otel-collector:4317",
+        ])
+        self.assertEqual(on.returncode, 0, on.stderr)
+        deployments = {d["metadata"]["name"]: d for d in yaml.safe_load_all(on.stdout)
+                       if d and d["kind"] == "Deployment"}
+        # The default profile covers the BFF, platform-api, worker and the
+        # providers that share providerruntime. Optional packs add more.
+        for name in ("apiserver", "platform-api", "operation-worker", "alert-manager",
+                     "app-market", "hnb-core-provider", "plugin-worker"):
+            self.assertIn(name, deployments)
+            env = {e["name"]: e for e in deployments[name]["spec"]["template"]["spec"]["containers"][0]["env"]}
+            self.assertEqual(env["HNB_OTEL_ENABLED"]["value"], "true", name)
+            self.assertEqual(env["OTEL_SERVICE_NAME"]["value"], name)
+            self.assertEqual(env["OTEL_EXPORTER_OTLP_ENDPOINT"]["value"], "otel-collector:4317")
+
     def test_karmada_provider_requires_kubeconfig_and_wires_nats_tls(self):
         chart = CHART / "charts" / "karmada-provider"
         base = ["helm", "template", "kp", str(chart),
@@ -151,6 +173,91 @@ class ProfileTests(unittest.TestCase):
         mismatched = self.render(["minimal", "lite-ha"], ["--set", "global.backings=external"])
         self.assertNotEqual(mismatched.returncode, 0)
         self.assertIn("EXTERNAL_BACKING_MISCONFIGURED", mismatched.stderr)
+
+    def test_management_fleet_requires_external_backings(self):
+        fleet = self.render(["minimal", "management-fleet"])
+        self.assertEqual(fleet.returncode, 0, fleet.stderr)
+        docs = list(yaml.safe_load_all(fleet.stdout))
+        self.assertFalse(any(d and d.get("kind") == "Cluster" for d in docs))
+        self.assertFalse(any(d and d.get("kind") == "StatefulSet"
+                             and d["metadata"]["name"] == "postgresql" for d in docs))
+        self.assertFalse(any(d and d.get("kind") == "StatefulSet"
+                             and d["metadata"]["name"] == "nats" for d in docs))
+        deployments = {d["metadata"]["name"]: d for d in docs
+                       if d and d.get("kind") == "Deployment"}
+        for name in ("apiserver", "operation-worker", "platform-api"):
+            self.assertEqual(deployments[name]["spec"]["replicas"], 3, name)
+
+        bundled = self.render(["minimal", "management-fleet"], [
+            "--set", "global.backings=in-cluster-ha",
+            "--set", "global.controlPlaneDomains=3",
+            "--set", "postgresql.enabled=true",
+            "--set", "nats.enabled=true",
+        ])
+        self.assertNotEqual(bundled.returncode, 0)
+        self.assertIn("MANAGEMENT_FLEET_REQUIRES_EXTERNAL_BACKING", bundled.stderr)
+
+    def test_management_fleet_installs_no_target_side_components(self):
+        fleet = self.render(["minimal", "management-fleet"])
+        self.assertEqual(fleet.returncode, 0, fleet.stderr)
+        docs = [d for d in yaml.safe_load_all(fleet.stdout) if d]
+        workload_kinds = ("Deployment", "StatefulSet", "DaemonSet")
+        workloads = {d["metadata"]["name"] for d in docs if d["kind"] in workload_kinds}
+        for name in ("cluster-agent", "hnb-core-provider"):
+            self.assertNotIn(name, workloads, "fleet must not host " + name)
+        self.assertFalse([d["metadata"]["name"] for d in docs if d["kind"] == "DaemonSet"],
+                         "fleet must not install node-level DaemonSets")
+        # The fleet still manages imported RuntimeTargets through the providers.
+        for name in ("kubernetes-provider", "runtime-target-lifecycle-provider"):
+            self.assertIn(name, workloads)
+
+        for component in ("cluster-agent", "hnb-core-provider"):
+            with self.subTest(component=component):
+                overridden = self.render(["minimal", "management-fleet"],
+                                         ["--set", component + ".enabled=true"])
+                self.assertNotEqual(overridden.returncode, 0)
+                self.assertIn("MANAGEMENT_FLEET_TARGET_SIDE_COMPONENT", overridden.stderr)
+
+    def test_nano_profile_hides_and_rejects_unsupported_capabilities(self):
+        nano = self.render(["nano"])
+        self.assertEqual(nano.returncode, 0, nano.stderr)
+        docs = [d for d in yaml.safe_load_all(nano.stdout) if d]
+        workloads = {d["metadata"]["name"]: d for d in docs
+                     if d["kind"] in ("Deployment", "StatefulSet", "DaemonSet")}
+        for name in ("apiserver", "cluster-agent", "kubernetes-provider",
+                     "operation-worker", "platform-api", "rbac-syncer",
+                     "runtime-target-lifecycle-provider", "tunnel-server"):
+            self.assertIn(name, workloads, name)
+            self.assertEqual(workloads[name]["kind"], "Deployment", name)
+            self.assertEqual(workloads[name]["spec"]["replicas"], 1, name)
+        # Unsupported capabilities are hidden, not rendered and then ignored.
+        for name in ("portal", "app-market", "extension-controller", "plugin-worker",
+                     "cluster-router", "alert-manager", "network-registry",
+                     "hnb-core-provider", "karmada-provider", "edge-provider",
+                     "gslb-controller", "backup-worker"):
+            self.assertNotIn(name, workloads, name)
+        self.assertIn("postgresql", workloads)
+        self.assertIn("nats", workloads)
+        self.assertFalse([d["metadata"]["name"] for d in docs if d["kind"] == "DaemonSet"])
+
+        # The boundary is enforced, so an explicit enable fails instead of
+        # quietly widening the edge scope.
+        for component in ("portal", "hnb-core-provider", "karmada-provider"):
+            with self.subTest(component=component):
+                rejected = self.render(["nano"], ["--set", component + ".enabled=true"])
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertIn("NANO_UNSUPPORTED_COMPONENT", rejected.stderr)
+        scaled = self.render(["nano"], ["--set", "apiserver.replicaCount=2"])
+        self.assertNotEqual(scaled.returncode, 0)
+        self.assertIn("NANO_SINGLE_REPLICA_ONLY", scaled.stderr)
+        ha = self.render(["nano"], [
+            "--set", "global.backings=in-cluster-ha",
+            "--set", "global.controlPlaneDomains=3",
+            "--set", "postgresql.enabled=true",
+            "--set", "nats.enabled=true",
+        ])
+        self.assertNotEqual(ha.returncode, 0)
+        self.assertIn("NANO_REQUIRES_BUNDLED_SINGLE_NODE", ha.stderr)
 
     def test_startup_loads_only_core_and_adds_capabilities_on_demand(self):
         core = {"apiserver", "platform-api", "operation-worker", "extension-controller",

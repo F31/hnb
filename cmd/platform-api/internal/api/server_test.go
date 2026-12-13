@@ -159,6 +159,7 @@ func (f *fakeStore) seedLifecycleManifest(providerID, targetKind string, actions
 		Capabilities: []string{"runtime-target-lifecycle"}, Actions: actions,
 		ConformanceLevel: "production_ready", ConformanceEvidence: evidence, ConformanceExpiresAt: &expires,
 	}
+	signFixtureManifest(f.manifests[providerID])
 }
 
 func (f *fakeStore) recordCall() {
@@ -406,6 +407,9 @@ func (f *fakeStore) SaveCompatibility(ctx context.Context, entry *store.Compatib
 func (f *fakeStore) ExpireConformance(ctx context.Context) ([]string, error) {
 	return nil, nil
 }
+func (f *fakeStore) ListConformanceProviderIDs(ctx context.Context) ([]string, error) {
+	return nil, nil
+}
 func (f *fakeStore) CheckProviderConformance(ctx context.Context, providerID string) error {
 	return nil
 }
@@ -563,7 +567,9 @@ func intentKindToOperationType(kind engine.IntentKind) string {
 
 func newTestServer() (*Server, *fakeStore) {
 	st := newFakeStore()
-	return NewServer(st, testAuthenticator{}, testPermissionResolver{policy: "default:2", permissions: platformTestPermissions("tenant-a")}), st
+	srv := newServerForTest(st, testAuthenticator{}, testPermissionResolver{policy: "default:2", permissions: platformTestPermissions("tenant-a")})
+	srv.ConfigureConformanceKeys(testManifestKeys())
+	return srv, st
 }
 
 func clusterExistingTargetIntent(kind, targetID, targetKind string, expectedVersion int64) string {
@@ -1164,7 +1170,7 @@ func TestWrongAudienceIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := newFakeStore()
-	srv := NewServer(st, verifier)
+	srv := newServerForTest(st, verifier)
 	req := httptest.NewRequest(http.MethodGet, "/v1/operations", nil)
 	req.Header.Set("Authorization", "Bearer "+access.Token)
 	rec := httptest.NewRecorder()
@@ -1221,7 +1227,7 @@ func TestEveryProtectedRouteDeniesBeforeStoreWithoutPermission(t *testing.T) {
 			continue
 		}
 		st := newFakeStore()
-		srv := NewServer(st, noPermissionAuthenticator{})
+		srv := newServerForTest(st, noPermissionAuthenticator{})
 		path := strings.ReplaceAll(route.Pattern, "{id}", resourceID)
 		body := ""
 		switch {
@@ -1257,7 +1263,7 @@ func TestEveryProtectedRouteDeniesBeforeStoreWithoutPermission(t *testing.T) {
 	}
 
 	st := newFakeStore()
-	srv := NewServer(st, noPermissionAuthenticator{})
+	srv := newServerForTest(st, noPermissionAuthenticator{})
 	req := httptest.NewRequest(http.MethodGet, "/v1/unknown", nil)
 	req.Header.Set("Authorization", "Bearer valid-token")
 	recorder := httptest.NewRecorder()
@@ -1303,6 +1309,30 @@ func TestSubmitIntentValid(t *testing.T) {
 		st.lastIntent.DelegationTokenID == "" || st.lastIntent.DelegationKeyID == "" ||
 		st.lastIntent.AuthorizationScope.ResourceKind != "cluster" || st.lastIntent.CorrelationID != "018f6c2a-4a64-7b58-9cc3-9f70462f36c1" {
 		t.Fatalf("delegated audit evidence was not preserved: %+v", st.lastIntent)
+	}
+}
+
+func TestSubmitIntentTraceIDSpanAuditsAndResponseAgree(t *testing.T) {
+	srv, st := newTestServer()
+	body := `{"apiVersion":"hnb.io/v1","kind":"InstallRelease","metadata":{"idempotencyKey":"intent-trace-1","correlationId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c1"},"spec":{"releaseId":"rel-42","targetRef":"target-a","scopeRef":"ns-prod"}}`
+	const upstreamTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
+	req := httptest.NewRequest(http.MethodPost, "/v1/intents", strings.NewReader(body))
+	setTestIntentDelegation(t, srv, req, body)
+	// A W3C traceparent from the BFF must take precedence over any X-Trace-Id
+	// the delegation helper set, so all evidence names the same trace.
+	req.Header.Set("traceparent", "00-"+upstreamTrace+"-00f067aa0ba902b7-01")
+	req.Header.Set("X-Trace-Id", "ffffffffffffffffffffffffffffffff")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	if got := rec.Header().Get("X-Trace-Id"); got != upstreamTrace {
+		t.Fatalf("response trace ID = %q, want upstream %q", got, upstreamTrace)
+	}
+	if st.lastIntent == nil || st.lastIntent.TraceID != upstreamTrace {
+		t.Fatalf("audit trace ID = %q, want upstream %q", st.lastIntent.TraceID, upstreamTrace)
 	}
 }
 
@@ -1463,7 +1493,7 @@ func TestSubmitClusterIntentUsesCurrentPermissions(t *testing.T) {
 			TenantID: "tenant-a", ResourceKind: string(iam.ResourceCluster), ResourceID: targetID, Action: iam.ActionRead,
 		}},
 	}
-	srv := NewServer(st, testAuthenticator{}, resolver)
+	srv := newServerForTest(st, testAuthenticator{}, resolver)
 	body := clusterExistingTargetIntent(string(engine.IntentUpgradeRuntimeTarget), targetID, "KubernetesTarget", 3)
 
 	rec := doRequest(t, srv, http.MethodPost, "/v1/intents", body)
@@ -1481,7 +1511,7 @@ func TestSubmitClusterIntentRejectsSecretWithWrongPurpose(t *testing.T) {
 		TenantID: "tenant-a", Provider: "vault", Scope: "tenant:tenant-a", Name: "edge-credential",
 		Purpose: "kubeconfig", AllowedLifecycleProviderID: "runtime-target.lifecycle.edge",
 	}}
-	srv := NewServer(st, testAuthenticator{})
+	srv := newServerForTest(st, testAuthenticator{})
 	body := `{"apiVersion":"hnb.io/v1","kind":"ImportRuntimeTarget","metadata":{"idempotencyKey":"edge-import","correlationId":"018f6c2a-4a64-7b58-9cc3-9f70462f36c1"},"spec":{"targetKind":"EdgeRuntimeTarget","displayName":"edge-a","cloudCoreEndpoint":"wss://cloudcore.internal:10002","credentialSecretRef":{"provider":"vault","scope":"tenant:tenant-a","name":"edge-credential"}}}`
 
 	rec := doRequest(t, srv, http.MethodPost, "/v1/intents", body)
@@ -1508,7 +1538,7 @@ func TestStaleTargetChallengeCommitsNothingUntilBoundConfirmation(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(st, testAuthenticator{})
+	srv := newServerForTest(st, testAuthenticator{})
 	srv.ConfigureStaleAdmission(signer, stalepolicy.DefaultPolicy())
 	body := clusterExistingTargetIntent(string(engine.IntentUpgradeRuntimeTarget), targetID, "KubernetesTarget", 3)
 
@@ -1582,7 +1612,7 @@ func TestStalePolicyHTTPOutcomes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			srv := NewServer(st, testAuthenticator{})
+			srv := newServerForTest(st, testAuthenticator{})
 			srv.ConfigureStaleAdmission(signer, policy)
 			body := clusterExistingTargetIntent(string(engine.IntentUpgradeRuntimeTarget), targetID, "KubernetesTarget", 3)
 			challenge := doRequest(t, srv, http.MethodPost, "/v1/intents", body)
@@ -1777,7 +1807,7 @@ func TestErrorResponseIncludesTraceID(t *testing.T) {
 
 func TestIntentsRequireExecutePermission(t *testing.T) {
 	st := newFakeStore()
-	srv := NewServer(st, noPermissionAuthenticator{})
+	srv := newServerForTest(st, noPermissionAuthenticator{})
 	body := `{"apiVersion":"hnb.io/v1","kind":"InstallRelease","metadata":{"idempotencyKey":"i-perm"},"spec":{"releaseId":"r1","targetRef":"t1","scopeRef":"s1"}}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/intents", strings.NewReader(body))
 	setTestIntentDelegation(t, srv, req, body)
@@ -1786,12 +1816,36 @@ func TestIntentsRequireExecutePermission(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for no permission, status = %d", rec.Code)
 	}
+
+	// HARD-006 6.6: the refusal must exist as a `deny` decision in the audit
+	// trail, with the policy snapshot it was taken under. Without this, `deny`
+	// would be an unreachable value and "no Operation was ever created under a
+	// deny" could not be checked against anything.
+	var denials []store.SecurityAuditRecord
+	for _, rec := range st.audits {
+		if rec.Decision == "deny" {
+			denials = append(denials, rec)
+		}
+	}
+	if len(denials) != 1 {
+		t.Fatalf("deny audits = %d, want 1: %+v", len(denials), st.audits)
+	}
+	denial := denials[0]
+	// The recorded label is the snapshot the decision actually used -- the
+	// delegated resolver's, not the authenticator's -- so assert the shape
+	// rather than pinning a fixture version number.
+	if denial.EventType != "permission_denied" || !strings.HasPrefix(denial.PolicyVersion, "default:") {
+		t.Errorf("denial = %+v", denial)
+	}
+	if denial.ResourceKind == "" || denial.TenantID != "tenant-a" || denial.Outcome != "denied" {
+		t.Errorf("denial lacks its reference: %+v", denial)
+	}
 }
 
 func TestIntentsRouteNotInTestDenial(t *testing.T) {
 	_ = uuid.New()
 	st := newFakeStore()
-	srv := NewServer(st, noPermissionAuthenticator{})
+	srv := newServerForTest(st, noPermissionAuthenticator{})
 	body := `{"apiVersion":"hnb.io/v1","kind":"InstallRelease","metadata":{"idempotencyKey":"i-route"},"spec":{"releaseId":"r1","targetRef":"t1","scopeRef":"s1"}}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/intents", strings.NewReader(body))
 	setTestIntentDelegation(t, srv, req, body)

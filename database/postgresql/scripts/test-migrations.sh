@@ -25,6 +25,14 @@ static_checks() {
 	[[ -f "$script_dir/storage_alert_rules_test.sql" ]]
 	[[ -f "$script_dir/storage_navigation_test.sql" ]]
 	[[ -f "$script_dir/resource_cluster_navigation_test.sql" ]]
+    # HARD-012 12.4: the two migrations added by this change must ship with
+    # forward+rollback pairs and fail-closed SQL rehearsal scripts.
+    [[ -f "$script_dir/../migrations/118_operation_policy_decisions.sql" ]]
+    [[ -f "$script_dir/../migrations/118_operation_policy_decisions.rollback.sql" ]]
+    [[ -f "$script_dir/../migrations/119_provider_manifest_attestation.sql" ]]
+    [[ -f "$script_dir/../migrations/119_provider_manifest_attestation.rollback.sql" ]]
+    [[ -f "$script_dir/operation_policy_rollback_test.sql" ]]
+    [[ -f "$script_dir/manifest_attestation_rollback_test.sql" ]]
     echo "Static migration checks passed; PostgreSQL verification was not run." >&2
 }
 
@@ -94,6 +102,48 @@ echo "[1/6] empty database forward and idempotent rerun"
 create_database hnb_empty
 run_forward hnb_empty 001 999
 empty_url="$(database_url hnb_empty)"
+
+# HARD-012 12.4: forward assertions and rollback rehearsal for the two
+# migrations added by this change (118 / 119). Kept in a dedicated database so
+# the additive-column rollback below cannot perturb the storage replay chain.
+echo "[1b/6] operation-policy & manifest-attestation forward/rollback pair"
+create_database hnb_attestation
+run_forward hnb_attestation 001 999
+attestation_url="$(database_url hnb_attestation)"
+psql -X -v ON_ERROR_STOP=1 "$attestation_url" --file "$script_dir/operation_policy_rollback_test.sql" >/dev/null
+psql -X -v ON_ERROR_STOP=1 "$attestation_url" --file "$script_dir/manifest_attestation_rollback_test.sql" >/dev/null
+# Apply the two rollbacks in reverse order and assert both the schema objects
+# are gone and the historical rows survive (additive migration stays additive).
+for number in 119 118; do
+    rollback=("$script_dir/../migrations/${number}_"*.rollback.sql)
+    psql -X -v ON_ERROR_STOP=1 "$attestation_url" --file "${rollback[0]}" >/dev/null
+done
+psql -X -v ON_ERROR_STOP=1 "$attestation_url" >/dev/null <<'SQL'
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'operations'
+          AND column_name IN ('policy_key', 'policy_version', 'policy_decision', 'stale_policy_outcome')
+    ) THEN
+        RAISE EXCEPTION '118 rollback left policy columns behind';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'provider_manifests'
+          AND column_name IN ('signature', 'rollout', 'expires_at')
+    ) THEN
+        RAISE EXCEPTION '119 rollback left attestation columns behind';
+    END IF;
+    IF (SELECT count(*) FROM operations WHERE idempotency_key LIKE 'op-118-%') < 2 THEN
+        RAISE EXCEPTION '118 rollback destroyed historical operation rows';
+    END IF;
+    IF (SELECT count(*) FROM provider_manifests WHERE provider_id LIKE 'rollback-test-%') < 2 THEN
+        RAISE EXCEPTION '119 rollback destroyed historical manifest rows';
+    END IF;
+END
+$$;
+SQL
 psql -X -v ON_ERROR_STOP=1 "$empty_url" >/dev/null <<'SQL'
 INSERT INTO tenants (id, name, display_name)
 VALUES ('replay-tenant', 'replay-tenant', 'Replay Tenant');

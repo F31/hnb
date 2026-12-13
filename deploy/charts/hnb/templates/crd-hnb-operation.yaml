@@ -1,0 +1,299 @@
+{{- if .Values.crdProjection.enabled }}
+# HnbOperation projection (HARD-006 6.1).
+#
+# A read model of one approved Operation fact (`operations`, joined with
+# `runtime_intents` for the intent-commitment anchor). It exists so GitOps,
+# policy and drift tooling can read state declaratively. It is NOT a submission
+# channel: applying an HnbOperation manifest never queues work. Every execution
+# path still goes through RuntimeIntent -> approved Operation -> outbox ->
+# provider.
+#
+# Known fact gaps (deliberately not pre-declared as empty fields):
+# `operations.trace_id`, `phase`, `failure_class` arrive with HARD-007 (7.2).
+# Those fields are added additively to this schema when the columns exist, so the
+# projection never carries a value that no fact row can substantiate.
+#
+# `spec.policy` was added with HARD-006 (6.6), together with the `operations`
+# columns it projects (migration 118). It is omitted entirely when the fact row
+# carries no reference -- pre-migration rows and write paths that ran without an
+# IAM policy snapshot. An absent `policy` is therefore indistinguishable from
+# "not recorded", which is why it is not a substitute for approval evidence
+# (`spec.approvedBy` remains the approval fact).
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: hnboperations.platform.hnb.io
+  labels:
+    app.kubernetes.io/name: hnb
+    app.kubernetes.io/component: crd-projection
+    app.kubernetes.io/part-of: hnb-platform
+  annotations:
+    helm.sh/resource-policy: keep
+    hnb.io/contract: projection-read-model
+spec:
+  group: platform.hnb.io
+  scope: Namespaced
+  names:
+    kind: HnbOperation
+    listKind: HnbOperationList
+    plural: hnboperations
+    singular: hnboperation
+    shortNames: [hno]
+    categories: [hnb, hnb-projection]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Type
+          type: string
+          jsonPath: .spec.operationType
+        - name: Status
+          type: string
+          jsonPath: .status.operationStatus
+        - name: Steps
+          type: string
+          jsonPath: .status.progress.summary
+        - name: Projection
+          type: integer
+          jsonPath: .status.projection.version
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              description: Projected Operation facts. Derived, never an instruction.
+              required: [operationId, tenantId, operationType, idempotencyKey, provenance]
+              properties:
+                operationId:
+                  type: string
+                  format: uuid
+                  x-kubernetes-validations:
+                    - rule: "self == oldSelf"
+                      message: >-
+                        spec.operationId identifies the projected fact and is
+                        immutable; delete and recreate the projection instead
+                tenantId:
+                  type: string
+                  minLength: 1
+                projectId:
+                  type: string
+                environmentId:
+                  type: string
+                namespaceId:
+                  type: string
+                planId:
+                  type: string
+                  format: uuid
+                operationType:
+                  type: string
+                  enum:
+                    [deploy, upgrade, rollback, scale, backup, restore, switchover, delete, gc, ota, config_change]
+                planDigest:
+                  type: string
+                idempotencyKey:
+                  type: string
+                  minLength: 1
+                correlationId:
+                  type: string
+                initiatedBy:
+                  type: string
+                approvedBy:
+                  type: string
+                  description: >-
+                    Approver recorded on the fact row. An empty value means the
+                    operation never passed approval and MUST NOT be treated as
+                    authorized by this projection.
+                targetClusterIds:
+                  type: array
+                  items:
+                    type: string
+                tags:
+                  type: object
+                  additionalProperties:
+                    type: string
+                policy:
+                  type: object
+                  description: >-
+                    Policy decision the fact row was admitted under
+                    (`operations.policy_key`/`policy_version`/`policy_decision`).
+                    Absent means the fact row carries no reference; it does not
+                    mean the operation was authorized.
+                  required: [key, version, decision]
+                  x-kubernetes-validations:
+                    - rule: "has(self.version) && self.version > 0"
+                      message: policy.version is the policy version number and must be positive
+                  properties:
+                    key:
+                      type: string
+                      minLength: 1
+                    version:
+                      type: integer
+                      format: int64
+                      minimum: 1
+                    decision:
+                      type: string
+                      description: >-
+                        Copied verbatim from the `security_audit_events.decision`
+                        CHECK constraint.
+                      enum: [allow, deny, not_applicable]
+                    staleOutcome:
+                      type: string
+                      description: >-
+                        Stale-target admission outcome that chose the Operation's
+                        initial status. Absent when the target was fresh or the
+                        intent kind has no staleness gate.
+                      enum: [allow, require_approval, queued_offline, deny]
+                intentRef:
+                  type: object
+                  description: >-
+                    Intent anchor joined from `runtime_intents` (the intent
+                    commitment rows; the table name is not `intent_commitments`).
+                    Absent for operations that legitimately have no committed
+                    intent (for example scheduled GC), which is why it is
+                    optional here and never synthesized.
+                  properties:
+                    intentId:
+                      type: string
+                    semanticDigest:
+                      type: string
+                    kind:
+                      type: string
+                    action:
+                      type: string
+                    acceptedStatus:
+                      type: string
+                    correlationId:
+                      type: string
+                provenance:
+                  type: object
+                  required: [controller, factTable, factId, projectionVersion, digest, projectedAt]
+                  properties:
+                    controller:
+                      type: string
+                      pattern: "^[a-z][a-z0-9-]{1,62}$"
+                    factTable:
+                      type: string
+                      enum: [operations]
+                    factId:
+                      type: string
+                      format: uuid
+                      x-kubernetes-validations:
+                        - rule: "self == oldSelf"
+                          message: >-
+                            provenance.factId is the projection identity and is
+                            immutable; delete and recreate the projection instead
+                    projectionVersion:
+                      type: integer
+                      format: int64
+                      minimum: 0
+                    digest:
+                      type: string
+                      pattern: "^sha256:[0-9a-f]{64}$"
+                    projectedAt:
+                      type: string
+                      format: date-time
+            status:
+              type: object
+              description: Written by the projection controller only.
+              properties:
+                operationStatus:
+                  type: string
+                  enum:
+                    [pending, pending_approval, queued, queued_offline, in_progress, paused, compensating, succeeded, failed, cancelled]
+                statusReason:
+                  type: string
+                progress:
+                  type: object
+                  properties:
+                    total:
+                      type: integer
+                      format: int32
+                      minimum: 0
+                    completed:
+                      type: integer
+                      format: int32
+                      minimum: 0
+                    failed:
+                      type: integer
+                      format: int32
+                      minimum: 0
+                    summary:
+                      type: string
+                      description: Human-readable `completed/total` used by the printer column.
+                timestamps:
+                  type: object
+                  properties:
+                    createdAt:
+                      type: string
+                      format: date-time
+                    startedAt:
+                      type: string
+                      format: date-time
+                    completedAt:
+                      type: string
+                      format: date-time
+                    lastStateChangedAt:
+                      type: string
+                      format: date-time
+                steps:
+                  type: array
+                  items:
+                    type: object
+                    required: [id, name]
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      stepType:
+                        type: string
+                      providerId:
+                        type: string
+                      status:
+                        type: string
+                      dependsOn:
+                        type: array
+                        items:
+                          type: string
+                      retryCount:
+                        type: integer
+                        format: int32
+                        minimum: 0
+                      maxRetries:
+                        type: integer
+                        format: int32
+                        minimum: 0
+                      errorMessage:
+                        type: string
+                projection:
+                  type: object
+                  properties:
+                    version:
+                      type: integer
+                      format: int64
+                      minimum: 0
+                    digest:
+                      type: string
+                      pattern: "^sha256:[0-9a-f]{64}$"
+                    projectedAt:
+                      type: string
+                      format: date-time
+                drift:
+                  type: object
+                  properties:
+                    detected:
+                      type: boolean
+                    reason:
+                      type: string
+                    firstDetectedAt:
+                      type: string
+                      format: date-time
+{{- end }}

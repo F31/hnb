@@ -52,3 +52,5 @@ karmada-provider: {enabled: false}
 edge-provider: {enabled: false}
 gslb-controller: {enabled: false}
 backup-worker: {enabled: false}
+# Projects PostgreSQL facts into CRDs (HARD-006); off unless asked for.
+projection-controller: {enabled: false}

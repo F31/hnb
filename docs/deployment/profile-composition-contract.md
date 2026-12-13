@@ -22,6 +22,53 @@ Startup 是未认证的稀疏初始组合，不是第五档，也不能自动冒
 `Fused3` 是 LiteHA 的 3 台 control-plane+workload 融合拓扑变体，不是新的能力档位；
 未完成独立 3 AZ、节点故障和资源竞争验收前，保持 blocked/candidate。
 
+## 候选档位：ManagementFleet（未认证）
+
+ManagementFleet 是「只跑管理面、业务集群作为导入 RuntimeTarget」的候选档位，
+不是第五档生产预设。它的 backing 属于档位定义，不是部署者偏好：
+
+- `infrastructure.postgresql.mode` 与 `infrastructure.nats.mode` 必须都是 `external`；
+  hnbctl 结构校验会拒绝 bundled 或混合模式，chart 的 `profile-gate.yaml` 也会以
+  `MANAGEMENT_FLEET_REQUIRES_EXTERNAL_BACKING` 拒绝非 external backing。
+- `overlays/management-fleet.yaml` 关闭内置 `postgresql`、`nats`、`cluster-agent` 和
+  `hnb-core-provider`；管理面组件保持 3 副本。
+- 目标侧组件不是「默认关闭」而是**不可启用**：`profile-gate.yaml` 以
+  `MANAGEMENT_FLEET_TARGET_SIDE_COMPONENT` 拒绝在 ManagementFleet 中启用
+  `cluster-agent`（集群内 agent）或 `hnb-core-provider`（network/gateway/storage
+  provider 角色）。直接 `--set cluster-agent.enabled=true` 会让渲染失败，而不是
+  悄悄把目标侧负载装进管理集群。
+- 同一渲染测试还断言 fleet 里没有 DaemonSet，并保留
+  `kubernetes-provider` / `runtime-target-lifecycle-provider`——业务集群以导入
+  RuntimeTarget 的方式被管理，而不是靠本地 agent。
+- `edge-provider`、`karmada-provider`、`gslb-controller` 属于可选管理侧 Pack，
+  不是目标侧 agent/CNI；它们是否启用由 Pack 资质与证据决定，不由此门禁放行。
+- 结构完整不等于可安装：`CurrentEvidence` 仍把 ManagementFleet 标为 blocked，
+  `EvidenceGate` 要求真实外部 PG/NATS、多目标 fleet failover 与 no-workload-host
+  证据（9.6）。渲染门禁只证明「清单里没有目标侧组件」，不能替代对已安装集群的
+  实际扫描；在证据补齐前，安装路径只能生成候选计划，不能声称已认证。
+
+## 侧档位：Nano/Edge（未认证）
+
+Nano/Edge 不是「裁剪版 Minimal」，而是 Minimal **之下**的单节点边缘范围：
+它保留本地业务链、认证/审计/策略执行和受管所需的 agent/身份组件，主动放弃
+需要控制面去调度、观测或路由的能力。
+
+- 组件（各 1 副本）：`apiserver`、`operation-worker`、`platform-api`、
+  `tunnel-server`、`cluster-agent`、`rbac-syncer`、`kubernetes-provider`、
+  `runtime-target-lifecycle-provider`，数据面为 bundled PostgreSQL/JetStream（1Gi）。
+- 能力向量只声明 `core`、`tunnel`、`agent`、`rbac`、`runtime`、`kubernetes`；
+  不声明 `portal`、`market`、`extension`、`plugins`、`routing`、`gateway`、
+  `alerts`、`network-registry`、`cni`。
+- 不支持的能力是**隐藏 + 拒绝**，不是默认关闭：`overlays/nano.yaml` 显式关闭它们，
+  `profile-gate.yaml` 在有人 `--set` 启用时以 `NANO_UNSUPPORTED_COMPONENT` 失败；
+  多副本触发 `NANO_SINGLE_REPLICA_ONLY`，非 bundled backing 或多控制面域触发
+  `NANO_REQUIRES_BUNDLED_SINGLE_NODE` / `NANO_SINGLE_NODE_ONLY`。
+- hnbctl 的结构校验同样要求 Nano 的 PostgreSQL/NATS 都是 `bundled`；能力向量在
+  `ProfileShapeData` 中低于 Minimal（`LevelNano`），只允许单向升级到 Minimal，
+  反向在 `SupersetOf` 中被拒。
+- 未认证：`CurrentEvidence` 把 Nano 标为 blocked，缺边缘实装、离线/重连演练、
+  从 Minimal 升级与资源预算证据（9.6）。渲染门禁只证明清单边界。
+
 ## 不同维度分别保存
 
 | 维度 | 表达内容 | 不能替代什么 |

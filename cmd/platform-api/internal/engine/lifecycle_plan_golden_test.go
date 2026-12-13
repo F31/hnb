@@ -17,12 +17,12 @@ func (goldenLifecycleResolver) ResolveLifecycleProvider(_ context.Context, decis
 	if decision.TargetKind == "EdgeRuntimeTarget" {
 		kind = "edge"
 	}
-	return ProviderResolution{
+	return attested(ProviderResolution{
 		ProviderID:      "runtime-target.lifecycle." + kind,
 		ProviderVersion: "1.0.0",
 		ProviderDigest:  "sha256:" + strings.Repeat("a", 64),
 		EvidenceRef:     "evidence://" + kind + "/" + decision.Action,
-	}, nil
+	}), nil
 }
 
 func TestLifecyclePlanGoldenFixtures(t *testing.T) {
@@ -113,6 +113,7 @@ func TestLifecyclePlanGoldenFixtures(t *testing.T) {
 			"approvedParameters":       plan.ApprovedParameters,
 			"secretReferences":         plan.SecretReferences,
 			"compatibilityDecision":    plan.CompatibilityDecision,
+			"manifestAttestation":      plan.ManifestAttestation,
 			"targetSnapshot":           plan.TargetSnapshot,
 			"steps":                    plan.Steps,
 		}

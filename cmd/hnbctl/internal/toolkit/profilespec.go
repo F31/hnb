@@ -15,7 +15,12 @@ import (
 type ProfileLevel int
 
 const (
-	LevelMinimal ProfileLevel = iota + 1
+	// LevelNano sits below Minimal on purpose: Nano/Edge is a deliberate
+	// capability reduction, not a smaller complete platform, so it is not a rung
+	// on the upgrade ladder. Keeping it at zero leaves the existing levels'
+	// numeric values (and therefore their shape digests) unchanged.
+	LevelNano ProfileLevel = iota
+	LevelMinimal
 	LevelLite
 	LevelStandard
 	LevelPro
@@ -26,6 +31,8 @@ var ProfileLevels = []ProfileLevel{LevelMinimal, LevelLite, LevelStandard, Level
 
 func (l ProfileLevel) String() string {
 	switch l {
+	case LevelNano:
+		return "nano"
 	case LevelMinimal:
 		return "minimal"
 	case LevelLite:
@@ -179,6 +186,32 @@ func minimalShape() ProfileSpec {
 func ProfileShapeData() map[Profile]ProfileSpec {
 	minimal := minimalShape()
 
+	// Nano/Edge: a single-node edge scope, not a reduced complete platform. It
+	// keeps the local business chain plus the agent/identity pieces an edge needs
+	// to be managed, and drops every capability that only makes sense with a
+	// control plane to schedule, observe or route. The Chart gate rejects
+	// enabling a dropped component (NANO_UNSUPPORTED_COMPONENT) instead of
+	// silently ignoring it.
+	nano := minimal
+	nano.Name, nano.Level, nano.Topology = ProfileNano, LevelNano, "single-node"
+	nano.Components = map[string]int{
+		"apiserver": 1, "cluster-agent": 1, "kubernetes-provider": 1,
+		"operation-worker": 1, "platform-api": 1, "rbac-syncer": 1,
+		"runtime-target-lifecycle-provider": 1, "tunnel-server": 1,
+	}
+	nano.Capabilities = []string{CapAgent, CapCore, CapKubernetes, CapRBAC, CapRuntime, CapTunnel}
+	nano.HA = HAProfile{IndependentDomains: 1, Quorum: 1}
+	nano.Backings = BackingBundled
+	nano.Storage = map[string]StorageProfile{"postgresql": {SizeGi: 1}, "nats": {SizeGi: 1}}
+	nano.ResourceTier = "nano"
+	nano.Resources = map[string]ResourceProfile{
+		"apiserver": {CPU: "50m", Memory: "128Mi"}, "operation-worker": {CPU: "50m", Memory: "128Mi"},
+		"platform-api": {CPU: "50m", Memory: "128Mi"}, "tunnel-server": {CPU: "25m", Memory: "64Mi"},
+		"cluster-agent": {CPU: "25m", Memory: "48Mi"}, "rbac-syncer": {CPU: "25m", Memory: "48Mi"},
+		"kubernetes-provider":               {CPU: "25m", Memory: "64Mi"},
+		"runtime-target-lifecycle-provider": {CPU: "25m", Memory: "48Mi"},
+	}
+
 	// LiteHA: merge minimal.yaml + lite-ha.yaml (in-cluster HA backings, 3 domains).
 	lite := minimal
 	lite.Name, lite.Level = ProfileLiteHA, LevelLite
@@ -240,6 +273,7 @@ func ProfileShapeData() map[Profile]ProfileSpec {
 
 	return map[Profile]ProfileSpec{
 		ProfileMinimal:         minimal,
+		ProfileNano:            nano,
 		ProfileLiteHA:          lite,
 		ProfileFused3:          fused,
 		ProfileManagementFleet: mgmtFleet,

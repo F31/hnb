@@ -1,0 +1,127 @@
+{
+  "schemaVersion": "hnb.repo-facts/v1",
+  "source": "repository tree (no timestamps: the snapshot must be reproducible)",
+  "counts": {
+    "cmdModules": 24,
+    "pkgModules": 20,
+    "stagingModules": 3,
+    "workspaceModules": 47,
+    "forwardMigrations": 118,
+    "rollbackMigrations": 89,
+    "migrationMaxSequence": 119,
+    "migrationGaps": [
+      97
+    ],
+    "umbrellaCharts": 1,
+    "helmSubcharts": 24,
+    "openspecSpecs": 38,
+    "activeChanges": 6,
+    "archivedChanges": 55,
+    "dockerfiles": 21
+  },
+  "goDirective": {
+    "workspace": "1.26.0",
+    "modules": [
+      "1.24",
+      "1.24.0",
+      "1.26.0"
+    ]
+  },
+  "names": {
+    "cmdModules": [
+      "ai-extension",
+      "alert-manager",
+      "apiserver",
+      "app-market",
+      "backup-worker",
+      "cluster-agent",
+      "cluster-router",
+      "edge-provider",
+      "extension-controller",
+      "gslb-controller",
+      "hnb-core-provider",
+      "hnbctl",
+      "karmada-provider",
+      "kubernetes-provider",
+      "network-registry",
+      "operation-worker",
+      "platform-api",
+      "plugin-worker",
+      "projection-controller",
+      "provider-bootstrap-refresher",
+      "provider-conformance",
+      "rbac-syncer",
+      "runtime-target-lifecycle-provider",
+      "tunnel-server"
+    ],
+    "pkgModules": [
+      "alert",
+      "appstore",
+      "audit",
+      "core",
+      "db",
+      "extension",
+      "gateway",
+      "gslb",
+      "iam",
+      "integration",
+      "kms",
+      "messaging",
+      "network",
+      "observability",
+      "providerruntime",
+      "provision",
+      "router",
+      "storage",
+      "storagemetrics",
+      "tunnel"
+    ],
+    "stagingModules": [
+      "api",
+      "client-go",
+      "types"
+    ],
+    "umbrellaCharts": [
+      "hnb"
+    ],
+    "helmSubcharts": [
+      "alert-manager",
+      "apiserver",
+      "app-market",
+      "backup-worker",
+      "cloudnative-pg",
+      "cluster-agent",
+      "cluster-router",
+      "edge-provider",
+      "extension-controller",
+      "gslb-controller",
+      "hnb-core-provider",
+      "karmada-provider",
+      "kubernetes-provider",
+      "nats",
+      "network-registry",
+      "operation-worker",
+      "platform-api",
+      "plugin-worker",
+      "portal",
+      "postgresql",
+      "projection-controller",
+      "rbac-syncer",
+      "runtime-target-lifecycle-provider",
+      "tunnel-server"
+    ],
+    "activeChanges": [
+      "close-production-lifecycle-gaps",
+      "deliver-lightweight-platform-product-loop",
+      "deliver-production-liteha-closure",
+      "in-cluster-ha-backings",
+      "production-platform-hardening",
+      "standardize-hnb-deployment-toolkit"
+    ],
+    "missingDockerfiles": [
+      "ai-extension",
+      "hnbctl",
+      "provider-conformance"
+    ]
+  }
+}

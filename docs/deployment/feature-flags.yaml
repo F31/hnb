@@ -1,0 +1,125 @@
+# Staged rollout contract for the four R0 capabilities that can be introduced
+# without a big-bang cutover (HARD-012 / 12.1). Each capability has an ordered
+# set of stages: an operator can move forward one stage at a time, and every
+# stage that changes behaviour has a named rollback switch to a safer stage.
+#
+# This is a CONTRACT, not a claim that a production rollout was performed.
+# `scripts/validate_feature_flags.py` binds every stage value and every codeRef
+# to the real execution point; a flag that exists only in this document fails.
+# `scripts/validate_runtime_fallback.py` additionally proves the two rollback
+# guarantees are still executable: 12.2 (projection is a read model, so the
+# DB-only path survives CRDs being disabled) and 12.3 (stale policy runs
+# audit-first across all four outcomes, 403 only after the audit row is written).
+# `status` records what is actually demonstrated in this tree:
+#   enforced -> the stage and its rollback are executable and gated by a test
+#   partial  -> the switch exists but some part of the staged path is manual
+#   gap      -> the stage is documented as intended but has no execution point
+schemaVersion: hnb.feature-flags/v1
+status: review-artefact
+gate: scripts/validate_feature_flags.py
+
+capabilities:
+  crdProjection:
+    status: enforced
+    purpose: "Read-model CRDs are a projection of PostgreSQL facts; they are never a command path."
+    # Order is fail-closed low -> high. `off` leaves the DB-only read/write
+    # path intact; no other component may depend on a CRD existing.
+    stages: ["off", active]
+    default: active
+    executionPoints:
+      - kind: chart-value
+        ref: "deploy/charts/hnb/values.yaml:crdProjection.enabled"
+        values: {"off": "false", active: "true"}
+      - kind: controller-env
+        ref: "cmd/projection-controller/main.go:PROJECTION_DRY_RUN"
+        # dry-run previews a pass with the same writer semantics, including
+        # pruning, before the operator flips the CRDs on.
+        previewStage: active
+    rollback:
+      from: active
+      to: "off"
+      switch: "helm upgrade --set crdProjection.enabled=false"
+      guarantee: "DB-only read/write path continues; no Operation history is lost"
+      test: "deploy/charts/hnb/test_crds.py:test_disabling_projection_removes_only_the_schema"
+    # 12.2: the CRDs are output-only. The projection reader never writes PG and
+    # no execution path consumes a projection CRD as a command; the controller
+    # depends on lib/pq but emits no INSERT/UPDATE/DELETE. These verifications
+    # are what make the rollback guarantee more than a sentence.
+    verification:
+      - "deploy/charts/hnb/test_crds.py:test_disabling_projection_removes_only_the_schema"
+      - "cmd/projection-controller/internal/projection/resource.go"
+
+  sdkRuntime:
+    status: enforced
+    purpose: "Capability stages gate the console/provider runtime one deployable surface at a time."
+    # Unknown names are never enabled; an empty CSV means all stages, which
+    # preserves existing deployments but is explicit, not implicit enablement.
+    stages: [contract, schema, provider, projector, read, write, storageSupply]
+    default: all
+    executionPoints:
+      - kind: go-package
+        ref: "cmd/apiserver/internal/capability/capability.go:StageOrder"
+        contract: "unknown stages are ignored; Has() is fail-closed"
+      - kind: server-env
+        ref: "cmd/apiserver/main.go:ClusterCapabilities"
+        parse: "capability.FromCSV"
+    rollback:
+      from: write
+      to: read
+      switch: "remove cluster.write from CLUSTER_CAPABILITIES (redeploy apiserver)"
+      guarantee: "read routes stay up; direct write route actions are refused"
+      test: "cmd/apiserver/internal/router/capability_gate_test.go"
+
+  securityEnforcement:
+    status: partial
+    purpose: "Stale-intent policy is introduced in audit-first steps before deny."
+    # allow = observe only; require_approval = audit + explicit confirmation;
+    # deny = hard refusal. A policy version is recorded on every Operation.
+    stages: [allow, require_approval, queued_offline, deny]
+    default: require_approval
+    executionPoints:
+      - kind: server-env
+        ref: "cmd/platform-api/internal/config/config.go:STALE_UPGRADE_POLICY"
+        parse: "stalepolicy.NewPolicy"
+      - kind: server-env
+        ref: "cmd/platform-api/internal/config/config.go:STALE_UNMANAGE_POLICY"
+        parse: "stalepolicy.NewPolicy"
+      - kind: go-package
+        ref: "cmd/platform-api/internal/stale/policy.go:Outcome"
+        contract: "audit row is written before a 403 is returned"
+    rollback:
+      from: deny
+      to: require_approval
+      switch: "STALE_UPGRADE_POLICY=require_approval (redeploy platform-api)"
+      guarantee: "denied requests still write permission_denied audit rows"
+      test: "cmd/platform-api/internal/api/server_test.go"
+    # 12.3: all four outcomes are exercised over HTTP before enforcement; the
+    # audit-first step is observable, not just a policy constant.
+    verification:
+      - "cmd/platform-api/internal/stale/policy_test.go:TestPolicySupportsExactOutcomes"
+      - "cmd/platform-api/internal/api/server_test.go:TestStalePolicyHTTPOutcomes"
+    limits:
+      - "apiserver serves plain HTTP; cookie Secure depends on a forgeable X-Forwarded-Proto (T-013)"
+      - "audit is append-only by convention only (T-011)"
+
+  backupExecution:
+    status: partial
+    purpose: "Backup worker is opt-in with retained storage; a dry-run stage is intended but not yet implemented."
+    stages: ["off", active]
+    default: "off"
+    executionPoints:
+      - kind: chart-value
+        ref: "deploy/charts/hnb/values.yaml:backup-worker"
+        values: {"off": "false", active: "true"}
+      - kind: worker-env
+        ref: "cmd/backup-worker/main.go:BACKUP_INTERVAL"
+        note: "24h default; no WAL/PITR, one DSN per instance"
+    rollback:
+      from: active
+      to: "off"
+      switch: "helm upgrade --set backup-worker.enabled=false"
+      guarantee: "existing retained backups are not deleted; only scheduling stops"
+      test: "deploy/charts/hnb/test_candidate_components.py"
+    limits:
+      - "no dry-run stage yet: the design calls for dry-run before single-component then full execution"
+      - "no automated restore drill; runbook is blocked"

@@ -30,14 +30,16 @@ func (s *ManifestStore) Save(manifest *core.ProviderManifest) error {
 	compatJSON, _ := json.Marshal(manifest.Compatibility)
 	evidenceJSON, _ := json.Marshal(manifest.ConformanceEvidence)
 	storageDriverPackageJSON, _ := json.Marshal(manifest.StorageDriverPackage)
+	rolloutJSON, _ := json.Marshal(manifest.Rollout)
+	signatureJSON, _ := json.Marshal(manifest.Signature)
 
 	_, err := s.db.Exec(`
 		INSERT INTO provider_manifests (
 			provider_id, name, version, protocol_version,
 			capabilities, actions, permissions, resource_requirements,
-			dependencies, compatibility, conformance_level,
+			dependencies, compatibility, rollout, signature, expires_at, conformance_level,
 			conformance_evidence, conformance_expires_at, storage_driver_package
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 		ON CONFLICT (provider_id) DO UPDATE SET
 			name = EXCLUDED.name,
 			version = EXCLUDED.version,
@@ -48,6 +50,9 @@ func (s *ManifestStore) Save(manifest *core.ProviderManifest) error {
 			resource_requirements = EXCLUDED.resource_requirements,
 			dependencies = EXCLUDED.dependencies,
 			compatibility = EXCLUDED.compatibility,
+			rollout = EXCLUDED.rollout,
+			signature = EXCLUDED.signature,
+			expires_at = EXCLUDED.expires_at,
 			conformance_level = EXCLUDED.conformance_level,
 			conformance_evidence = EXCLUDED.conformance_evidence,
 			conformance_expires_at = EXCLUDED.conformance_expires_at,
@@ -56,7 +61,7 @@ func (s *ManifestStore) Save(manifest *core.ProviderManifest) error {
 		manifest.ProviderID, manifest.Name, manifest.Version, manifest.ProtocolVersion,
 		pq.Array(manifest.Capabilities), pq.Array(manifest.Actions),
 		string(permissionsJSON), string(resourceJSON),
-		string(depsJSON), string(compatJSON),
+		string(depsJSON), string(compatJSON), string(rolloutJSON), string(signatureJSON), manifest.ExpiresAt,
 		string(manifest.ConformanceLevel), string(evidenceJSON),
 		manifest.ConformanceExpiresAt, string(storageDriverPackageJSON),
 	)
@@ -67,18 +72,21 @@ func (s *ManifestStore) Get(providerID string) (*core.ProviderManifest, error) {
 	manifest := &core.ProviderManifest{}
 	var capabilities, actions []string
 	var permissionsJSON, resourceJSON, depsJSON, compatJSON, evidenceJSON, storageDriverPackageJSON string
+	var rolloutJSON, signatureJSON string
 	var expiresAt sql.NullTime
+	var manifestExpiresAt sql.NullTime
 
 	err := s.db.QueryRow(`
 		SELECT provider_id, name, version, protocol_version,
 			capabilities, actions, permissions, resource_requirements,
-			dependencies, compatibility, conformance_level,
+			dependencies, compatibility, rollout, signature, expires_at, conformance_level,
 			conformance_evidence, conformance_expires_at, storage_driver_package
 		FROM provider_manifests WHERE provider_id = $1`, providerID,
 	).Scan(
 		&manifest.ProviderID, &manifest.Name, &manifest.Version, &manifest.ProtocolVersion,
 		pq.Array(&capabilities), pq.Array(&actions),
 		&permissionsJSON, &resourceJSON, &depsJSON, &compatJSON,
+		&rolloutJSON, &signatureJSON, &manifestExpiresAt,
 		&manifest.ConformanceLevel, &evidenceJSON, &expiresAt, &storageDriverPackageJSON,
 	)
 	if err != nil {
@@ -91,12 +99,17 @@ func (s *ManifestStore) Get(providerID string) (*core.ProviderManifest, error) {
 	json.Unmarshal([]byte(resourceJSON), &manifest.ResourceRequirements)
 	json.Unmarshal([]byte(depsJSON), &manifest.Dependencies)
 	json.Unmarshal([]byte(compatJSON), &manifest.Compatibility)
+	json.Unmarshal([]byte(rolloutJSON), &manifest.Rollout)
+	json.Unmarshal([]byte(signatureJSON), &manifest.Signature)
 	json.Unmarshal([]byte(evidenceJSON), &manifest.ConformanceEvidence)
 	if storageDriverPackageJSON != "null" && storageDriverPackageJSON != "{}" {
 		json.Unmarshal([]byte(storageDriverPackageJSON), &manifest.StorageDriverPackage)
 	}
 	if expiresAt.Valid {
 		manifest.ConformanceExpiresAt = &expiresAt.Time
+	}
+	if manifestExpiresAt.Valid {
+		manifest.ExpiresAt = &manifestExpiresAt.Time
 	}
 	return manifest, nil
 }

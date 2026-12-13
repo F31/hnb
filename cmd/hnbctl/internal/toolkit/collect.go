@@ -15,6 +15,14 @@ import (
 	"time"
 )
 
+// Bundle retention is bounded in one place so every caller inherits the same
+// rule: a support archive is internal data and must expire, and it must not be
+// written with a window that has already elapsed.
+const (
+	DefaultBundleRetention = 30 * 24 * time.Hour
+	MaxBundleRetention     = 90 * 24 * time.Hour
+)
+
 // DiagnosticCollector assembles a support archive. Entries are added through
 // typed methods so that only known-safe facts (digests, identities, reason
 // codes, states) can be exported; free-form text is redacted before it is
@@ -64,16 +72,10 @@ func (c *DiagnosticCollector) AddJSON(name string, value any) error {
 	if err := json.Unmarshal(encoded, &generic); err != nil {
 		return fmt.Errorf("cannot normalize diagnostic entry %q", name)
 	}
-	if m, ok := generic.(map[string]any); ok {
-		RedactMap(m)
-		generic = m
-	} else if list, ok := generic.([]any); ok {
-		for _, item := range list {
-			if m, ok := item.(map[string]any); ok {
-				RedactMap(m)
-			}
-		}
-	}
+	// Redaction is applied to the decoded value rather than to the shape the
+	// caller happened to pass: a top-level list of lists or a bare string used
+	// to bypass the map-only branch entirely.
+	generic = RedactValue(generic)
 	safe, err := json.MarshalIndent(generic, "", "  ")
 	if err != nil {
 		return fmt.Errorf("cannot normalize diagnostic entry %q", name)
@@ -130,7 +132,7 @@ func (c *DiagnosticCollector) Identity() BundleIdentity {
 	}
 	retainUntil := c.RetainUntil
 	if retainUntil.IsZero() {
-		retainUntil = collected.Add(30 * 24 * time.Hour)
+		retainUntil = collected.Add(DefaultBundleRetention)
 	}
 	return BundleIdentity{SchemaVersion: "diagnostic-bundle/v1", BundleID: c.BundleID, RunID: c.RunID,
 		CollectedAt: collected.UTC(), RetainUntil: retainUntil.UTC(), Classification: "internal",
@@ -141,6 +143,15 @@ func (c *DiagnosticCollector) Identity() BundleIdentity {
 // and use a fixed timestamp so identical inputs yield identical bytes.
 func (c *DiagnosticCollector) WriteArchive(w io.Writer) error {
 	identity := c.Identity()
+	// An archive whose retention window has already closed is not a bundle, it
+	// is a liability: refuse to produce one rather than emitting a file that
+	// every consumer must remember to distrust.
+	if !identity.RetainUntil.After(identity.CollectedAt) {
+		return fmt.Errorf("bundle retention window has already elapsed")
+	}
+	if window := identity.RetainUntil.Sub(identity.CollectedAt); window > MaxBundleRetention {
+		return fmt.Errorf("bundle retention %s exceeds the %s maximum", window, MaxBundleRetention)
+	}
 	manifest, err := json.MarshalIndent(identity, "", "  ")
 	if err != nil {
 		return fmt.Errorf("cannot encode bundle identity")

@@ -8,7 +8,7 @@
 ### Requirement: [ALERT-001] 统一告警模型与来源归一化
 平台 SHALL 将指标、日志、链路、Operation、Provider、Gateway、安全、AI 和 Edge 来源归一化为版本化 AlertRule 与 AlertInstance；AlertInstance SHALL 包含 Tenant、Project/Environment、Source、Severity、Resource、Fingerprint、Summary、FirstSeenAt、LastSeenAt、Correlation ID、可选 Operation ID 和 Runbook Reference，且 SHALL 保留原始来源引用而不复制敏感正文。
 
-**Traceability:** OBS-001, OBS-002, SEC-005, TENANT-001
+**Traceability:** OBS-001, OBS-002, SEC-005, TENANT-005
 
 #### Scenario: Operation 滞留产生统一告警
 - **GIVEN** 一个租户 Operation 超过批准的最大滞留时间
@@ -19,7 +19,7 @@
 ### Requirement: [ALERT-002] 告警生命周期与人工处置
 AlertInstance SHALL 支持 Pending、Firing、Acknowledged、Silenced 和 Resolved 状态及确认、认领、静默、解除静默和恢复动作；每次状态变化 SHALL 记录操作者、原因、时间、期望版本和审计，Acknowledged 或 Silenced SHALL NOT 伪造来源故障已恢复。
 
-**Traceability:** OBS-002, TENANT-003, CONTRACT-003
+**Traceability:** OBS-002, TENANT-007, CONTRACT-003
 
 #### Scenario: 运维确认仍在触发的告警
 - **GIVEN** 一个 Firing Critical 告警已分配给授权运维人员
@@ -53,7 +53,7 @@ AlertInstance SHALL 支持 Pending、Firing、Acknowledged、Silenced 和 Resolv
 ### Requirement: [ALERT-004] 多租户通知路由与升级
 NotificationPolicy SHALL 可按 Tenant、Project、Environment、Severity、Source、Resource 类型、标签、工作时间和值班计划选择 ContactGroup 和 NotificationChannel，并定义初次通知、重复间隔、升级层级、备用渠道和停止条件；未匹配自定义策略的 Critical 告警 SHALL 使用平台批准的默认安全路由。
 
-**Traceability:** TENANT-002, TENANT-003, OBS-002
+**Traceability:** TENANT-006, TENANT-007, OBS-002
 
 #### Scenario: Critical 告警升级到备用渠道
 - **GIVEN** Critical 告警的首选渠道在策略期限内持续失败
@@ -70,7 +70,7 @@ NotificationPolicy SHALL 可按 Tenant、Project、Environment、Severity、Sour
 ### Requirement: [ALERT-005] 渠道能力分级与用户偏好
 T1 SHALL 提供 Portal、Email/SMTP 和通用 Webhook 渠道；SMS SHALL 作为 T2 可替换 Provider，仅在安装、授权并通过 Conformance 后可用。用户 MAY 在管理员策略允许范围内配置语言、时区、渠道和严重等级偏好，但 SHALL NOT 绕过组织对 Critical 告警的强制路由。
 
-**Traceability:** GOV-001, GOV-002, UX-001, TENANT-003
+**Traceability:** GOV-001, GOV-002, UX-001, TENANT-007
 
 #### Scenario: 环境未安装 SMS Provider
 - **GIVEN** 当前部署未安装认证 SMS Provider

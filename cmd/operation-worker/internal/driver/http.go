@@ -13,6 +13,7 @@ import (
 
 	"github.com/F31/hnb/cmd/operation-worker/internal/engine"
 	"github.com/F31/hnb/pkg/iam"
+	"github.com/F31/hnb/pkg/observability"
 	"github.com/google/uuid"
 )
 
@@ -236,6 +237,13 @@ func (r *HTTPRunner) Execute(
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
+	// The provider is the last hop of the Operation trace. The worker passes
+	// the authoritative ID in ExecutionContext; injecting here keeps the
+	// provider span in the same trace even when the SDK is no-op.
+	if observability.TraceID(ctx) == "" {
+		ctx = observability.WithRemoteTraceID(ctx, execution.TraceID)
+	}
+	observability.InjectHeaders(ctx, req.Header)
 
 	resp, err := r.client.Do(req)
 	if err != nil {

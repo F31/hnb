@@ -44,6 +44,7 @@ spec:
           image: {{ include "hnb.image" . }}
           imagePullPolicy: {{ include "hnb.imagePullPolicy" . }}
           env:
+            {{ include "hnb.otelEnv" (dict "root" $ "service" "plugin-worker") | nindent 12 }}
             - name: DB_DSN
               valueFrom:
                 secretKeyRef:

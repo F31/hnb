@@ -22,7 +22,39 @@
 {{- if not (has $backings (list "bundled" "in-cluster-ha" "external")) -}}
 {{- fail "UNKNOWN_BACKINGS: expected bundled, in-cluster-ha or external" -}}
 {{- end -}}
-{{- if and (ne $profile "") (ne $profile "Minimal") -}}
+{{- if eq $profile "ManagementFleet" -}}
+{{- if ne $backings "external" -}}
+{{- fail "MANAGEMENT_FLEET_REQUIRES_EXTERNAL_BACKING: ManagementFleet must bind external PostgreSQL and JetStream and must not host a bundled data plane" -}}
+{{- end -}}
+{{- range $name := list "cluster-agent" "hnb-core-provider" -}}
+{{- if (index $.Values $name).enabled -}}
+{{- fail (printf "MANAGEMENT_FLEET_TARGET_SIDE_COMPONENT: %s runs inside managed clusters; the fleet must manage imported RuntimeTargets instead of installing it locally" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $profile "Nano" -}}
+{{- if ne $backings "bundled" -}}
+{{- fail "NANO_REQUIRES_BUNDLED_SINGLE_NODE: the edge scope has no HA or external-backing evidence" -}}
+{{- end -}}
+{{- if gt (int (.Values.global.controlPlaneDomains | default 1)) 1 -}}
+{{- fail "NANO_SINGLE_NODE_ONLY: Nano/Edge declares exactly one control-plane domain" -}}
+{{- end -}}
+{{- range $name := list "apiserver" "cluster-agent" "kubernetes-provider" "operation-worker" "platform-api" "rbac-syncer" "runtime-target-lifecycle-provider" "tunnel-server" -}}
+{{- $component := index $.Values $name -}}
+{{- if not $component.enabled -}}
+{{- fail (printf "NANO_REQUIRED_COMPONENT_MISSING: %s" $name) -}}
+{{- end -}}
+{{- if gt (int ($component.replicaCount | default 1)) 1 -}}
+{{- fail (printf "NANO_SINGLE_REPLICA_ONLY: %s requests %d replicas" $name (int $component.replicaCount)) -}}
+{{- end -}}
+{{- end -}}
+{{- range $name := list "alert-manager" "app-market" "backup-worker" "cluster-router" "edge-provider" "extension-controller" "gslb-controller" "hnb-core-provider" "karmada-provider" "network-registry" "plugin-worker" "portal" -}}
+{{- if (index $.Values $name).enabled -}}
+{{- fail (printf "NANO_UNSUPPORTED_COMPONENT: %s is outside the Nano/Edge capability boundary" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and (ne $profile "") (ne $profile "Minimal") (ne $profile "Nano") -}}
 {{- if eq $backings "in-cluster-ha" -}}
 {{- if lt (int (.Values.global.controlPlaneDomains | default 1)) 3 -}}
 {{- fail "HA_CONTROL_NODES_INSUFFICIENT: in-cluster-ha requires at least 3 schedulable control-plane domains" -}}

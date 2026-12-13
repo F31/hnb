@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -21,6 +23,52 @@ type lifecycleManifestReader interface {
 type lifecycleProviderResolver struct {
 	store lifecycleManifestReader
 	now   func() time.Time
+	// keys is a function, not a map, because the trust file is configured after
+	// the engine is constructed. A resolver that cannot see any key refuses to
+	// plan rather than trusting an unsigned manifest.
+	keys func() map[string]ed25519.PublicKey
+}
+
+// attest proves that the pinned manifest is signed by a trusted key and has not
+// been rewritten since. It is the only place that turns a manifest row into a
+// verifiable assertion; the planner then re-checks what it is handed.
+func (r lifecycleProviderResolver) attest(manifest *store.ProviderManifest, now time.Time) (*engine.ManifestAttestation, error) {
+	var keys map[string]ed25519.PublicKey
+	if r.keys != nil {
+		keys = r.keys()
+	}
+	if len(keys) == 0 {
+		return nil, &engine.CompatibilityError{Code: engine.CodeProviderManifestUnverified,
+			Reason: "manifest trust is not configured"}
+	}
+	digest, err := manifest.VerifyForPlanning(keys, now)
+	if err != nil {
+		code := engine.CodeProviderManifestUnsigned
+		switch {
+		case errors.Is(err, core.ErrManifestSignatureMismatch), errors.Is(err, core.ErrManifestSignatureInvalid):
+			code = engine.CodeProviderManifestSignatureMismatch
+		case errors.Is(err, core.ErrManifestExpired):
+			code = engine.CodeProviderManifestExpired
+		case errors.Is(err, core.ErrManifestUntrustedSigner):
+			code = engine.CodeProviderManifestUnverified
+		}
+		return nil, &engine.CompatibilityError{Code: code, Reason: err.Error()}
+	}
+	attestation := &engine.ManifestAttestation{
+		ProviderID:        manifest.ProviderID,
+		ProviderVersion:   manifest.Version,
+		ManifestDigest:    digest,
+		SignerKeyID:       manifest.Signature.KeyID,
+		SignedDigest:      manifest.Signature.SignedDigest,
+		SignatureVerified: true,
+		Compatibility:     manifest.Compatibility,
+		Rollout:           manifest.Rollout,
+	}
+	if manifest.ExpiresAt != nil {
+		expires := manifest.ExpiresAt.UTC()
+		attestation.ManifestExpiresAt = &expires
+	}
+	return attestation, nil
 }
 
 func (r lifecycleProviderResolver) ResolveLifecycleProvider(ctx context.Context, decision engine.CompatibilityDecision) (engine.ProviderResolution, error) {
@@ -51,6 +99,10 @@ func (r lifecycleProviderResolver) ResolveLifecycleProvider(ctx context.Context,
 	if evidenceRef == "" {
 		return engine.ProviderResolution{}, &engine.CompatibilityError{Code: engine.CodeProviderIncompatible, Reason: "exact matrix cell has no current conformance evidence"}
 	}
+	attestation, err := r.attest(manifest, now)
+	if err != nil {
+		return engine.ProviderResolution{}, err
+	}
 	document, err := json.Marshal(manifest)
 	if err != nil {
 		return engine.ProviderResolution{}, &engine.CompatibilityError{Code: engine.CodeProviderIncompatible, Reason: "provider manifest cannot be pinned"}
@@ -59,6 +111,7 @@ func (r lifecycleProviderResolver) ResolveLifecycleProvider(ctx context.Context,
 	return engine.ProviderResolution{
 		ProviderID: manifest.ProviderID, ProviderVersion: manifest.Version,
 		ProviderDigest: fmt.Sprintf("sha256:%x", digest[:]), EvidenceRef: evidenceRef,
+		Attestation: attestation,
 	}, nil
 }
 
@@ -91,12 +144,16 @@ func (r lifecycleProviderResolver) ResolveStorageProvider(ctx context.Context, a
 	if evidenceRef == "" {
 		return engine.ProviderResolution{}, &engine.CompatibilityError{Code: engine.CodeProviderIncompatible, Reason: "storage provider has no action-specific conformance evidence"}
 	}
+	attestation, err := r.attest(manifest, now)
+	if err != nil {
+		return engine.ProviderResolution{}, err
+	}
 	document, err := json.Marshal(manifest)
 	if err != nil {
 		return engine.ProviderResolution{}, &engine.CompatibilityError{Code: engine.CodeProviderIncompatible, Reason: "storage provider manifest cannot be pinned"}
 	}
 	digest := sha256.Sum256(document)
-	return engine.ProviderResolution{ProviderID: providerID, ProviderVersion: manifest.Version, ProviderDigest: fmt.Sprintf("sha256:%x", digest[:]), EvidenceRef: evidenceRef}, nil
+	return engine.ProviderResolution{ProviderID: providerID, ProviderVersion: manifest.Version, ProviderDigest: fmt.Sprintf("sha256:%x", digest[:]), EvidenceRef: evidenceRef, Attestation: attestation}, nil
 }
 
 func (r lifecycleProviderResolver) ResolveStorageDriverProvider(ctx context.Context, request engine.StorageDriverRequest) (engine.ProviderResolution, error) {
@@ -113,12 +170,10 @@ func (r lifecycleProviderResolver) ResolveStorageDriverProvider(ctx context.Cont
 	}
 	pkg := manifest.StorageDriverPackage
 	action := "storage.driver." + request.Action
-	licensed, licensedOK := manifest.Compatibility["licensed"].(bool)
-	healthy, healthyOK := manifest.Compatibility["healthy"].(bool)
 	if pkg == nil || manifest.ProviderID != request.PackageID || pkg.PackageID != request.PackageID ||
 		pkg.PackageVersion != request.PackageVersion || manifest.Version != request.PackageVersion || manifest.ProtocolVersion != "2.0.0" ||
 		manifest.ConformanceLevel != "production_ready" || manifest.ConformanceExpiresAt == nil || !now.Before(manifest.ConformanceExpiresAt.UTC()) ||
-		!licensedOK || !licensed || !healthyOK || !healthy || !containsString(manifest.Actions, action) || pkg.Validate(manifest.Version, now) != nil {
+		!manifest.Compatibility.Licensed || !manifest.Compatibility.Healthy || !containsString(manifest.Actions, action) || pkg.Validate(manifest.Version, now) != nil {
 		return engine.ProviderResolution{}, &engine.CompatibilityError{Code: engine.CodeProviderIncompatible, Reason: "storage driver package is not eligible"}
 	}
 	if request.KubernetesVersion == "" || !storagePackageSupportsKubernetes(pkg, request.KubernetesVersion) {
@@ -137,6 +192,10 @@ func (r lifecycleProviderResolver) ResolveStorageDriverProvider(ctx context.Cont
 	if evidenceRef == "" {
 		return engine.ProviderResolution{}, &engine.CompatibilityError{Code: engine.CodeProviderIncompatible, Reason: "storage driver action has no provider conformance evidence"}
 	}
+	attestation, err := r.attest(manifest, now)
+	if err != nil {
+		return engine.ProviderResolution{}, err
+	}
 	document, err := json.Marshal(manifest)
 	if err != nil {
 		return engine.ProviderResolution{}, &engine.CompatibilityError{Code: engine.CodeProviderIncompatible, Reason: "storage driver provider cannot be pinned"}
@@ -152,7 +211,8 @@ func (r lifecycleProviderResolver) ResolveStorageDriverProvider(ctx context.Cont
 	return engine.ProviderResolution{ProviderID: manifest.ProviderID, ProviderVersion: manifest.Version,
 		ProviderDigest: fmt.Sprintf("sha256:%x", digest[:]), EvidenceRef: evidenceRef,
 		PackageID: pkg.PackageID, PackageVersion: pkg.PackageVersion, PackageDigest: pkg.PackageDigest,
-		Provisioners: append([]string(nil), pkg.Provisioners...), CapabilityClaims: claims, RollbackVersion: rollback}, nil
+		Provisioners: append([]string(nil), pkg.Provisioners...), CapabilityClaims: claims, RollbackVersion: rollback,
+		Attestation: attestation}, nil
 }
 
 func (r lifecycleProviderResolver) ResolveRetainedVolumeProvider(ctx context.Context, request engine.RetainedVolumeProviderRequest) (engine.ProviderResolution, error) {
@@ -183,12 +243,16 @@ func (r lifecycleProviderResolver) ResolveRetainedVolumeProvider(ctx context.Con
 	if evidenceRef == "" {
 		return engine.ProviderResolution{}, &engine.CompatibilityError{Code: engine.CodeProviderIncompatible, Reason: "retained-volume action has no current provider conformance evidence"}
 	}
+	attestation, err := r.attest(manifest, now)
+	if err != nil {
+		return engine.ProviderResolution{}, err
+	}
 	document, err := json.Marshal(manifest)
 	if err != nil {
 		return engine.ProviderResolution{}, &engine.CompatibilityError{Code: engine.CodeProviderIncompatible, Reason: "retained-volume provider cannot be pinned"}
 	}
 	digest := sha256.Sum256(document)
-	return engine.ProviderResolution{ProviderID: manifest.ProviderID, ProviderVersion: manifest.Version, ProviderDigest: fmt.Sprintf("sha256:%x", digest[:]), EvidenceRef: evidenceRef}, nil
+	return engine.ProviderResolution{ProviderID: manifest.ProviderID, ProviderVersion: manifest.Version, ProviderDigest: fmt.Sprintf("sha256:%x", digest[:]), EvidenceRef: evidenceRef, Attestation: attestation}, nil
 }
 
 func storagePackageSupportsKubernetes(pkg *core.StorageDriverPackage, version string) bool {

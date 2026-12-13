@@ -50,6 +50,7 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           env:
+            {{ include "hnb.otelEnv" (dict "root" $ "service" "edge-provider") | nindent 12 }}
             - name: API_TOKEN_ISSUER
               value: {{ required "edge-provider.identity.issuer is required" .Values.identity.issuer | quote }}
             - name: API_TOKEN_AUDIENCE

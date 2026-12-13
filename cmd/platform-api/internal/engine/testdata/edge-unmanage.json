@@ -16,6 +16,18 @@
     "expiresAt": "2027-08-01T00:00:00Z"
   },
   "intentId": "actor-1",
+  "manifestAttestation": {
+    "providerId": "runtime-target.lifecycle.edge",
+    "providerVersion": "1.0.0",
+    "manifestDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "signerKeyId": "fixture-signer",
+    "signedDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "signatureVerified": true,
+    "compatibility": {},
+    "rollout": {
+      "strategy": "immediate"
+    }
+  },
   "planId": "plan-edge-unmanage-1",
   "policyDecisionRefs": [
     "matrix:1.0.0",
@@ -26,7 +38,7 @@
   },
   "releaseRef": "target:018f6c2a-4a64-7b58-9cc3-9f70462f36c3",
   "secretReferences": [],
-  "semanticDigest": "sha256:d16083c0ad20a0ec42eab1a697eb553eecca10ac6805c7f11b944d61aac7e639",
+  "semanticDigest": "sha256:3f1fae062abf2a7f92071c5ad57bde700d48cd4a255091b1b6c803d397a2ca64",
   "steps": [
     {
       "stepId": "runtime_target.edge.unregister",

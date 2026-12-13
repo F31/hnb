@@ -1,0 +1,294 @@
+# Burn-rate alert definitions for HARD-007 / R0 7.5.
+#
+# Derived from hnb-slos.yaml: every ratio SLO gets exactly one "fast" (page)
+# and one "slow" (ticket) alert using the SLO's own burnRate windows. The
+# event-type restore-rto SLO is deliberately absent: it has no burn-rate
+# policy (zero misses, per-drill evidence), so it cannot be evaluated as a
+# ratio over a rolling window.
+#
+# status is proposed: G0.5 is still blocked and no real alert has fired.
+# backend=prometheus alerts are emitted as a PrometheusRule manifest; both
+# prometheus-backed SLOs are readiness=blocked (no signal producer in this
+# repo), so those rules stay inactive until the signal exists. backend=
+# postgresql alerts carry runnable SQL for an SLO evaluator; no such
+# evaluator is shipped here.
+schemaVersion: hnb.burnrate-alerts/v1
+status: proposed
+sourceSlo: hnb-slos.yaml
+runbook: docs/runbooks/slo-burnrate-alerts.md
+conventions:
+  fastTier: critical
+  slowTier: warning
+  fastSuffix: fast-burn
+  slowSuffix: slow-burn
+  unknownPolicy: "Unknown: no data, query error or zero denominator keeps the alert inactive; never synthesize a healthy or burning sample."
+  blockedPolicy: "Prometheus alerts on blocked signals are committed but cannot fire until a producer is added; readiness is carried as a label."
+
+alerts:
+  - id: api-availability-fast-burn
+    alertName: HNBApiAvailabilityFastBurn
+    slo: api-availability
+    tier: fast
+    service: apiserver
+    severity: critical
+    window: 1h
+    multiplier: 14.4
+    budgetFraction: 0.02
+    backend: prometheus
+    readiness: blocked
+    minEvents: 20
+    expr: |-
+      (
+        (1 - avg(avg_over_time(probe_success{job="hnb-api-probe"}[1h])))
+        > 0.0144
+        and count_over_time(probe_success{job="hnb-api-probe"}[1h]) >= 20
+      )
+    annotations:
+      service: apiserver
+      window: 1h
+      burnRate: "14.4x over 1h consumes 2% of the 30d error budget"
+      runbook_url: docs/runbooks/slo-burnrate-alerts.md
+      summary: "Management API availability is burning its error budget fast"
+      readiness: blocked
+      gap: "probe_success has no producer in this repository; the rule is inactive until an external blackbox exporter is configured."
+
+  - id: api-availability-slow-burn
+    alertName: HNBApiAvailabilitySlowBurn
+    slo: api-availability
+    tier: slow
+    service: apiserver
+    severity: warning
+    window: 6h
+    multiplier: 6
+    budgetFraction: 0.05
+    backend: prometheus
+    readiness: blocked
+    minEvents: 20
+    expr: |-
+      (
+        (1 - avg(avg_over_time(probe_success{job="hnb-api-probe"}[6h])))
+        > 0.006
+        and count_over_time(probe_success{job="hnb-api-probe"}[6h]) >= 20
+      )
+    annotations:
+      service: apiserver
+      window: 6h
+      burnRate: "6x over 6h consumes 5% of the 30d error budget"
+      runbook_url: docs/runbooks/slo-burnrate-alerts.md
+      summary: "Management API availability is burning its error budget slowly"
+      readiness: blocked
+      gap: "probe_success has no producer in this repository; the rule is inactive until an external blackbox exporter is configured."
+
+  - id: operation-success-fast-burn
+    alertName: HNBOperationSuccessFastBurn
+    slo: operation-success
+    tier: fast
+    service: platform-api
+    severity: critical
+    window: 1h
+    multiplier: 14.4
+    budgetFraction: 0.02
+    backend: postgresql
+    readiness: available
+    minEvents: 20
+    expr: |-
+      WITH terminal AS (
+        SELECT status
+        FROM operations
+        WHERE tenant_id = :tenant_id
+          AND created_at >= now() - interval '1 hour'
+          AND status IN ('succeeded', 'failed')
+      ), observed AS (
+        SELECT count(*) FILTER (WHERE status = 'succeeded')::float8
+                 / NULLIF(count(*), 0) AS good_ratio,
+               count(*) AS events
+        FROM terminal
+      )
+      SELECT (1 - good_ratio) AS bad_ratio, events
+      FROM observed
+      WHERE good_ratio IS NOT NULL
+        AND events >= 20
+        AND (1 - good_ratio) > 0.144
+    annotations:
+      service: platform-api
+      window: 1h
+      burnRate: "14.4x over 1h consumes 2% of the 30d error budget"
+      runbook_url: docs/runbooks/slo-burnrate-alerts.md
+      summary: "Operation terminal success ratio is burning its error budget fast"
+      readiness: available
+
+  - id: operation-success-slow-burn
+    alertName: HNBOperationSuccessSlowBurn
+    slo: operation-success
+    tier: slow
+    service: platform-api
+    severity: warning
+    window: 6h
+    multiplier: 6
+    budgetFraction: 0.05
+    backend: postgresql
+    readiness: available
+    minEvents: 20
+    expr: |-
+      WITH terminal AS (
+        SELECT status
+        FROM operations
+        WHERE tenant_id = :tenant_id
+          AND created_at >= now() - interval '6 hours'
+          AND status IN ('succeeded', 'failed')
+      ), observed AS (
+        SELECT count(*) FILTER (WHERE status = 'succeeded')::float8
+                 / NULLIF(count(*), 0) AS good_ratio,
+               count(*) AS events
+        FROM terminal
+      )
+      SELECT (1 - good_ratio) AS bad_ratio, events
+      FROM observed
+      WHERE good_ratio IS NOT NULL
+        AND events >= 20
+        AND (1 - good_ratio) > 0.06
+    annotations:
+      service: platform-api
+      window: 6h
+      burnRate: "6x over 6h consumes 5% of the 30d error budget"
+      runbook_url: docs/runbooks/slo-burnrate-alerts.md
+      summary: "Operation terminal success ratio is burning its error budget slowly"
+      readiness: available
+
+  - id: provider-latency-fast-burn
+    alertName: HNBProviderLatencyFastBurn
+    slo: provider-latency
+    tier: fast
+    service: operation-worker
+    severity: critical
+    window: 1h
+    multiplier: 14.4
+    budgetFraction: 0.02
+    backend: prometheus
+    readiness: blocked
+    minEvents: 20
+    expr: |-
+      (
+        (1 - sum(rate(hnb_provider_step_duration_seconds_bucket{le="30"}[1h]))
+               / sum(rate(hnb_provider_step_duration_seconds_count[1h])))
+        > 0.72
+        and sum(increase(hnb_provider_step_duration_seconds_count[1h])) >= 20
+      )
+    annotations:
+      service: operation-worker
+      window: 1h
+      burnRate: "14.4x over 1h consumes 2% of the 30d error budget"
+      runbook_url: docs/runbooks/slo-burnrate-alerts.md
+      summary: "Provider step latency is burning its error budget fast"
+      readiness: blocked
+      gap: "No latency histogram or spanmetrics rule exists; the rule is inactive until a producer is added."
+
+  - id: provider-latency-slow-burn
+    alertName: HNBProviderLatencySlowBurn
+    slo: provider-latency
+    tier: slow
+    service: operation-worker
+    severity: warning
+    window: 6h
+    multiplier: 6
+    budgetFraction: 0.05
+    backend: prometheus
+    readiness: blocked
+    minEvents: 20
+    expr: |-
+      (
+        (1 - sum(rate(hnb_provider_step_duration_seconds_bucket{le="30"}[6h]))
+               / sum(rate(hnb_provider_step_duration_seconds_count[6h])))
+        > 0.3
+        and sum(increase(hnb_provider_step_duration_seconds_count[6h])) >= 20
+      )
+    annotations:
+      service: operation-worker
+      window: 6h
+      burnRate: "6x over 6h consumes 5% of the 30d error budget"
+      runbook_url: docs/runbooks/slo-burnrate-alerts.md
+      summary: "Provider step latency is burning its error budget slowly"
+      readiness: blocked
+      gap: "No latency histogram or spanmetrics rule exists; the rule is inactive until a producer is added."
+
+  - id: alert-delivery-fast-burn
+    alertName: HNBAlertDeliveryFastBurn
+    slo: alert-delivery
+    tier: fast
+    service: alert-manager
+    severity: critical
+    window: 1h
+    multiplier: 14.4
+    budgetFraction: 0.02
+    backend: postgresql
+    readiness: available
+    minEvents: 20
+    expr: |-
+      WITH receipts AS (
+        SELECT EXTRACT(EPOCH FROM (dr.delivered_at - nj.scheduled_at)) AS seconds
+        FROM delivery_records dr
+        JOIN notification_jobs nj ON nj.id = dr.job_id
+        JOIN alert_instances ai ON ai.id = nj.alert_id
+        WHERE ai.severity = 'critical'
+          AND ai.first_seen_at >= now() - interval '1 hour'
+          AND dr.state IN ('delivered', 'read')
+          AND dr.delivered_at >= nj.scheduled_at
+      ), observed AS (
+        SELECT count(*) FILTER (WHERE seconds <= 300)::float8
+                 / NULLIF(count(*), 0) AS good_ratio,
+               count(*) AS events
+        FROM receipts
+      )
+      SELECT (1 - good_ratio) AS bad_ratio, events
+      FROM observed
+      WHERE good_ratio IS NOT NULL
+        AND events >= 20
+        AND (1 - good_ratio) > 0.72
+    annotations:
+      service: alert-manager
+      window: 1h
+      burnRate: "14.4x over 1h consumes 2% of the 30d error budget"
+      runbook_url: docs/runbooks/slo-burnrate-alerts.md
+      summary: "P1 alert delivery is burning its error budget fast"
+      readiness: available
+
+  - id: alert-delivery-slow-burn
+    alertName: HNBAlertDeliverySlowBurn
+    slo: alert-delivery
+    tier: slow
+    service: alert-manager
+    severity: warning
+    window: 6h
+    multiplier: 6
+    budgetFraction: 0.05
+    backend: postgresql
+    readiness: available
+    minEvents: 20
+    expr: |-
+      WITH receipts AS (
+        SELECT EXTRACT(EPOCH FROM (dr.delivered_at - nj.scheduled_at)) AS seconds
+        FROM delivery_records dr
+        JOIN notification_jobs nj ON nj.id = dr.job_id
+        JOIN alert_instances ai ON ai.id = nj.alert_id
+        WHERE ai.severity = 'critical'
+          AND ai.first_seen_at >= now() - interval '6 hours'
+          AND dr.state IN ('delivered', 'read')
+          AND dr.delivered_at >= nj.scheduled_at
+      ), observed AS (
+        SELECT count(*) FILTER (WHERE seconds <= 300)::float8
+                 / NULLIF(count(*), 0) AS good_ratio,
+               count(*) AS events
+        FROM receipts
+      )
+      SELECT (1 - good_ratio) AS bad_ratio, events
+      FROM observed
+      WHERE good_ratio IS NOT NULL
+        AND events >= 20
+        AND (1 - good_ratio) > 0.3
+    annotations:
+      service: alert-manager
+      window: 6h
+      burnRate: "6x over 6h consumes 5% of the 30d error budget"
+      runbook_url: docs/runbooks/slo-burnrate-alerts.md
+      summary: "P1 alert delivery is burning its error budget slowly"
+      readiness: available

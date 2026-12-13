@@ -9,10 +9,19 @@ Merge in this order (later files win):
 | Profile | Overlay sequence | Backings | Minimum independent control-plane domains |
 |---|---|---|---|
 | Startup (initial composition, not a certified profile) | `startup.yaml`, selected `capability-*.yaml` | bundled single PostgreSQL + file JetStream | 1 |
+| Nano/Edge (candidate, not certified) | `nano.yaml` (its own composition, not Minimal minus components) | bundled single PostgreSQL + file JetStream | 1 |
 | Minimal | `minimal.yaml` | bundled single PostgreSQL + file JetStream | 1 (single point of failure) |
 | LiteHA | `minimal.yaml`, `lite-ha.yaml` | in-cluster CloudNativePG PostgreSQL + 3-node JetStream (external optional) | 3 |
 | StandardHA | previous sequence, `standard-ha.yaml` | in-cluster CloudNativePG PostgreSQL + 3-node JetStream (external optional) | 3 |
 | Enterprise | previous sequence, `enterprise.yaml` | in-cluster CloudNativePG PostgreSQL + 3-node JetStream (external optional) | 3 |
+
+Nano/Edge is a capability boundary, not a trimmed Minimal: `nano.yaml` drops the
+portal, market, extension, plugin, routing, alert and network-registry
+capabilities, keeps a single replica of each remaining workload, and requires
+`global.backings=bundled` with one control-plane domain. `templates/profile-gate.yaml`
+fails with `NANO_UNSUPPORTED_COMPONENT`, `NANO_SINGLE_REPLICA_ONLY` or
+`NANO_REQUIRES_BUNDLED_SINGLE_NODE` when an override tries to widen it. Nothing
+about that composition is certified yet.
 
 HA overlays render **in-cluster** backings on the control nodes: a CloudNativePG
 `Cluster` (3 instances, per-instance PVC, host anti-affinity) and a 3-node

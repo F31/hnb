@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/F31/hnb/cmd/hnbctl/internal/toolkit"
+	"github.com/F31/hnb/pkg/core/readiness"
 )
 
 // runProfileUpgrade handles `hnbctl upgrade --to <profile>`: a side-effect-free
@@ -254,7 +255,8 @@ func runProfileUpgradeExecution(ctx context.Context, env *Env, plan toolkit.Upgr
 	if err != nil {
 		return failf(ReasonPlatformNotVerified, "upgrade failed: %v (run %s)", err, run.RunID)
 	}
-	fmt.Fprintf(env.Stdout, "upgrade %s -> %s status=%s run=%s applied=%v functionalTest=%v productionAuthorized=%v rollback=%v\n", plan.From, plan.To, result.Status, run.RunID, result.Applied, functionalTest, !functionalTest, rollback)
+	verdict := readiness.CurrentReadiness(time.Now())
+	fmt.Fprintf(env.Stdout, "upgrade %s -> %s status=%s run=%s applied=%v functionalTest=%v productionAuthorized=%v reasons=%s rollback=%v\n", plan.From, plan.To, result.Status, run.RunID, result.Applied, functionalTest, verdict.ProductionAuthorized, readiness.FormatReasonCodes(verdict.ReasonCodes), rollback)
 	return success("")
 }
 

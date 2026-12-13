@@ -1,5 +1,8 @@
 # Operator Documentation
 
+- [Threat model](security/threat-model.md): assets, trust boundaries and 14 code-grounded threats with the tests that enforce them, plus the four gaps worth fixing first.
+- [Failure-mode matrix](operations/failure-mode-matrix.md): what fails, what can be seen today (most of it cannot) and which runbook to follow.
+- [Capacity model](capacity-model.md): the planning formula behind `hnbctl capacity`, its defaults, reason codes and why a fitting report is not an install authorization.
 - [Workload storage operator guide](workload-storage-operator-guide.md): architecture and ownership, IAM, discovery/freshness, metrics, retained volumes, driver lifecycle, alerts, route migration, rollback, and deprecation.
 - [Storage Provider metric adapters](storage-provider-metrics.md)
 - [Storage Provider conformance matrix](storage-provider-conformance-matrix.md)
