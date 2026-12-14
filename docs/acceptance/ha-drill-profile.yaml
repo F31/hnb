@@ -1,0 +1,38 @@
+# HA drill contract for HARD-002 / tasks 2.6-2.8.
+# This is a REQUIREMENTS contract, NOT evidence that a drill ran.
+# The default evidence bundle is honest "not_run" until a real production drill
+# is executed and recorded by an operator.
+schemaVersion: hnb.ha-drill-profile/v1
+status: proposed
+approval:
+  gate: G0.5
+  state: not_approved
+evidenceSchema: hnb.ha-drill-evidence/v1
+
+topology:
+  availabilityZones: 3
+  controlPlaneReplicas: 3
+  workerNodes: 5
+  externalBackingRequired: true
+
+singleNodeFailure:
+  requiredComponentClasses:
+    - control-plane
+    - backing
+  quorumMustSurvive: true
+
+rtoRpo:
+  rtoBudgetSeconds: 600
+  rpoBudgetSeconds: 600
+  committedRowsMustSurvive: true
+
+promotionRollback:
+  required: true
+  withinRtoBudget: true
+
+grading:
+  productionRequires:
+    level: production
+    productionAuthorized: true
+    functionalTest: false
+    approvedSlo: true

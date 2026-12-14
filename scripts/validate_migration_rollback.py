@@ -2,8 +2,8 @@
 """Fail-closed gate: every new schema migration must have a reversible pair.
 
 This covers the migrations added in the production-platform-hardening change
-(118 operation policy decisions, 119 provider manifest attestation) and the five
-projection CRDs. Three bindings are enforced:
+(118 operation policy decisions, 119 provider manifest attestation, 120 backup
+execution schema) and the five projection CRDs. Three bindings are enforced:
 
 1. Each forward migration has a rollback file, and every object it ADDs
    (column / constraint / index) is DROPped by that rollback -- and the rollback
@@ -39,6 +39,8 @@ CRD_DIR = "deploy/charts/hnb/templates"
 PAIRS = {
     "118_operation_policy_decisions": "operation_policy_rollback_test.sql",
     "119_provider_manifest_attestation": "manifest_attestation_rollback_test.sql",
+    "120_backup_execution_schema": "backup_execution_schema_rollback_test.sql",
+    "121_physical_pitr_backup": "physical_pitr_schema_rollback_test.sql",
 }
 
 CRD_FILES = [

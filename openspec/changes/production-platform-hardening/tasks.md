@@ -88,12 +88,14 @@
 
 ## 3. Backup and Restore Execution
 
-- [ ] 3.1 (HARD-003) Design additive execution schema for backup policy/task/restore/verification.
-- [ ] 3.2 (HARD-003) Add migration and rollback for execution fields and retention/encryption references.
-- [ ] 3.3 (HARD-003) Implement etcd snapshot executor and integrity verification.
-- [ ] 3.4 (HARD-003) Implement PostgreSQL plane backup/PITR executor for platform/market/artifact.
-- [ ] 3.5 (HARD-003) Implement NATS JetStream snapshot/restore executor.
-- [ ] 3.6 (HARD-003) Implement Harbor metadata/object-store backup and restore executor.
+- [x] 3.1 (HARD-003) Design additive execution schema for backup policy/task/restore/verification.
+- [x] 3.2 (HARD-003) Add migration and rollback for execution fields and retention/encryption references.
+- [x] 3.3 (HARD-003) Implement etcd snapshot executor and integrity verification.
+- [x] 3.4 (HARD-003) Implement PostgreSQL plane backup/PITR executor for platform/market/artifact.
+  - [x] 3.4a Logical plane backup for all three planes, digest-verified, replayed into an isolated scratch database on a real PostgreSQL 16 rehearsal.
+  - [x] 3.4b Physical base backup + WAL replay (PITR): `postgres-physical` kind (cluster-wide, plane rejected), migration 121 binds the `PG_LSN` anchor to the engine, and the `HNB_PG_PHYSICAL_DRILL=1` rehearsal replays a real base backup to an LSN taken between two writes, proving the second is withheld.
+- [x] 3.5 (HARD-003) Implement NATS JetStream snapshot/restore executor: `pkg/core/backup/nats` (stdlib-only, drives the `nats` CLI), one artifact per stream selected by scope, live stream-state probe + digest/tar-entry-set/stream-binding cross-check on verify, credentials never persisted, restore refuses live/same server and reports 3.8 semantic checks as failed; tagged skippable drill + gate assertions added.
+- [x] 3.6 (HARD-003) Implement Harbor metadata/object-store backup and restore executor: `pkg/core/backup/harbor` (stdlib-only, drives pg_dump/pg_restore + object CLI), both halves bound into one cluster-wide bundle (scope refused), inner metadata/object digests + member count cross-checked on verify, host-only provenance with credential rejection on read, restore needs isolated scratch targets distinct from live sources and rejects path traversal, 3.8 semantic checks fail-closed; tagged skippable drill + gate assertions added.
 - [ ] 3.7 (HARD-003) Implement secret/master-key backup and restore with encryption.
 - [ ] 3.8 (HARD-003) Add restore verification checks for data, tenant identity, audit continuity, RTO/RPO.
 - [ ] 3.9 (HARD-003) Add retention expiry candidate reporting and last-restore-point protection.

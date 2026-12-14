@@ -40,8 +40,8 @@ evidence:
    recorded digest is not a backup, it is a file.
 3. Defaults are known before you plan a window: `BACKUP_INTERVAL` is `24h` and
    `BACKUP_RETENTION` is `7d`. The recovery point is therefore the last
-   successful dump, not the last committed transaction. There is no WAL
-   archiving and no PITR anywhere in this tree.
+   successful dump, not the last committed transaction: nothing in this tree
+   configures `archive_mode`, so the PITR executor below has no archive to read.
 4. Identity material (KMS/issuer keys, bootstrap credential) is backed up
    separately at mode `0600`. Restoring databases without it leaves the API
    unable to verify the tokens it issued.
@@ -125,12 +125,65 @@ never as "restore takes 33 seconds in production".
 
 ## Current limits
 
-- No WAL archiving, no PITR, no incremental backup: RPO is the dump interval
-  (`24h` default) and retention is `7d`.
+- No WAL archiving is configured by anything in this tree, so the deployed
+  recovery point is the dump interval (`24h` default), not a transaction; there
+  is no incremental backup and retention is `7d`.
 - One DSN per worker: a single instance does not cover the three planes.
-- Object storage and JetStream streams are not backed up by this path at all.
+- JetStream has a contract-level executor (`pkg/core/backup/nats`, HARD-003 3.5)
+  but no production wiring and no real-server drill, so no stream is actually
+  captured by the deployed worker. The same is true for Harbor (3.6 below).
 - No production restore executor and no production restore drill; PLC-004 and
   PLC-009 remain partial.
+- The etcd engine has an executor and an integrity check
+  (`pkg/core/backup/etcd`, HARD-003 3.3), but it has never run against a real
+  etcd cluster from this repository. Its restore reports the semantic checks
+  (tenant identity, secrets, audit continuity, RPO) as failed on purpose until
+  HARD-003 3.8 lands, so an etcd restore cannot grade successful yet.
+- The PostgreSQL planes have a logical executor (`pkg/core/backup/postgres`,
+  HARD-003 3.4a): one artifact per plane, digest + `PGDMP` magic verified, and a
+  real PostgreSQL 16 rehearsal that dumps all three planes, refuses tampered
+  bytes and replays each dump into an isolated scratch database. It is still a
+  **logical** dump: RPO is the dump interval, and PITR is not available from it.
+  The engine records `wal_level`/`archive_mode`/`archive_command` next to every
+  artifact and refuses a PITR request instead of replaying a dump.
+- Physical base backup + WAL replay (HARD-003 3.4b) ships as a separate kind,
+  `postgres-physical` (`pkg/core/backup/postgres/physical.go`), because a
+  cluster-wide base backup is not a plane artifact. It refuses to start unless
+  `wal_level` is replica/logical, `archive_mode` is on/always, an
+  `archive_command` exists and the source is not in recovery. The recovery
+  anchor (start LSN + timeline) is read from `backup_label`, not from the
+  clock; the staged data directory records its target in
+  `postgresql.auto.conf` plus `recovery.signal`. The drill
+  (`physical_pgdrill_test.go`, `HNB_PG_PHYSICAL_DRILL=1`) takes a real base
+  backup on PostgreSQL 16, replays to an LSN captured between two writes and
+  asserts -- by querying the recovered database -- that the first write is
+  present and the second is not. That is still a **drill**: no production
+  archive has been configured, so production RPO remains the 24h dump interval
+  and `productionAuthorized` stays `false`.
+- The NATS JetStream engine (`pkg/core/backup/nats`, HARD-003 3.5) has a
+  standard-library-only executor that drives the `nats` CLI: one artifact per
+  stream, selected by request scope. It probes the live stream state before
+  capture, recomputes the digest and re-opens the tar on verify, cross-checks
+  the tar member set and the artifact-to-stream binding, and refuses a restore
+  against the live or same server. Only the server host is written to the
+  sidecar -- a token/password in the CLI URL is never persisted. It has **never
+  run against a real NATS server from this repository**: the drill
+  (`nats_drill_test.go`, `-tags natsdrill`, `HNB_NATS_DRILL_URL` +
+  `HNB_NATS_DRILL_RESTORE_URL`) skips by default. Its restore reports the 3.8
+  semantic checks as failed on purpose, so a JetStream restore cannot grade
+  successful yet.
+- The Harbor engine (`pkg/core/backup/harbor`, HARD-003 3.6) binds both restore
+  halves into ONE bundle artifact: a `pg_dump` of the core metadata database and
+  a tar of the registry object storage. Either half alone restores a broken
+  Harbor, so the pair is hashed independently and cross-checked against the
+  sidecar, and retention keeps or expires them together. A request scope is
+  refused (cluster-wide), credentials/DSNs never reach the sidecar (bare host
+  only), and a restore needs isolated scratch targets distinct from the live
+  sources. It has **never run against a real Harbor**: the drill
+  (`harbor_drill_test.go`, `-tags harbordrill`, `HNB_HARBOR_DRILL_DSN` +
+  `HNB_HARBOR_DRILL_OBJECTS` + scratch targets) skips by default, and the
+  default object CLI snapshots a filesystem registry (no S3 adapter yet). Its
+  restore reports the 3.8 semantic checks as failed on purpose.
 - `docs/restore-runbook.md` used to claim an "hourly pg_dump cron job"; the
   code default is a 24h interval inside the worker, with no cron. The document
   now points here instead of asserting a schedule nobody configured.

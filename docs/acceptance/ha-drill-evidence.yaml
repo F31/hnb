@@ -1,0 +1,27 @@
+# HA drill evidence for HARD-002 / tasks 2.6-2.8.
+# Default state is "not_run": no 3 AZ HA3N install, no single-node failure
+# drill, no production RTO/RPO measurement, no HA promotion rollback has been
+# executed against a real production cluster. A functional PostgreSQL-only
+# restore drill exists (docs/acceptance/reports/20261114-rto-rpo-drill.md) but
+# is explicitly NOT a production SLO certificate and does not close this gate.
+schemaVersion: hnb.ha-drill-evidence/v1
+status: not_run
+environment:
+  level: functional
+  productionAuthorized: false
+  functionalTest: true
+  approvedSlo: false
+  topology:
+    availabilityZones: 0
+    controlPlaneReplicas: 0
+    workerNodes: 0
+    externalBacking: false
+drills:
+  ha3n_install:
+    status: not_run
+  single_node_failure:
+    status: not_run
+  rto_rpo:
+    status: not_run
+  promotion_rollback:
+    status: not_run

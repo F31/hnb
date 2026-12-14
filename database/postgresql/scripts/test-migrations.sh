@@ -33,6 +33,15 @@ static_checks() {
     [[ -f "$script_dir/../migrations/119_provider_manifest_attestation.rollback.sql" ]]
     [[ -f "$script_dir/operation_policy_rollback_test.sql" ]]
     [[ -f "$script_dir/manifest_attestation_rollback_test.sql" ]]
+    # HARD-003 3.1/3.2: the backup execution schema must ship with a forward
+    # migration, a reversible pair and a fail-closed SQL rehearsal.
+    [[ -f "$script_dir/../migrations/120_backup_execution_schema.sql" ]]
+    [[ -f "$script_dir/../migrations/120_backup_execution_schema.rollback.sql" ]]
+    [[ -f "$script_dir/backup_execution_schema_rollback_test.sql" ]]
+    # HARD-003 3.4b: the physical base backup / PITR pair needs the same pairing.
+    [[ -f "$script_dir/../migrations/121_physical_pitr_backup.sql" ]]
+    [[ -f "$script_dir/../migrations/121_physical_pitr_backup.rollback.sql" ]]
+    [[ -f "$script_dir/physical_pitr_schema_rollback_test.sql" ]]
     echo "Static migration checks passed; PostgreSQL verification was not run." >&2
 }
 
@@ -144,6 +153,50 @@ BEGIN
 END
 $$;
 SQL
+# HARD-003 3.1/3.2: the backup execution schema (120) gets its own database so
+# its rollback rehearsal cannot perturb the 118/119 assertions above.
+echo "[1c/6] backup execution schema forward/rollback pair"
+create_database hnb_backup_exec
+run_forward hnb_backup_exec 001 119
+# Apply 120 directly: 121 builds on 120's columns, so the 120 pair is rehearsed
+# without it and 121 gets its own forward/rollback section below.
+psql -X -v ON_ERROR_STOP=1 "$(database_url hnb_backup_exec)" \
+    --file "$script_dir/../migrations/120_backup_execution_schema.sql" >/dev/null
+backup_exec_url="$(database_url hnb_backup_exec)"
+psql -X -v ON_ERROR_STOP=1 "$backup_exec_url" --file "$script_dir/backup_execution_schema_rollback_test.sql" >/dev/null
+rollback=("$script_dir/../migrations/120_"*.rollback.sql)
+psql -X -v ON_ERROR_STOP=1 "$backup_exec_url" --file "${rollback[0]}" >/dev/null
+psql -X -v ON_ERROR_STOP=1 "$backup_exec_url" >/dev/null <<'SQL'
+DO $$
+BEGIN
+    IF to_regclass('backup_verifications') IS NOT NULL
+       OR to_regclass('backup_retention_evaluations') IS NOT NULL THEN
+        RAISE EXCEPTION '120 rollback left the verification/retention tables behind';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name IN ('backup_tasks', 'restore_tasks')
+          AND column_name IN (
+              'engine', 'plane', 'backup_scope', 'artifact_digest',
+              'artifact_size_bytes', 'encryption_key_ref', 'retain_until',
+              'started_by', 'trace_id', 'source_backup_task_id',
+              'verification_status', 'rto_target_seconds', 'rto_actual_seconds',
+              'rpo_target_seconds', 'restored_at'
+          )
+    ) THEN
+        RAISE EXCEPTION '120 rollback left execution columns behind';
+    END IF;
+    IF (SELECT count(*) FROM backup_tasks
+        WHERE id::text LIKE '12000000-0000-0000-0000-0000000000%') < 3 THEN
+        RAISE EXCEPTION '120 rollback destroyed historical backup rows';
+    END IF;
+    IF (SELECT count(*) FROM restore_tasks
+        WHERE id = '12000000-0000-0000-0000-000000000010') <> 1 THEN
+        RAISE EXCEPTION '120 rollback destroyed the historical restore row';
+    END IF;
+END
+$$;
+SQL
 psql -X -v ON_ERROR_STOP=1 "$empty_url" >/dev/null <<'SQL'
 INSERT INTO tenants (id, name, display_name)
 VALUES ('replay-tenant', 'replay-tenant', 'Replay Tenant');
@@ -229,6 +282,78 @@ run_forward hnb_empty 069 077
 psql -X -v ON_ERROR_STOP=1 "$empty_url" --file "$script_dir/storage_desired_state_test.sql" >/dev/null
 psql -X -v ON_ERROR_STOP=1 "$empty_url" --file "$script_dir/storage_alert_rules_test.sql" >/dev/null
 psql -X -v ON_ERROR_STOP=1 "$empty_url" --file "$script_dir/storage_navigation_test.sql" >/dev/null
+
+echo "[1d/6] physical PITR schema forward/rollback pair"
+create_database hnb_backup_phys
+run_forward hnb_backup_phys 001 999
+phys_url="$(database_url hnb_backup_phys)"
+psql -X -v ON_ERROR_STOP=1 "$phys_url" \
+    --file "$script_dir/physical_pitr_schema_rollback_test.sql" >/dev/null
+rollback=("$script_dir/../migrations/121_"*.rollback.sql)
+psql -X -v ON_ERROR_STOP=1 "$phys_url" --file "${rollback[0]}" >/dev/null
+psql -X -v ON_ERROR_STOP=1 "$phys_url" >/dev/null <<'SQL'
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name IN ('backup_tasks', 'restore_tasks')
+          AND column_name IN (
+              'base_backup_start_lsn', 'base_backup_stop_lsn',
+              'base_backup_timeline', 'wal_archive_ref',
+              'pitr_target_lsn', 'pitr_target_time'
+          )
+    ) THEN
+        RAISE EXCEPTION '121 rollback left PITR columns behind';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_indexes WHERE indexname = 'idx_backup_tasks_physical_anchor'
+    ) THEN
+        RAISE EXCEPTION '121 rollback left the physical anchor index behind';
+    END IF;
+    -- 121 must not touch what 120 owns.
+    IF (
+        SELECT count(*) FROM information_schema.columns
+        WHERE table_name = 'backup_tasks'
+          AND column_name IN ('engine', 'plane', 'artifact_digest', 'retain_until')
+    ) <> 4 THEN
+        RAISE EXCEPTION '121 rollback dropped columns it does not own';
+    END IF;
+    -- The physical row and its PITR restore were removed by the SQL rehearsal
+    -- (121's rollback cannot map 'postgres-physical' onto 120's six engines);
+    -- the logical row must survive both the DROP COLUMN and the CHECK restore.
+    IF NOT EXISTS (
+        SELECT 1 FROM backup_tasks WHERE id = '12100000-0000-0000-0000-000000000002'
+    ) THEN
+        RAISE EXCEPTION '121 rollback destroyed the historical logical backup row';
+    END IF;
+END
+$$;
+SQL
+# After the rollback the engine closed set is 120's six values again: the
+# physical engine must be rejected rather than silently accepted.
+expect_failure hnb_backup_phys \
+    "INSERT INTO backup_tasks (id, cluster_id, engine) VALUES ('12100000-0000-0000-0000-0000000000ff', '12100000-0000-0000-0000-00000000aaaa', 'postgres-physical')"
+# Rolling 120 back on top then leaves nothing of either pair behind.
+rollback=("$script_dir/../migrations/120_"*.rollback.sql)
+psql -X -v ON_ERROR_STOP=1 "$phys_url" --file "${rollback[0]}" >/dev/null
+psql -X -v ON_ERROR_STOP=1 "$phys_url" >/dev/null <<'SQL'
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'backup_tasks'
+          AND column_name IN ('engine', 'plane', 'artifact_digest', 'retain_until')
+    ) THEN
+        RAISE EXCEPTION '120 rollback after 121 left execution columns behind';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM backup_tasks WHERE id = '12100000-0000-0000-0000-000000000002'
+    ) THEN
+        RAISE EXCEPTION '120 rollback (after 121) destroyed the historical backup row';
+    END IF;
+END
+$$;
+SQL
 
 echo "[2/6] 005/010 legacy shape mixed-version upgrade"
 create_database hnb_legacy

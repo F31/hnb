@@ -53,6 +53,14 @@ gates:
         field: status
         observed: blocked
         certifiedWhen: certified
+      # Fail-closed HA drill evidence (tasks 2.6-2.8): status flips to completed
+      # only when a real production HA3N + single-node-failure + RTO/RPO +
+      # promotion-rollback bundle is executed and validated by validate_ha_drill.py.
+      - kind: yaml_scalar
+        path: docs/acceptance/ha-drill-evidence.yaml
+        field: status
+        observed: not_run
+        certifiedWhen: completed
     # The front-matter field above is read via yaml_scalar because the runbook
     # begins with a --- YAML front matter block; the gate re-parses it directly.
     evidence: []
@@ -62,13 +70,22 @@ gates:
     status: blocked
     blockers:
       - "backup-restore runbook is blocked; only functional/lab restore drills exist"
-      - "no automated restore drill, encryption or retention enforcement in production"
+      - "contract landed; etcd/PG logical/PG physical/NATS JetStream/Harbor have stdlib-only executors but none is wired into the deployed worker, and the secrets/PVC executors do not exist yet"
+      - "no automated clean-target restore drill, and no live retention or encryption enforcement in production"
     checks:
       - kind: yaml_scalar
         path: docs/runbooks/backup-restore.md
         field: status
         observed: blocked
         certifiedWhen: certified
+      # 3.1/3.2 landed the additive execution schema and the Go contract; this
+      # binds the gate to the real migration so the schema cannot vanish while
+      # the register keeps claiming it. It is a presence check, not a drill.
+      - kind: contains
+        path: database/postgresql/migrations/120_backup_execution_schema.sql
+        text: "CREATE TABLE IF NOT EXISTS backup_verifications"
+        observed: true
+        certifiedWhen: true
     evidence: []
 
   - id: HARD-004

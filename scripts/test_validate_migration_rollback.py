@@ -59,14 +59,60 @@ COMMIT;
 SQL_TEST_118 = "BEGIN;\nDO $$\nBEGIN\n    RAISE EXCEPTION 'bad';\nEND\n$$;\nCOMMIT;\n"
 SQL_TEST_119 = "BEGIN;\nDO $$\nBEGIN\n    RAISE EXCEPTION 'bad';\nEND\n$$;\nCOMMIT;\n"
 
+FWD_120 = """-- Migration: 120_backup_execution_schema
+BEGIN;
+ALTER TABLE backup_tasks ADD COLUMN IF NOT EXISTS engine TEXT;
+ALTER TABLE restore_tasks ADD COLUMN IF NOT EXISTS source_backup_task_id UUID;
+ALTER TABLE backup_tasks ADD CONSTRAINT backup_tasks_engine_check CHECK (
+    engine IS NULL OR engine IN ('etcd', 'postgres')
+);
+CREATE INDEX IF NOT EXISTS idx_backup_tasks_retain_until
+    ON backup_tasks (engine) WHERE engine IS NOT NULL;
+COMMIT;
+"""
+RBK_120 = """-- Rollback: 120_backup_execution_schema
+BEGIN;
+DROP INDEX IF EXISTS idx_backup_tasks_retain_until;
+ALTER TABLE backup_tasks DROP CONSTRAINT IF EXISTS backup_tasks_engine_check;
+ALTER TABLE restore_tasks DROP COLUMN IF EXISTS source_backup_task_id;
+ALTER TABLE backup_tasks DROP COLUMN IF EXISTS engine;
+COMMIT;
+"""
+SQL_TEST_120 = "BEGIN;\nDO $$\nBEGIN\n    RAISE EXCEPTION 'bad';\nEND\n$$;\nCOMMIT;\n"
+
+FWD_121 = """-- Migration: 121_physical_pitr_backup
+BEGIN;
+ALTER TABLE backup_tasks
+    ADD COLUMN IF NOT EXISTS base_backup_start_lsn PG_LSN,
+    ADD COLUMN IF NOT EXISTS wal_archive_ref TEXT;
+ALTER TABLE backup_tasks
+    ADD CONSTRAINT backup_tasks_wal_archive_ref_scheme CHECK (wal_archive_ref IS NULL OR wal_archive_ref ~ '^[a-z]+://');
+CREATE INDEX IF NOT EXISTS idx_backup_tasks_physical_anchor
+    ON backup_tasks (base_backup_start_lsn) WHERE base_backup_start_lsn IS NOT NULL;
+COMMIT;
+"""
+RBK_121 = """-- Rollback: 121_physical_pitr_backup
+BEGIN;
+DROP INDEX IF EXISTS idx_backup_tasks_physical_anchor;
+ALTER TABLE backup_tasks DROP CONSTRAINT IF EXISTS backup_tasks_wal_archive_ref_scheme;
+ALTER TABLE backup_tasks DROP COLUMN IF EXISTS wal_archive_ref;
+ALTER TABLE backup_tasks DROP COLUMN IF EXISTS base_backup_start_lsn;
+COMMIT;
+"""
+SQL_TEST_121 = "BEGIN;\nDO $$\nBEGIN\n    RAISE EXCEPTION 'bad';\nEND\n$$;\nCOMMIT;\n"
+
 TEST_MIGRATIONS = """#!/usr/bin/env bash
 static_checks() {
     [[ -f "$script_dir/../migrations/118_operation_policy_decisions.sql" ]]
     [[ -f "$script_dir/operation_policy_rollback_test.sql" ]]
     [[ -f "$script_dir/manifest_attestation_rollback_test.sql" ]]
+    [[ -f "$script_dir/backup_execution_schema_rollback_test.sql" ]]
+    [[ -f "$script_dir/physical_pitr_schema_rollback_test.sql" ]]
 }
 psql --file "$script_dir/operation_policy_rollback_test.sql" >/dev/null
 psql --file "$script_dir/manifest_attestation_rollback_test.sql" >/dev/null
+psql --file "$script_dir/backup_execution_schema_rollback_test.sql" >/dev/null
+psql --file "$script_dir/physical_pitr_schema_rollback_test.sql" >/dev/null
 """
 
 
@@ -89,8 +135,14 @@ FILES = {
     f"{MIG_DIR}/118_operation_policy_decisions.rollback.sql": RBK_118,
     f"{MIG_DIR}/119_provider_manifest_attestation.sql": FWD_119,
     f"{MIG_DIR}/119_provider_manifest_attestation.rollback.sql": RBK_119,
+    f"{MIG_DIR}/120_backup_execution_schema.sql": FWD_120,
+    f"{MIG_DIR}/120_backup_execution_schema.rollback.sql": RBK_120,
     f"{SCRIPTS}/operation_policy_rollback_test.sql": SQL_TEST_118,
     f"{SCRIPTS}/manifest_attestation_rollback_test.sql": SQL_TEST_119,
+    f"{SCRIPTS}/backup_execution_schema_rollback_test.sql": SQL_TEST_120,
+    f"{MIG_DIR}/121_physical_pitr_backup.sql": FWD_121,
+    f"{MIG_DIR}/121_physical_pitr_backup.rollback.sql": RBK_121,
+    f"{SCRIPTS}/physical_pitr_schema_rollback_test.sql": SQL_TEST_121,
     f"{SCRIPTS}/test-migrations.sh": TEST_MIGRATIONS,
     f"{CRD_DIR}/crd-runtime-target.yaml": crd("runtimetargets"),
     f"{CRD_DIR}/crd-hnb-operation.yaml": crd("hnboperations"),
@@ -158,6 +210,12 @@ class MigrationRollbackGateTests(unittest.TestCase):
         self.replace(f"{MIG_DIR}/119_provider_manifest_attestation.rollback.sql",
                      "DROP INDEX IF EXISTS idx_provider_manifests_manifest_expiry;\n", "")
         self.assert_has_error("no DROP for added index idx_provider_manifests_manifest_expiry")
+
+    def test_backup_execution_pair_is_registered(self) -> None:
+        # HARD-003 3.2: the 120 pair must be gated, not merely present on disk.
+        self.replace(f"{MIG_DIR}/120_backup_execution_schema.rollback.sql",
+                     "ALTER TABLE backup_tasks DROP COLUMN IF EXISTS engine;\n", "")
+        self.assert_has_error("no DROP for added column engine")
 
     def test_sql_test_not_invoked_is_caught(self) -> None:
         self.replace(f"{SCRIPTS}/test-migrations.sh",

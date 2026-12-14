@@ -7,6 +7,22 @@
 [`统一底座与四档组装契约`](../deployment/profile-composition-contract.md)、
 [`阶段计划/预算/证据校验`](product-readiness-manifests.md)。这些建设记录不提升既有认证。
 
+2026-12-14 新增：HARD-003 物理 base backup + PITR（tasks 3.4b）。
+契约新增 `postgres-physical`（`pkg/core/backup/execution.go`）——它是**集群级**产物，
+带 `plane` 直接被 `Artifact.Validate` 拒绝；迁移 `121_physical_pitr_backup` 把恢复锚
+（`base_backup_start_lsn`/`stop_lsn` 为 `PG_LSN`、`timeline`）与引擎绑定：物理备份没有锚不是
+base backup，逻辑 dump 带锚是无法重放的谎。`wal_archive_ref` 必须是 scheme:// 引用且拒内联
+凭据；`restore_tasks` 的 `pitr_target_lsn`/`pitr_target_time` 互斥。
+执行器 `pkg/core/backup/postgres/physical.go`：归档未配置（`wal_level`/`archive_mode`/
+`archive_command`/in-recovery 任一不满足）即拒拍；锚取自 `backup_label` 而非时钟；
+目录摘要含相对路径名（否则两份不同集群可碰撞）；`RestorePITR` 需隔离且空目录，
+写入 `recovery.signal` + `postgresql.auto.conf`（不启动服务，故不宣称已恢复）；
+`VerifyPITR` 要求目标已退出 recovery 且每个 probe 命中。
+`scripts/validate_backup_execution.py` 49→75 条断言，`test_validate_backup_execution.py` 66 项
+（17 条新负向）。真实演练 `physical_pgdrill_test.go`（`HNB_PG_PHYSICAL_DRILL=1`）在
+PostgreSQL 16 上取真 base backup、在两次写入之间取 LSN 目标、恢复后**查询**证明第 2 条在、
+第 3 条不在。这仍是演练：生产未配置 WAL 归档，RPO 仍为 24h dump 间隔，生产授权 false。
+
 2026-12-13 新增：[`生产就绪门禁：重算与归档`](production-readiness.md)
 （`hnb.production-readiness/v1` 登记 12 个 HARD-00x P0 gate；`scripts/validate_production_readiness.py`
 从威胁模型/feature flags/SLO/capacity template/fleet evidence/runbooks 反推每 gate 状态，
@@ -35,6 +51,16 @@ Alertmanager + 通知幂等去重断言、2.4 无 host-cluster 静态 token（�
 session）、2.5 [`单点清单`](ha-single-point-inventory.yaml)（`hnb.ha-single-points/v1`，
 每个 gateRef/componentRef 绑真源、evidence 只有 not-drilled/functional-drill/blocked）。
 这是防回退静态证明，不是真实 HA3N 故障演练；生产授权仍为 false。
+
+2026-12-13 新增：HARD-002 HA 演练证据契约（tasks 2.6–2.8）。
+[`ha-drill-profile.yaml`](ha-drill-profile.yaml)（`hnb.ha-drill-profile/v1`）定义 3 AZ/3 控制面/5 节点、
+单节点故障（控制面+backing、quorum 存活）、RTO/RPO 预算与 HA profile 提升回滚（需见证人）的要求；
+[`ha-drill-evidence.yaml`](ha-drill-evidence.yaml)（`hnb.ha-drill-evidence/v1`）默认 `status: not_run`
+（唯一已存在的 2026-11-14 RTO/RPO 报告是 functional，非生产 SLO 证书）。`scripts/validate_ha_drill.py`
+只校验证据包的形状/算术/honesty，default 评级 NOT_RUN；只有 production 环境 + 四项 drill 全部 completed
++ 带 trace 引用的 artifacts 验签才评 PRODUCTION。`production-readiness-register.yaml` 的 HARD-002
+已绑定该 `status`（not_run→completed），篡改源即 SOURCE_DRIFT。这是验证器不是演练执行器；不连集群、不跑
+SQL、认证不了 artifact 真伪；真实 HA3N 安装/故障切换/回滚仍未执行，生产授权仍为 false。
 
 2026-12-13 新增：HARD-012 运行时回退验证（`scripts/validate_runtime_fallback.py`，fail-closed 静态门禁）。
 12.2：静态证明 projection 是只读模型——所有非测试源码无 PG 写 SQL/Exec/命令创建，

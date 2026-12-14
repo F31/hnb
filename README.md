@@ -95,10 +95,10 @@ DATABASE_URL=postgresql:///hnb bash database/postgresql/scripts/migrate.sh
 bash database/postgresql/scripts/test-migrations.sh
 ```
 
-There are <!-- repo-facts:forward_migrations -->118<!-- /repo-facts:forward_migrations -->
+There are <!-- repo-facts:forward_migrations -->120<!-- /repo-facts:forward_migrations -->
 forward migrations (highest sequence
-<!-- repo-facts:migration_max_sequence -->119<!-- /repo-facts:migration_max_sequence -->; sequence 97
-is intentionally unused) and <!-- repo-facts:rollback_migrations -->89<!-- /repo-facts:rollback_migrations -->
+<!-- repo-facts:migration_max_sequence -->121<!-- /repo-facts:migration_max_sequence -->; sequence 97
+is intentionally unused) and <!-- repo-facts:rollback_migrations -->91<!-- /repo-facts:rollback_migrations -->
 rollback files. Not every forward migration has a rollback: a rollback exists
 only where reversing the change is safe.
 

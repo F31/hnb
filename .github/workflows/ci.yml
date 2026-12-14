@@ -53,11 +53,21 @@ jobs:
       # (no static host-cluster token), and the single-point inventory against
       # regression. Live HA3N / failover drills remain separate evidence.
       - run: python3 scripts/validate_ha_hardening.py
+      # HARD-002 HA drill evidence (2.6-2.8): validate the shape/arithmetic/
+      # honesty of an operator-supplied HA3N + single-node-failure + RTO/RPO +
+      # promotion-rollback bundle. Honest default is NOT_RUN; only a genuinely
+      # production bundle with verified artifacts grades PRODUCTION.
+      - run: python3 scripts/validate_ha_drill.py --profile docs/acceptance/ha-drill-profile.yaml --evidence docs/acceptance/ha-drill-evidence.yaml
       # HARD-004 security evidence: lock session rotation/revocation semantics
       # and deny the audit-trail/threat-checklist from claiming a fake approval.
       # Live rotation drills and external security audits remain separate.
       - run: python3 scripts/validate_security_hardening.py
       - run: python3 scripts/validate_migration_rollback.py
+      # HARD-003 3.1/3.2: pin the backup execution schema to the Go contract --
+      # identical closed sets, no plaintext key column, no success without a
+      # passed verification, restore-backup pinning, dependency-free contract.
+      # Real backup/restore executors and the clean-target drill remain open.
+      - run: python3 scripts/validate_backup_execution.py
       # HARD-001 readiness is coherent-but-BLOCKED today; the gate validates
       # register/source coherence (not authorization) so CI stays green while
       # honest. A release job that needs production adds --require-authorized.
