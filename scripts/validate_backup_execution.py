@@ -18,12 +18,13 @@ value the Go verdict never grades. This gate pins:
 4. The migration pair is registered in the rollback gate and the SQL rehearsal
    is wired into ``test-migrations.sh`` with a negative control per closed set.
 5. Every engine behind the contract (etcd 3.3, postgres 3.4/3.4b, NATS 3.5,
-   Harbor 3.6) verifies what it claims: an artifact is promoted only after its
-   digest is recomputed and an engine-specific cross-check passes (etcd hash/
-   revision, postgres dump magic + PITR probe, NATS tar entry set + stream
-   binding, Harbor inner metadata/object half digests), a restore refuses a
-   live/same target, and the semantic checks that belong to 3.8 are reported as
-   failed rather than optimistically passed.
+   Harbor 3.6, secrets 3.7) verifies what it claims: an artifact is promoted
+   only after its digest is recomputed and an engine-specific cross-check
+   passes (etcd hash/revision, postgres dump magic + PITR probe, NATS tar entry
+   set + stream binding, Harbor inner metadata/object half digests, secrets
+   age armor + backup-id→secret binding), a restore refuses a live/same target,
+   and the semantic checks that belong to 3.8 are reported as failed rather
+   than optimistically passed.
 
 Run: python3 scripts/validate_backup_execution.py
 """
@@ -61,6 +62,23 @@ NATS_DRILL = "pkg/core/backup/nats/nats_drill_test.go"
 HARBOR_EXECUTOR = "pkg/core/backup/harbor/harbor.go"
 HARBOR_EXECUTOR_TEST = "pkg/core/backup/harbor/harbor_test.go"
 HARBOR_DRILL = "pkg/core/backup/harbor/harbor_drill_test.go"
+SECRETS_EXECUTOR = "pkg/core/backup/secrets/secrets.go"
+SECRETS_EXECUTOR_TEST = "pkg/core/backup/secrets/secrets_test.go"
+SECRETS_DRILL = "pkg/core/backup/secrets/secrets_drill_test.go"
+VERIFICATION = "pkg/core/backup/verification.go"
+VERIFICATION_TEST = "pkg/core/backup/verification_test.go"
+RETENTION = "pkg/core/backup/retention.go"
+RETENTION_TEST = "pkg/core/backup/retention_test.go"
+# Executors that implement a full Restore with grading. The physical base
+# backup executor reuses the logical postgres Restore path and does not grade
+# independently, so it is intentionally not in this set.
+ALL_EXECUTOR_GO = [
+    ETCD_EXECUTOR,
+    POSTGRES_EXECUTOR,
+    NATS_EXECUTOR,
+    HARBOR_EXECUTOR,
+    SECRETS_EXECUTOR,
+]
 
 # Go constant type -> (SQL IN-list anchor, Go All* slice variable).
 CLOSED_SETS = {
@@ -888,6 +906,219 @@ def evaluate(root: Path) -> dict:
         and "HNB_HARBOR_DRILL_DSN" in harbor_drill
         and "t.Skip(" in harbor_drill,
         "HARBOR_DRILL_TAGGED_AND_SKIPPABLE",
+    )
+
+    # ---- 5g. secrets/master-key executor (HARD-003 3.7) -----------------
+    try:
+        secrets = read(root, SECRETS_EXECUTOR)
+        secrets_test = read(root, SECRETS_EXECUTOR_TEST)
+        secrets_drill = read(root, SECRETS_DRILL)
+    except FileNotFoundError:
+        secrets, secrets_test, secrets_drill = "", "", ""
+    check(
+        bool(secrets) and bool(secrets_test) and bool(secrets_drill),
+        "SECRETS_EXECUTOR_PRESENT",
+    )
+    check(
+        "func (e *Executor) Kind() backup.Kind { return backup.KindSecrets }" in secrets,
+        "SECRETS_EXECUTOR_KIND",
+    )
+    # One secret per artifact: an empty/unsafe scope must be refused, else one
+    # archive could claim to be all secrets.
+    check(
+        "ErrScopeRequired" in secrets
+        and "if scope == \"\"" in secrets
+        and "func safeName(" in secrets,
+        "SECRETS_REQUIRES_SAFE_SCOPE",
+    )
+    # Plaintext is never persisted: source is handed to an encryption CLI, the
+    # plaintext work file is removed before promotion, and only age armor is
+    # accepted as a real ciphertext.
+    check(
+        'ageHeader = "-----BEGIN AGE ENCRYPTED FILE-----"' in secrets
+        and "os.Remove(plainPath)" in secrets
+        and 'string(header) != ageHeader' in secrets,
+        "SECRETS_ENCRYPT_ONLY_NEVER_PLAINTEXT",
+    )
+    # Inline credential assignments and plaintext keyRef are rejected both on
+    # input and when a manifest is read back.
+    check(
+        "credentialRe.Match(plain)" in secrets
+        and "credentialRe.Match(payload)" in secrets
+        and "keyRefRE.MatchString(record.KeyRef)" in secrets,
+        "SECRETS_REJECTS_INLINE_CREDENTIALS",
+    )
+    check(
+        "digest != art.Digest || size != art.SizeBytes" in secrets,
+        "SECRETS_VERIFY_RECOMPUTES_DIGEST",
+    )
+    # Rebinding the manifest to another secret must fail via the backup-id
+    # prefix binding, so digests alone cannot carry a swapped secret.
+    check(
+        '"secrets-"+record.Secret+"-"' in secrets
+        and "record.CipherDigest != art.Digest" in secrets,
+        "SECRETS_VERIFY_CROSSCHECKS_BINDING",
+    )
+    check(
+        "if !req.Isolated" in secrets and "sameDir(e.cfg.ScratchDir, e.cfg.SourceDir)" in secrets,
+        "SECRETS_RESTORE_REQUIRES_ISOLATION",
+    )
+    # Semantic checks (tenant/secrets/audit/RPO) belong to 3.8 and are reported
+    # failed, so verdict can never pass early.
+    check(
+        all(
+            re.search(
+                r"backup\.Check" + key + r",\s*\n\s*Outcome:\s*backup\.OutcomeFailed",
+                secrets,
+            )
+            is not None
+            for key in ("TenantIdentity", "Secrets", "AuditContinuity", "RPO")
+        )
+        and "backup.EvaluateRestore(checks, e.cfg.Budget)" in secrets,
+        "SECRETS_SEMANTIC_CHECKS_FAIL_CLOSED",
+    )
+    check(
+        "os.Rename(cipherPath, e.archivePath(backupID))" in secrets
+        and "os.Remove(e.manifestPath(backupID))" in secrets,
+        "SECRETS_FAILED_BACKUP_LEAVES_NOTHING",
+    )
+    secrets_imports = GO_IMPORT_RE.findall(secrets)
+    secrets_outside = [
+        path
+        for path in secrets_imports
+        if "." in path.split("/")[0] and not path.startswith("github.com/F31/hnb/pkg/core/backup")
+    ]
+    check(not secrets_outside, "SECRETS_EXECUTOR_STDLIB_ONLY")
+    secrets_negative_tests = [
+        "TestBackupRejectsEmptyScopeAndUnsafeName",
+        "TestBackupRejectsInlineCredentialAndEmptySource",
+        "TestFailedEncryptionLeavesNoArtifact",
+        "TestVerifyRecomputesDigestAndDetectsTamper",
+        "TestVerifyDetectsSecretNameMismatch",
+        "TestVerifyRejectsManifestWithInlineSecret",
+        "TestRestoreRequiresIsolationAndDistinctTarget",
+        "TestRestoreSemanticChecksFailClosed",
+        "TestNewRejectsPlaintextKeyRef",
+    ]
+    check(all(name in secrets_test for name in secrets_negative_tests), "SECRETS_NEGATIVE_TESTS")
+    check(
+        secrets_drill.startswith("//go:build secretsdrill")
+        and "HNB_SECRETS_DRILL_RECIPIENT" in secrets_drill
+        and "t.Skip(" in secrets_drill,
+        "SECRETS_DRILL_TAGGED_AND_SKIPPABLE",
+    )
+
+    # ---- 5h. restore verification + retention behavior (3.8/3.9) -------
+    # The check framework and evaluation functions are the deliverable of 3.8
+    # and 3.9. The real observations (tenant identity, secrets resolvability,
+    # audit continuity, RPO) depend on the clean-target drill (3.10), so until
+    # it lands every executor MUST report those checks as failed rather than
+    # optimistically passing them. This gate locks the fail-closed grading and
+    # the wiring, so "the checks exist" can never become false certification.
+    verification = contract["verification.go"]
+    retention = contract["retention.go"]
+    try:
+        verification_test_text = read(root, VERIFICATION_TEST)
+        retention_test_text = read(root, RETENTION_TEST)
+    except FileNotFoundError:
+        verification_test_text, retention_test_text = "", ""
+    check(
+        "func EvaluateRestore(" in verification
+        and 'VerdictBudgetUndeclared' in verification
+        and "budget.RTOSeconds <= 0 || budget.RPOSeconds <= 0" in verification,
+        "VERIFY_RESTORE_REQUIRES_DECLARED_BUDGET",
+    )
+    check(
+        all(
+            code in verification
+            for code in (
+                "VerdictIncomplete",
+                "VerdictCheckFailed",
+                "VerdictUnknownCheck",
+                "VerdictDuplicateCheck",
+                "VerdictUnknownOutcome",
+                "VerdictBudgetExceeded",
+            )
+        ),
+        "VERIFY_RESTORE_FAIL_CLOSED_REASONS",
+    )
+    check(
+        "RequiredChecks = []CheckKey{" in verification
+        and "BudgetChecks = []CheckKey{CheckRTO, CheckRPO}" in verification,
+        "VERIFY_REQUIRED_VS_BUDGET_SPLIT",
+    )
+    # No "skipped" outcome: an unrun check is a failed restore, not a pass.
+    check(
+        "OutcomePassed Outcome = \"passed\"" in verification
+        and "OutcomeFailed Outcome = \"failed\"" in verification
+        and "no \"skipped\"" in verification,
+        "VERIFY_NO_SKIPPED_OUTCOME",
+    )
+    # Every executor grades its restore through the shared evaluator; no
+    # executor may hand-write Verdict.Passed = true.
+    graded = 0
+    for path in ALL_EXECUTOR_GO:
+        try:
+            go = read(root, path)
+        except FileNotFoundError:
+            go = ""
+        if "backup.EvaluateRestore(checks, e.cfg.Budget)" in go:
+            graded += 1
+        if "Verdict.Passed = true" in go or "Verdict{Passed: true" in go:
+            failures.append(f"VERIFY_EXECUTOR_HANDWRITES_PASS:{path}")
+            checks += 1
+    check(graded == len(ALL_EXECUTOR_GO), "VERIFY_ALL_EXECUTORS_GRADED")
+    # Semantic checks stay failed across every executor until the real drill.
+    semantic_failed = 0
+    for path in ALL_EXECUTOR_GO:
+        try:
+            go = read(root, path)
+        except FileNotFoundError:
+            go = ""
+        if re.search(r"CheckTenantIdentity,[\s\S]{0,120}?Outcome:\s*backup\.OutcomeFailed", go) and re.search(
+            r"CheckAuditContinuity,[\s\S]{0,120}?Outcome:\s*backup\.OutcomeFailed", go
+        ):
+            semantic_failed += 1
+    check(semantic_failed == len(ALL_EXECUTOR_GO), "VERIFY_SEMANTIC_CHECKS_STAY_FAILED")
+    check(
+        "func TestEvaluateRestoreFailsClosed(" in verification_test_text
+        and "rto exceeded" in verification_test_text
+        and "duplicate check key" in verification_test_text,
+        "VERIFY_NEGATIVE_TESTS",
+    )
+
+    # 3.9 retention: report-only decisions, last-restore-point protection.
+    check(
+        "func EvaluateRetention(" in retention
+        and "ErrRetainUntilUnknown" in retention
+        and "point.RetainUntil.IsZero()" in retention,
+        "RETENTION_REJECTS_UNGOVERNED",
+    )
+    check(
+        "RetentionProtectedLastRestore" in retention
+        and "point.LastRestorePoint && !policy.AllowDeleteLastRestorePoint" in retention,
+        "RETENTION_PROTECTS_LAST_RESTORE_POINT",
+    )
+    check(
+        "AllowDeleteLastRestorePoint" in retention
+        and "Default false" in retention,
+        "RETENTION_LAST_RESTORE_OPT_IN",
+    )
+    check(
+        "Candidate bool" in retention
+        and "never a deletion" in retention,
+        "RETENTION_IS_REPORT_NOT_DELETE",
+    )
+    check(
+        "func ReportRetention(" in retention
+        and "preserving input order" in retention,
+        "RETENTION_REPORT_PRESERVES_ORDER",
+    )
+    check(
+        "func TestEvaluateRetention(" in retention_test_text
+        and "func TestEvaluateRetentionRefusesUngovernedBackup(" in retention_test_text
+        and "func TestReportRetentionPreservesOrderAndFailsClosed(" in retention_test_text,
+        "RETENTION_NEGATIVE_TESTS",
     )
 
     # ---- 6. rehearsal wiring -------------------------------------------

@@ -27,7 +27,9 @@ FILES = [
     "openspec/changes/production-platform-hardening/specs/platform-production-hardening/spec.md",
     "pkg/core/backup/execution.go",
     "pkg/core/backup/verification.go",
+    "pkg/core/backup/verification_test.go",
     "pkg/core/backup/retention.go",
+    "pkg/core/backup/retention_test.go",
     "pkg/core/backup/etcd/etcd.go",
     "pkg/core/backup/etcd/etcd_test.go",
     "pkg/core/backup/postgres/postgres.go",
@@ -45,6 +47,9 @@ FILES = [
     "pkg/core/backup/harbor/harbor.go",
     "pkg/core/backup/harbor/harbor_test.go",
     "pkg/core/backup/harbor/harbor_drill_test.go",
+    "pkg/core/backup/secrets/secrets.go",
+    "pkg/core/backup/secrets/secrets_test.go",
+    "pkg/core/backup/secrets/secrets_drill_test.go",
 ]
 
 MIGRATION = "database/postgresql/migrations/120_backup_execution_schema.sql"
@@ -69,6 +74,9 @@ NATS_DRILL = "pkg/core/backup/nats/nats_drill_test.go"
 HARBOR_EXECUTOR = "pkg/core/backup/harbor/harbor.go"
 HARBOR_EXECUTOR_TEST = "pkg/core/backup/harbor/harbor_test.go"
 HARBOR_DRILL = "pkg/core/backup/harbor/harbor_drill_test.go"
+SECRETS_EXECUTOR = "pkg/core/backup/secrets/secrets.go"
+SECRETS_EXECUTOR_TEST = "pkg/core/backup/secrets/secrets_test.go"
+SECRETS_DRILL = "pkg/core/backup/secrets/secrets_drill_test.go"
 
 
 def clone_tree(root: Path) -> None:
@@ -108,7 +116,7 @@ class BackupExecutionGateTests(unittest.TestCase):
     def test_coherent_tree_passes(self) -> None:
         result = evaluate(self.root)
         self.assertTrue(result["coherent"], f"coherent tree failed: {result['failures']}")
-        self.assertEqual(result["checkCount"], 106)
+        self.assertEqual(result["checkCount"], 132)
 
     # ---- closed-set parity ------------------------------------------------
     def test_kind_removed_from_sql_rejected(self) -> None:
@@ -606,6 +614,132 @@ class BackupExecutionGateTests(unittest.TestCase):
     def test_harbor_negative_tests_removed_rejected(self) -> None:
         self._edit(HARBOR_EXECUTOR_TEST, "func TestVerifyDetectsSwappedInnerHalf(", "func TestSwappedHalf(")
         self._assert_fails("HARBOR_NEGATIVE_TESTS")
+
+    # ---- 5g. secrets/master-key executor (3.7) --------------------------
+    def test_missing_secrets_executor_rejected(self) -> None:
+        (self.root / SECRETS_EXECUTOR).unlink()
+        self._assert_fails("SECRETS_EXECUTOR_PRESENT")
+
+    def test_secrets_kind_drift_rejected(self) -> None:
+        self._edit(SECRETS_EXECUTOR, "return backup.KindSecrets", "return backup.KindHarbor")
+        self._assert_fails("SECRETS_EXECUTOR_KIND")
+
+    def test_secrets_scope_guard_removed_rejected(self) -> None:
+        self._edit(SECRETS_EXECUTOR, 'if scope == "" {', 'if false {')
+        self._assert_fails("SECRETS_REQUIRES_SAFE_SCOPE")
+
+    def test_secrets_encrypt_only_guard_removed_rejected(self) -> None:
+        self._edit(SECRETS_EXECUTOR, "os.Remove(plainPath)", "_ = plainPath")
+        self._assert_fails("SECRETS_ENCRYPT_ONLY_NEVER_PLAINTEXT")
+
+    def test_secrets_inline_credential_guard_removed_rejected(self) -> None:
+        self._edit(SECRETS_EXECUTOR, "credentialRe.Match(plain)", "false")
+        self._assert_fails("SECRETS_REJECTS_INLINE_CREDENTIALS")
+
+    def test_secrets_verify_without_rehash_rejected(self) -> None:
+        self._edit(SECRETS_EXECUTOR, "digest != art.Digest || size != art.SizeBytes", "false")
+        self._assert_fails("SECRETS_VERIFY_RECOMPUTES_DIGEST")
+
+    def test_secrets_binding_crosscheck_removed_rejected(self) -> None:
+        self._edit(SECRETS_EXECUTOR, '"secrets-"+record.Secret+"-"', '"secrets-"')
+        self._assert_fails("SECRETS_VERIFY_CROSSCHECKS_BINDING")
+
+    def test_secrets_restore_live_target_allowed_rejected(self) -> None:
+        self._edit(SECRETS_EXECUTOR, "if !req.Isolated {", "if false {")
+        self._assert_fails("SECRETS_RESTORE_REQUIRES_ISOLATION")
+
+    def test_secrets_semantic_check_marked_passed_rejected(self) -> None:
+        # The four semantic checks must each be emitted as failed observations;
+        # flipping one to passed means a restore could grade successful early.
+        text = (self.root / SECRETS_EXECUTOR).read_text(encoding="utf-8")
+        idx = text.index("CheckTenantIdentity,\n\t\t\tOutcome: backup.OutcomeFailed")
+        text = text[:idx] + text[idx:].replace(
+            "CheckTenantIdentity,\n\t\t\tOutcome: backup.OutcomeFailed",
+            "CheckTenantIdentity,\n\t\t\tOutcome: backup.OutcomePassed",
+            1,
+        )
+        (self.root / SECRETS_EXECUTOR).write_text(text, encoding="utf-8")
+        self._assert_fails("SECRETS_SEMANTIC_CHECKS_FAIL_CLOSED")
+
+    def test_secrets_promote_before_verify_rejected(self) -> None:
+        self._edit(SECRETS_EXECUTOR, "os.Remove(e.manifestPath(backupID))", "_ = backupID")
+        self._assert_fails("SECRETS_FAILED_BACKUP_LEAVES_NOTHING")
+
+    def test_secrets_executor_external_dependency_rejected(self) -> None:
+        self._edit(
+            SECRETS_EXECUTOR,
+            '\t"github.com/F31/hnb/pkg/core/backup"',
+            '\t"github.com/F31/hnb/pkg/core/backup"\n\n\t"filippo.io/age"',
+        )
+        self._assert_fails("SECRETS_EXECUTOR_STDLIB_ONLY")
+
+    def test_secrets_negative_tests_removed_rejected(self) -> None:
+        self._edit(SECRETS_EXECUTOR_TEST, "func TestVerifyDetectsSecretNameMismatch(", "func TestNameMismatch(")
+        self._assert_fails("SECRETS_NEGATIVE_TESTS")
+
+    def test_secrets_drill_without_build_tag_rejected(self) -> None:
+        self._edit(SECRETS_DRILL, "//go:build secretsdrill\n", "")
+        self._assert_fails("SECRETS_DRILL_TAGGED_AND_SKIPPABLE")
+
+    # ---- 5h. restore verification + retention behavior (3.8/3.9) -------
+    def test_verify_budget_guard_removed_rejected(self) -> None:
+        self._edit("pkg/core/backup/verification.go", "budget.RTOSeconds <= 0 || budget.RPOSeconds <= 0", "false")
+        self._assert_fails("VERIFY_RESTORE_REQUIRES_DECLARED_BUDGET")
+
+    def test_verify_fail_closed_reason_removed_rejected(self) -> None:
+        # VerdictDuplicateCheck appears in both the const block and its use;
+        # all occurrences must go for the gate's closed-reason set to break.
+        path = self.root / "pkg/core/backup/verification.go"
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("VerdictDuplicateCheck", "VerdictIgnored"), encoding="utf-8")
+        self._assert_fails("VERIFY_RESTORE_FAIL_CLOSED_REASONS")
+
+    def test_verify_required_budget_split_removed_rejected(self) -> None:
+        self._edit("pkg/core/backup/verification.go", "BudgetChecks = []CheckKey{CheckRTO, CheckRPO}", "BudgetChecks = []CheckKey{}")
+        self._assert_fails("VERIFY_REQUIRED_VS_BUDGET_SPLIT")
+
+    def test_verify_skipped_outcome_introduced_rejected(self) -> None:
+        self._edit("pkg/core/backup/verification.go", 'no "skipped"', 'an optional "skipped"')
+        self._assert_fails("VERIFY_NO_SKIPPED_OUTCOME")
+
+    def test_verify_an_executor_not_graded_rejected(self) -> None:
+        text = (self.root / ETCD_EXECUTOR).read_text(encoding="utf-8")
+        (self.root / ETCD_EXECUTOR).write_text(
+            text.replace("backup.EvaluateRestore(checks, e.cfg.Budget)", "backup.Verdict{}"),
+            encoding="utf-8",
+        )
+        self._assert_fails("VERIFY_ALL_EXECUTORS_GRADED")
+
+    def test_verify_executor_handwrites_pass_rejected(self) -> None:
+        text = (self.root / ETCD_EXECUTOR).read_text(encoding="utf-8")
+        (self.root / ETCD_EXECUTOR).write_text(
+            text.replace("Verdict: backup.EvaluateRestore(checks, e.cfg.Budget)", "Verdict: backup.Verdict{Passed: true}", 1),
+            encoding="utf-8",
+        )
+        self._assert_fails("VERIFY_EXECUTOR_HANDWRITES_PASS:pkg/core/backup/etcd/etcd.go")
+
+    def test_verify_semantic_check_passed_early_rejected(self) -> None:
+        text = (self.root / ETCD_EXECUTOR).read_text(encoding="utf-8")
+        idx = text.index("CheckTenantIdentity,")
+        tail = text[idx:].replace("Outcome: backup.OutcomeFailed", "Outcome: backup.OutcomePassed", 1)
+        (self.root / ETCD_EXECUTOR).write_text(text[:idx] + tail, encoding="utf-8")
+        self._assert_fails("VERIFY_SEMANTIC_CHECKS_STAY_FAILED")
+
+    def test_retention_ungoverned_refusal_removed_rejected(self) -> None:
+        self._edit("pkg/core/backup/retention.go", "point.RetainUntil.IsZero()", "false")
+        self._assert_fails("RETENTION_REJECTS_UNGOVERNED")
+
+    def test_retention_last_restore_protection_removed_rejected(self) -> None:
+        self._edit("pkg/core/backup/retention.go", "point.LastRestorePoint && !policy.AllowDeleteLastRestorePoint", "false")
+        self._assert_fails("RETENTION_PROTECTS_LAST_RESTORE_POINT")
+
+    def test_retention_delete_instead_of_report_rejected(self) -> None:
+        self._edit("pkg/core/backup/retention.go", "never a deletion", "which deletes the backup")
+        self._assert_fails("RETENTION_IS_REPORT_NOT_DELETE")
+
+    def test_retention_order_preservation_removed_rejected(self) -> None:
+        self._edit("pkg/core/backup/retention.go", "preserving input order", "in arbitrary order")
+        self._assert_fails("RETENTION_REPORT_PRESERVES_ORDER")
 
 
 if __name__ == "__main__":

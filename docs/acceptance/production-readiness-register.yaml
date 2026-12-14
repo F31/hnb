@@ -70,8 +70,8 @@ gates:
     status: blocked
     blockers:
       - "backup-restore runbook is blocked; only functional/lab restore drills exist"
-      - "contract landed; etcd/PG logical/PG physical/NATS JetStream/Harbor have stdlib-only executors but none is wired into the deployed worker, and the secrets/PVC executors do not exist yet"
-      - "no automated clean-target restore drill, and no live retention or encryption enforcement in production"
+      - "contract landed; etcd/PG logical/PG physical/NATS JetStream/Harbor/secrets have stdlib-only executors but none is wired into the deployed worker, and no PVC executor exists yet"
+      - "no automated clean-target restore drill; 3.8 check framework and 3.9 retention decisions are fail-closed but carry no real observations, and no live retention or encryption enforcement exists in production"
     checks:
       - kind: yaml_scalar
         path: docs/runbooks/backup-restore.md

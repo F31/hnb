@@ -137,8 +137,10 @@ never as "restore takes 33 seconds in production".
 - The etcd engine has an executor and an integrity check
   (`pkg/core/backup/etcd`, HARD-003 3.3), but it has never run against a real
   etcd cluster from this repository. Its restore reports the semantic checks
-  (tenant identity, secrets, audit continuity, RPO) as failed on purpose until
-  HARD-003 3.8 lands, so an etcd restore cannot grade successful yet.
+  (tenant identity, secrets, audit continuity, RPO) as failed on purpose: the
+  check framework (HARD-003 3.8) exists and is graded fail-closed, but the real
+  observations only a clean-target drill can produce are still absent (3.10),
+  so an etcd restore cannot grade successful yet.
 - The PostgreSQL planes have a logical executor (`pkg/core/backup/postgres`,
   HARD-003 3.4a): one artifact per plane, digest + `PGDMP` magic verified, and a
   real PostgreSQL 16 rehearsal that dumps all three planes, refuses tampered
@@ -184,6 +186,22 @@ never as "restore takes 33 seconds in production".
   `HNB_HARBOR_DRILL_OBJECTS` + scratch targets) skips by default, and the
   default object CLI snapshots a filesystem registry (no S3 adapter yet). Its
   restore reports the 3.8 semantic checks as failed on purpose.
+- The secrets engine (`pkg/core/backup/secrets`, HARD-003 3.7) drives the `age`
+  CLI: one artifact per secret by scope, and it never writes secret values
+  itself -- the plaintext is handed to `age`, removed before promotion, and only
+  the armored ciphertext is archived. The encryption key is a `scheme://`
+  reference passed on the command line; neither key nor value reaches the
+  sidecar, which rejects any inline credential on read. Verify recomputes the
+  digest and cross-checks the backup-id→secret binding. It has **never run
+  against a real age key/KMS**: the drill (`secrets_drill_test.go`,
+  `-tags secretsdrill`, `HNB_SECRETS_DRILL_RECIPIENT` +
+  `HNB_SECRETS_DRILL_IDENTITY`) skips by default. Its restore reports the 3.8
+  semantic checks as failed on purpose.
+- The check framework for restore verification (3.8) and retention decisions
+  (3.9) is implemented and fail-closed, but no engine carries real observations
+  for tenant identity, secrets resolvability, audit continuity or RPO. Those
+  require the clean-target restore drill (3.10), which has not been run; expiry
+  candidates are reported, never executed.
 - `docs/restore-runbook.md` used to claim an "hourly pg_dump cron job"; the
   code default is a 24h interval inside the worker, with no cron. The document
   now points here instead of asserting a schedule nobody configured.
