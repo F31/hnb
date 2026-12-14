@@ -104,6 +104,7 @@ gates:
       - "T-005 cross-tenant RLS negative control and T-011 append-only audit remain gaps"
       - "T-013 apiserver serves plain HTTP; cookie Secure depends on forgeable X-Forwarded-Proto"
       - "security-rollout runbook is blocked"
+      - "4.1 external IdP config + group/role mapping contract is gate-locked (functional reference only); no live OIDC/LDAP/SSO login, no group-mapping rollout, no mTLS/Kyverno/cosign production enforcement"
     checks:
       - kind: yaml_count
         path: docs/security/threat-model.yaml
@@ -117,6 +118,14 @@ gates:
         field: status
         observed: blocked
         certifiedWhen: certified
+      # 4.1 contract presence: the external IdP config reference must exist and
+      # stay a functional, non-production document. Presence check only -- it
+      # does not assert any live login or production authorization.
+      - kind: contains
+        path: deploy/rbac/external-idp-contract.yaml
+        text: "schemaVersion: hnb.external-idp-contract/v1"
+        observed: true
+        certifiedWhen: true
     evidence: []
 
   - id: HARD-005

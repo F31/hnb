@@ -62,6 +62,10 @@ jobs:
       # and deny the audit-trail/threat-checklist from claiming a fake approval.
       # Live rotation drills and external security audits remain separate.
       - run: python3 scripts/validate_security_hardening.py
+      # HARD-004 4.1: pin the external IdP config + group/role mapping contract
+      # (stdlib-only Go) to its functional config reference and operator doc.
+      # Not a live IdP login (4.2) and not confused with platform-as-issuer.
+      - run: python3 scripts/validate_external_identity.py
       - run: python3 scripts/validate_migration_rollback.py
       # HARD-003 3.1/3.2: pin the backup execution schema to the Go contract --
       # identical closed sets, no plaintext key column, no success without a

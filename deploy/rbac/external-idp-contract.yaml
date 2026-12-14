@@ -1,0 +1,72 @@
+# External identity provider configuration contract (HARD-004 / task 4.1).
+#
+# This is a CONTRACT + functional sample, NOT live configuration and NOT proof
+# that a real IdP was ever contacted. `status: reference` and
+# `productionAuthorized: false` are deliberate. The Go contract lives in
+# pkg/iam/external_identity.go; the live login/refresh flow is task 4.2.
+#
+# Scope note: this file is about the platform CONSUMING an external IdP.
+# deploy/rbac/oidc-config-reference.yaml is the opposite direction -- the
+# platform acting as an OIDC issuer for the Kubernetes API server. Both may
+# coexist; do not conflate them.
+schemaVersion: hnb.external-idp-contract/v1
+status: reference
+productionAuthorized: false
+environment:
+  level: functional
+  approvedForProduction: false
+
+# Closed set: oidc | ldap | sso (Dex/Keycloak SAML/OAuth bridge).
+supportedProviderKinds:
+  - oidc
+  - ldap
+  - sso
+
+# Every provider must satisfy these fail-closed rules (mirrors Validate).
+requirements:
+  clientSecret: scheme:// reference only, never inline credential
+  oidcIssuer: https required
+  requiredClaims: [subject, tenant, groups]
+  sessionTTLSeconds: must be positive
+  groupMappings: at least one; no wildcard group or wildcard tenant
+  idpUnavailable: new logins denied; existing sessions continue until TTL
+
+# Functional sample: Dex speaking OIDC. Values are illustrative, not live.
+providers:
+  - kind: oidc
+    name: dex-lab
+    issuerUrl: https://idp.example.com/realms/hnb
+    audience: hnb-platform
+    clientId: hnb-console
+    clientSecretRef: vault://hnb/idp/console-secret
+    claims:
+      subject: sub
+      tenant: tenant_id
+      groups: groups
+    sessionTTLSeconds: 3600
+    groupMappings:
+      - group: hnb-admins
+        roleId: admin
+        scope: global
+      - group: proj-team
+        roleId: project-admin
+        scope: project
+        scopeId: p1
+
+# roleId must be a role the RBAC engine knows (built-ins listed here).
+knownRoleIds:
+  - admin
+  - workspace-admin
+  - workspace-viewer
+  - cluster-admin
+  - cluster-viewer
+  - project-admin
+  - project-viewer
+
+# Valid scopes: global | workspace | cluster | project.
+# scopeId is required for non-global scopes and forbidden for global.
+validScopes:
+  - global
+  - workspace
+  - cluster
+  - project

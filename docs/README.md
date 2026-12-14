@@ -8,6 +8,7 @@
 - [Storage Provider conformance matrix](storage-provider-conformance-matrix.md)
 - [Artifact storage operations](artifact-storage-operations.md)
 - [Provider SDK migration and rollback](deployment/provider-sdk-migration.md): v1→v2 wire mapping, independent-process→SDK consolidation steps, rollback and the in-process-vs-live-conformance boundary.
+- [External identity contract](deployment/external-identity.md): OIDC/LDAP/SSO configuration and group→role mapping contract (task 4.1); fail-closed rules and the platform-as-IdP vs platform-consumes-IdP distinction.
 - [Restore runbook](restore-runbook.md)
 - [Governance](governance.md)
 - [产品闭环决策基线（1.4/1.5 批准输入）](deployment/decision-baseline.md)

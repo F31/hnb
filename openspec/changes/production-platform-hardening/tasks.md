@@ -103,7 +103,7 @@
 
 ## 4. Security and Supply Chain
 
-- [ ] 4.1 (HARD-004) Add OIDC/LDAP/SSO configuration and group/role mapping contract.
+- [x] 4.1 (HARD-004) Add OIDC/LDAP/SSO configuration and group/role mapping contract: `pkg/iam/external_identity.go` (stdlib-only) defines ProviderKind {oidc,ldap,sso}, ClaimSet (subject/tenant/groups), GroupRoleMapping→RBAC built-in roles/scopes, fail-closed `Validate` (inline secrets/non-https OIDC/missing claims/non-positive TTL/wildcard/duplicate/unknown-role/scope-mismatch all rejected), deterministic deny-by-default `Resolve`, and `NewLoginAllowed` (new logins denied when IdP unavailable). 11 named Go tests; functional config reference `deploy/rbac/external-idp-contract.yaml` + doc `docs/deployment/external-identity.md` (indexed). `validate_external_identity.py` (28 checks, 18 negative controls) locks closed-set parity with RBAC/Go, active guards and the non-production boundary; wired into CI. Explicitly the platform-consumes-IdP direction, distinct from `oidc-config-reference.yaml` (platform-as-issuer). Boundary: contract + functional reference only -- no live IdP handshake (4.2), no group-mapping rollout, `productionAuthorized=false`.
 - [ ] 4.2 (HARD-004) Add OIDC login/logout/refresh tests and tenant isolation tests.
 - [ ] 4.3 (HARD-004) Add mTLS/SPIFFE design and service identity migration plan.
 - [ ] 4.4 (HARD-004) Implement mTLS for control-plane internal calls with audit-only rollout.
