@@ -18,9 +18,20 @@ code:
         must gofmt/parse-check every rendered Go file, and the generated harness
         must assert failure envelopes are fail-closed.
 
+  5.5  `pkg/providerruntime/conformance.go` is the shared in-process v2
+        compatibility suite every SDK-built provider is measured against. The
+        generated harness must call it, an empty suite must never pass, retryable
+        must be derived from HTTP status, and execution anchors must round-trip.
+
+  5.6  `docs/deployment/provider-sdk-migration.md` documents the v1→v2 wire
+        mapping and the independent-process↔SDK migration/rollback steps. It must
+        stay indexed and must not present the in-process suite as a live
+        conformance certification.
+
 This gate is deliberately static: it binds those guarantees to stable source
 needles and rejects drift. It does NOT claim a live conformance run; that is a
-separate HARD-005 acceptance item and remains unproven here.
+separate HARD-005 acceptance item and remains unproven here. The compatibility
+suite it binds is an in-process contract check, not a production certification.
 
 Run:  python3 scripts/validate_provider_sdk.py [--root DIR] [--json]
 Exit: 0 when every invariant holds, 1 otherwise (fail-closed).
@@ -66,6 +77,15 @@ REASON = {
     "ISOLATION_ALLSTOP_DISTINCTION": "5.4",
     "ISOLATION_PROVIDER_WIRED": "5.4",
     "ISOLATION_NEGATIVE_TESTS": "5.4",
+    "CONFORMANCE_CHECKER_PRESENT": "5.5",
+    "CONFORMANCE_EMPTY_SUITE_FAILS": "5.5",
+    "CONFORMANCE_RETRYABLE_FROM_STATUS": "5.5",
+    "CONFORMANCE_ANCHORS_ECHOED": "5.5",
+    "CONFORMANCE_SCAFFOLD_WIRED": "5.5",
+    "CONFORMANCE_NEGATIVE_TESTS": "5.5",
+    "MIGRATION_DOC_PRESENT": "5.6",
+    "MIGRATION_WIRE_MAPPING": "5.6",
+    "MIGRATION_ROLLBACK_BOUNDARY": "5.6",
 }
 
 CONTRACT = "pkg/providerruntime/contract.go"
@@ -74,6 +94,10 @@ RUNTIME = "pkg/providerruntime/runtime.go"
 HEALTH = "pkg/providerruntime/health.go"
 ISOLATION = "pkg/providerruntime/isolation.go"
 ISOLATION_TEST = "pkg/providerruntime/isolation_test.go"
+CONFORMANCE = "pkg/providerruntime/conformance.go"
+CONFORMANCE_TEST = "pkg/providerruntime/conformance_test.go"
+MIGRATION_DOC = "docs/deployment/provider-sdk-migration.md"
+DOCS_INDEX = "docs/README.md"
 # Representatives of the two provider roles that the SDK migration (5.3)
 # actually covers: a read-only query path and a write/lifecycle path. The
 # check binds to real SDK bootstrap usage, not to a claimed classification.
@@ -122,9 +146,10 @@ def scan_sources(root: Path) -> tuple[dict, list[str]]:
 
     # The gate must fail closed if any source it binds to is missing.
     required = [CONTRACT, AUTH, RUNTIME, HEALTH, ISOLATION, ISOLATION_TEST,
+                CONFORMANCE, CONFORMANCE_TEST, MIGRATION_DOC,
                 READ_PROVIDER, WRITE_PROVIDER, MULTI_ROLE_PROVIDER, MULTI_ROLE_TEST,
                 SCAFFOLD_GO, SCAFFOLD_TEST, SCAFFOLD_MAIN, SCAFFOLD_MOD,
-                "go.work", ".dockerignore"]
+                "go.work", ".dockerignore", DOCS_INDEX]
     present = all((root / rel).is_file() for rel in required)
 
     contract = read(root, CONTRACT) if (root / CONTRACT).is_file() else ""
@@ -133,6 +158,10 @@ def scan_sources(root: Path) -> tuple[dict, list[str]]:
     health = read(root, HEALTH) if (root / HEALTH).is_file() else ""
     isolation = read(root, ISOLATION) if (root / ISOLATION).is_file() else ""
     isolation_test = read(root, ISOLATION_TEST) if (root / ISOLATION_TEST).is_file() else ""
+    conformance = read(root, CONFORMANCE) if (root / CONFORMANCE).is_file() else ""
+    conformance_test = read(root, CONFORMANCE_TEST) if (root / CONFORMANCE_TEST).is_file() else ""
+    migration_doc = read(root, MIGRATION_DOC) if (root / MIGRATION_DOC).is_file() else ""
+    docs_index = read(root, DOCS_INDEX) if (root / DOCS_INDEX).is_file() else ""
     read_provider = read(root, READ_PROVIDER) if (root / READ_PROVIDER).is_file() else ""
     write_provider = read(root, WRITE_PROVIDER) if (root / WRITE_PROVIDER).is_file() else ""
     multi = read(root, MULTI_ROLE_PROVIDER) if (root / MULTI_ROLE_PROVIDER).is_file() else ""
@@ -280,6 +309,61 @@ def scan_sources(root: Path) -> tuple[dict, list[str]]:
                                    "TestRunRolesIsolatedDisabledRoleNeverRuns",
                                    "TestRunRolesAllStopVsIsolated")),
           "isolation negative controls (peer survival, disabled, all-stop contrast) present")
+
+    # ---- 5.5: SDK conformance compatibility suite ----------------------
+    # The checker is in-process (httptest + captured envelopes); it must never
+    # dial a live provider, and an empty suite must never report a pass.
+    check("CONFORMANCE_CHECKER_PRESENT",
+          has_all(conformance, ("func RunCompatibilitySuite(",
+                                "func CheckSuccessEnvelope(",
+                                "func CheckFailureEnvelope(",
+                                "func CheckHealthRoutes(",
+                                "func CheckManifestActions(",
+                                "type ConformanceReport struct")),
+          "shared v2 compatibility suite exposes success/failure/health/manifest checks")
+    check("CONFORMANCE_EMPTY_SUITE_FAILS",
+          "if len(r.Cases) == 0" in conformance
+          and "return false" in conformance
+          and "empty or nil suite is never a pass" in conformance,
+          "empty suite is fail-closed, never a vacuous pass")
+    check("CONFORMANCE_RETRYABLE_FROM_STATUS",
+          "wantRetryable := httpStatus >= http.StatusInternalServerError" in conformance
+          and "*env.Retryable != wantRetryable" in conformance,
+          "failure retryable is derived from HTTP status, not hard-coded")
+    check("CONFORMANCE_ANCHORS_ECHOED",
+          has_all(conformance, ("func checkAnchors(", "env.ExecutionAttemptID != want.ExecutionAttemptID",
+                                "env.IdempotencyKey != want.IdempotencyKey",
+                                "env.FencingGeneration != want.FencingGeneration")),
+          "success/failure checks require execution anchors to round-trip")
+    check("CONFORMANCE_SCAFFOLD_WIRED",
+          has_all(s_gate, ("TestGeneratedProviderSDKCompatibility",
+                           "providerruntime.RunCompatibilitySuite",
+                           "providerruntime.CheckSuccessEnvelope",
+                           "providerruntime.CheckFailureEnvelope",
+                           "providerruntime.CheckHealthRoutes"))
+          and "func TestGeneratedHarnessRunsSharedCompatibilitySuite" in s_test,
+          "generated provider harness runs the shared compatibility suite")
+    check("CONFORMANCE_NEGATIVE_TESTS",
+          has_all(conformance_test, ("TestEmptySuiteNeverPasses",
+                                     "TestFailureEnvelopeDerivesRetryableFromStatus",
+                                     "TestSuccessEnvelopeRejectsDrift",
+                                     "TestHealthRoutesRejectMissingRoute")),
+          "conformance checker negative controls (empty/anchor/retryable/health) present")
+
+    # ---- 5.6: migration + rollback documentation -----------------------
+    check("MIGRATION_DOC_PRESENT",
+          present and "deployment/provider-sdk-migration.md" in docs_index
+          and "Status: **procedure**, not evidence" in migration_doc,
+          "migration doc exists, is indexed, and disclaims being evidence")
+    check("MIGRATION_WIRE_MAPPING",
+          has_all(migration_doc, ("executionAttemptId", "fencingGeneration",
+                                  "X-Fencing-Token", "WriteExecuteFailure",
+                                  "status: succeeded")),
+          "doc maps v1 wire fields/header to the v2 envelope")
+    check("MIGRATION_ROLLBACK_BOUNDARY",
+          has_all(migration_doc, ("Rollback procedure", "Re-run conformance registration",
+                                  "in-process", "never dials a live provider")),
+          "doc carries rollback steps and the in-process-vs-live boundary")
 
     return results, failures
 

@@ -70,6 +70,29 @@ func TestGeneratedHarnessIsFailClosed(t *testing.T) {
 	}
 }
 
+func TestGeneratedHarnessRunsSharedCompatibilitySuite(t *testing.T) {
+	files, err := Generate(Config{ProviderName: "acme", ModulePath: "example.com/acme/provider", Roles: []string{"gateway"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness := string(files["provider_test.go"])
+	for _, needle := range []string{
+		"TestGeneratedProviderSDKCompatibility",
+		"providerruntime.RunCompatibilitySuite",
+		"providerruntime.CheckSuccessEnvelope",
+		"providerruntime.CheckFailureEnvelope",
+		"providerruntime.CheckHealthRoutes",
+		"report.Passed()",
+	} {
+		if !strings.Contains(harness, needle) {
+			t.Fatalf("generated harness missing shared conformance needle %q", needle)
+		}
+	}
+	if !strings.Contains(harness, "not a live conformance registration") {
+		t.Fatal("generated harness does not disclose the in-process boundary")
+	}
+}
+
 func TestGeneratedMainUsesSDKSupervision(t *testing.T) {
 	files, err := Generate(Config{ProviderName: "acme", ModulePath: "example.com/acme/provider", Roles: []string{"network", "gateway", "storage"}})
 	if err != nil {

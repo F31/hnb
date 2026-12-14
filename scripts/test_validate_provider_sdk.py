@@ -24,6 +24,10 @@ FILES = [
     "pkg/providerruntime/health.go",
     "pkg/providerruntime/isolation.go",
     "pkg/providerruntime/isolation_test.go",
+    "pkg/providerruntime/conformance.go",
+    "pkg/providerruntime/conformance_test.go",
+    "docs/deployment/provider-sdk-migration.md",
+    "docs/README.md",
     "cmd/kubernetes-provider/main.go",
     "cmd/runtime-target-lifecycle-provider/main.go",
     "cmd/hnb-core-provider/main.go",
@@ -42,6 +46,10 @@ RUNTIME = "pkg/providerruntime/runtime.go"
 HEALTH = "pkg/providerruntime/health.go"
 ISOLATION = "pkg/providerruntime/isolation.go"
 ISOLATION_TEST = "pkg/providerruntime/isolation_test.go"
+CONFORMANCE = "pkg/providerruntime/conformance.go"
+CONFORMANCE_TEST = "pkg/providerruntime/conformance_test.go"
+MIGRATION_DOC = "docs/deployment/provider-sdk-migration.md"
+DOCS_INDEX = "docs/README.md"
 READ_PROVIDER = "cmd/kubernetes-provider/main.go"
 WRITE_PROVIDER = "cmd/runtime-target-lifecycle-provider/main.go"
 MULTI = "cmd/hnb-core-provider/main.go"
@@ -90,11 +98,11 @@ class ProviderSDKTests(unittest.TestCase):
     def test_pristine_tree_is_coherent(self) -> None:
         report = validate(self.root)
         self.assertTrue(report["coherent"], report["failures"])
-        self.assertEqual(report["checkCount"], 31)
+        self.assertEqual(report["checkCount"], 40)
 
     def test_report_exposes_all_checks(self) -> None:
         report = validate(self.root)
-        self.assertEqual(len(report["checks"]), 31)
+        self.assertEqual(len(report["checks"]), 40)
 
     # ---- 5.1 negative controls ----
     def test_envelope_field_removed_rejected(self) -> None:
@@ -221,6 +229,51 @@ class ProviderSDKTests(unittest.TestCase):
         self._edit(ISOLATION_TEST, "func TestRunRolesIsolatedFailureDoesNotStopPeer(",
                    "func TestPeerSurvival(")
         self._assert_fails("ISOLATION_NEGATIVE_TESTS")
+
+    # ---- 5.5 negative controls ----
+    def test_conformance_checker_removed_rejected(self) -> None:
+        self._edit(CONFORMANCE, "func RunCompatibilitySuite(", "func collectSuite(")
+        self._assert_fails("CONFORMANCE_CHECKER_PRESENT")
+
+    def test_empty_suite_pass_reintroduced_rejected(self) -> None:
+        self._edit(CONFORMANCE, "if len(r.Cases) == 0 {", "if false {")
+        self._assert_fails("CONFORMANCE_EMPTY_SUITE_FAILS")
+
+    def test_retryable_hardcoded_in_checker_rejected(self) -> None:
+        self._edit(CONFORMANCE,
+                   "wantRetryable := httpStatus >= http.StatusInternalServerError",
+                   "wantRetryable := true")
+        self._assert_fails("CONFORMANCE_RETRYABLE_FROM_STATUS")
+
+    def test_anchor_echo_requirement_removed_rejected(self) -> None:
+        self._edit(CONFORMANCE, "env.FencingGeneration != want.FencingGeneration",
+                   "false")
+        self._assert_fails("CONFORMANCE_ANCHORS_ECHOED")
+
+    def test_scaffold_conformance_wiring_removed_rejected(self) -> None:
+        self._edit(GENERATOR, "providerruntime.RunCompatibilitySuite",
+                   "providerruntime.collectSuite")
+        self._assert_fails("CONFORMANCE_SCAFFOLD_WIRED")
+
+    def test_conformance_negative_tests_removed_rejected(self) -> None:
+        self._edit(CONFORMANCE_TEST, "func TestEmptySuiteNeverPasses(",
+                   "func TestEmptySuite(")
+        self._assert_fails("CONFORMANCE_NEGATIVE_TESTS")
+
+    # ---- 5.6 negative controls ----
+    def test_migration_doc_index_removed_rejected(self) -> None:
+        self._edit(DOCS_INDEX, "deployment/provider-sdk-migration.md",
+                   "deployment/removed-migration.md")
+        self._assert_fails("MIGRATION_DOC_PRESENT")
+
+    def test_migration_wire_mapping_removed_rejected(self) -> None:
+        self._edit_all(MIGRATION_DOC, "X-Fencing-Token", "X-Fence-Token")
+        self._assert_fails("MIGRATION_WIRE_MAPPING")
+
+    def test_migration_rollback_boundary_removed_rejected(self) -> None:
+        self._edit(MIGRATION_DOC, "never dials a live provider",
+                   "also dials a live provider")
+        self._assert_fails("MIGRATION_ROLLBACK_BOUNDARY")
 
 
 if __name__ == "__main__":

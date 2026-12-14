@@ -139,8 +139,43 @@
 - [x] 5.2 (HARD-005) Add SDK scaffold command and generated provider test harness. (cmd/provider-scaffold, stdlib-only; renders gofmt-checked skeleton + generated conformance harness; real conformance run remains open.)
 - [x] 5.3 (HARD-005) Migrate one read-only provider and one write provider to the SDK. (Migration landed in earlier SDK-refactor commits; now pinned by validate_provider_sdk.py: read/write providers bootstrap auth/tracing through the SDK + multi-role provider uses SDK supervision. No live conformance run claimed.)
 - [x] 5.4 (HARD-005) Add multi-role binary mode for network/gateway/storage roles with role isolation tests. (New RunRolesIsolated: a failed/disabled role no longer cancels peers, each outcome carries a distinct provider identity with immediate audit callback; hnb-core-provider wired with buildRoleSpecs + negative controls. Real multi-role conformance run remains open.)
-- [ ] 5.5 (HARD-005) Add provider conformance compatibility tests for SDK-built providers.
-- [ ] 5.6 (HARD-005) Document migration and rollback from independent provider processes.
+- [x] 5.5 (HARD-005) Add provider conformance compatibility tests for SDK-built providers.
+  - Added `pkg/providerruntime/conformance.go` — a shared, in-process v2 contract
+    suite every SDK-built provider is measured against: success/failure envelope
+    checks, execution anchors echoed unchanged, retryable derived from HTTP
+    status (5xx true / 4xx false, never hard-coded), three health routes and a
+    manifest-actions check. `ConformanceReport.Passed()` is fail-closed: an empty
+    or nil suite never passes. The gate binds an in-process boundary — the
+    checker never dials a live provider.
+  - `cmd/provider-scaffold` generated `provider_test.go` now calls
+    `RunCompatibilitySuite` directly, so a generated provider runs the same suite
+    as a hand-migrated one; `TestGeneratedHarnessRunsSharedCompatibilitySuite`
+    binds the wiring. End-to-end verified: scaffold CLI rendered a provider and
+    `go test ./...` passed in a temporary workspace; a real negative control
+    (corrupting the generated `writeOK` schemaVersion) turned BOTH harness tests
+    red, then green on restore.
+  - Go negative controls in `conformance_test.go`: empty suite, anchor drift,
+    wrong schemaVersion, success carrying retryable, 4xx-as-retryable, 5xx
+    without retryable, missing errorCode, missing health route, empty/non-array
+    manifest. `scripts/validate_provider_sdk.py` grew from 31 to 37 checks with
+    6 new negative-control unit tests (40 total with 5.6).
+  - Boundary: this is an in-process contract compatibility check, NOT a live
+    conformance registration, provider registration renewal, or HARD-005
+    acceptance. No real provider was registered or drilled.
+- [x] 5.6 (HARD-005) Document migration and rollback from independent provider processes.
+  - Added `docs/deployment/provider-sdk-migration.md` (status: procedure, not
+    evidence): what the SDK owns after migration, the v1→v2 wire mapping
+    (snake_case/`X-Fencing-Token`/`/version` → camelCase envelope + health
+    routes), a 9-step migration procedure (freeze wire contract → dual-run →
+    cutover → separate live conformance), and an explicit SDK→independent-process
+    rollback procedure. States plainly that the in-process suite is necessary
+    but not sufficient and is not a conformance registration. Indexed from
+    `docs/README.md`.
+  - `scripts/validate_provider_sdk.py` now has 40 checks; three more
+    negative-control unit tests break the index, a wire-mapping needle and the
+    in-process boundary and confirm the gate fails.
+  - Boundary: a procedure document, not execution. No provider was actually
+    migrated or rolled back; the dual-run and live-conformance steps remain open.
 
 ## 6. Declarative Control, GitOps, and Policy
 

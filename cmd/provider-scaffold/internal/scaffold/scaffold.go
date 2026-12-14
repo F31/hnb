@@ -260,6 +260,41 @@ func assertFailureEnvelope(t *testing.T, rec *httptest.ResponseRecorder, wantSta
 		t.Fatalf("failure envelope error/retryable invalid: %+v", env)
 	}
 }
+
+// TestGeneratedProviderSDKCompatibility runs this provider through the shared
+// v2 compatibility suite that every SDK-built provider is measured against.
+// It is an in-process contract check, not a live conformance registration.
+func TestGeneratedProviderSDKCompatibility(t *testing.T) {
+	a := providerruntime.Anchors{
+		ExecutionAttemptID: "attempt-1",
+		IdempotencyKey:     "idem-1",
+		FencingGeneration:  "7",
+		ProviderVersion:    "test",
+	}
+	base := providerruntime.ExecuteResponse{
+		ExecutionAttemptID: a.ExecutionAttemptID,
+		IdempotencyKey:     a.IdempotencyKey,
+		FencingGeneration:  a.FencingGeneration,
+		ProviderVersion:    a.ProviderVersion,
+	}
+
+	ok := httptest.NewRecorder()
+	writeOK(ok, base, map[string]string{"result": "ok"})
+	clientErr := httptest.NewRecorder()
+	writeFail(clientErr, base, http.StatusBadRequest, "invalid", "INVALID_INPUT")
+	serverErr := httptest.NewRecorder()
+	writeFail(serverErr, base, http.StatusBadGateway, "upstream", "PROVIDER_ERROR")
+
+	report := providerruntime.RunCompatibilitySuite("{{.ProviderName}}",
+		providerruntime.CheckSuccessEnvelope(ok.Body.Bytes(), a),
+		providerruntime.CheckFailureEnvelope(clientErr.Body.Bytes(), http.StatusBadRequest, a),
+		providerruntime.CheckFailureEnvelope(serverErr.Body.Bytes(), http.StatusBadGateway, a),
+		providerruntime.CheckHealthRoutes(newHandler()),
+	)
+	if !report.Passed() {
+		t.Fatalf("SDK compatibility suite failed: %v", report.FailedCases())
+	}
+}
 `
 
 const readmeTmpl = `# {{.ProviderName}} provider
