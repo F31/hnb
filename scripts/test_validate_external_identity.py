@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Negative-control tests for validate_external_identity.py (HARD-004 / 4.1).
+"""Negative-control tests for validate_external_identity.py (HARD-004 / 4.1+4.2).
 
 Every test copies the relevant files into a temp root, mutates ONE thing, and
 asserts the gate fails the corresponding check. Positive test proves a coherent
@@ -21,6 +21,8 @@ SOURCE = Path(__file__).resolve().parent.parent
 FILES = [
     "pkg/iam/external_identity.go",
     "pkg/iam/external_identity_test.go",
+    "pkg/iam/external_session.go",
+    "pkg/iam/external_session_test.go",
     "deploy/rbac/external-idp-contract.yaml",
     "deploy/rbac/oidc-config-reference.yaml",
     "docs/deployment/external-identity.md",
@@ -29,6 +31,8 @@ FILES = [
 
 CONTRACT = "pkg/iam/external_identity.go"
 CONTRACT_TEST = "pkg/iam/external_identity_test.go"
+SESSION = "pkg/iam/external_session.go"
+SESSION_TEST = "pkg/iam/external_session_test.go"
 CONFIG = "deploy/rbac/external-idp-contract.yaml"
 DOC = "docs/deployment/external-identity.md"
 
@@ -60,7 +64,7 @@ class ExternalIdentityGateTests(unittest.TestCase):
     def test_coherent_tree_passes(self) -> None:
         result = evaluate(self.root)
         self.assertTrue(result["coherent"], f"coherent tree failed: {result['failures']}")
-        self.assertEqual(result["checkCount"], 28)
+        self.assertEqual(result["checkCount"], 41)
 
     # ---- closed sets ------------------------------------------------------
     def test_kind_removed_rejected(self) -> None:
@@ -134,13 +138,79 @@ class ExternalIdentityGateTests(unittest.TestCase):
         self._assert_fails("DOC_EXISTS")
 
     def test_doc_boundary_removed_rejected(self) -> None:
-        self._edit(DOC, "not a live IdP integration", "a live IdP integration")
+        # The needle survives in multiple places; replace all so no copy remains.
+        self._edit(DOC, "productionAuthorized=false", "productionAuthorized=true", count=99)
         self._assert_fails("DOC_BOUNDARY")
 
     def test_doc_index_removed_rejected(self) -> None:
         self._edit("docs/README.md", "- [External identity contract](deployment/external-identity.md)",
                    "- [Removed]")
         self._assert_fails("DOC_INDEXED")
+
+    # ---- 4.2: session lifecycle decision contract ------------------------
+    def test_session_external_dependency_rejected(self) -> None:
+        self._edit(SESSION, '\t"strings"\n\t"time"\n)', '\t"strings"\n\t"time"\n\t"github.com/x/y"\n)')
+        self._assert_fails("SESSION_STDLIB_ONLY")
+
+    def test_session_state_added_rejected(self) -> None:
+        self._edit(SESSION, 'SessionExpired    SessionState = "expired"',
+                   'SessionExpired    SessionState = "zombie"')
+        self._assert_fails("SESSION_STATES_CLOSED_SET")
+
+    def test_session_absolute_lifetime_removed_rejected(self) -> None:
+        self._edit(SESSION, "if newExpiry.After(ceiling) {", "if false {")
+        self._assert_fails("SESSION_ABSOLUTE_LIFETIME")
+
+    def test_session_login_outage_guard_removed_rejected(self) -> None:
+        self._edit(SESSION, "if !NewLoginAllowed(cfg, idpAvailable, idpReachable) {", "if false {")
+        self._assert_fails("SESSION_LOGIN_FAIL_CLOSED")
+
+    def test_session_login_issuer_guard_removed_rejected(self) -> None:
+        # Issuer guard exists in both login and refresh; remove all copies.
+        self._edit(SESSION, "if claims.Issuer != cfg.IssuerURL {", "if false {", count=99)
+        self._assert_fails("SESSION_LOGIN_FAIL_CLOSED")
+
+    def test_session_refresh_binding_guard_removed_rejected(self) -> None:
+        self._edit(SESSION, "if claims.Subject != session.Subject || claims.Tenant != session.TenantID {",
+                   "if false {")
+        self._assert_fails("SESSION_REFRESH_BINDING_IMMUTABLE")
+
+    def test_session_refresh_terminal_guard_removed_rejected(self) -> None:
+        # Terminal guard exists in refresh/logout/resume (one has a trailing
+        # || clause); drop the whole condition prefix from every copy.
+        path = self.root / SESSION
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("if session.State == SessionRevoked || session.State == SessionExpired", text)
+        text = text.replace("if session.State == SessionRevoked || session.State == SessionExpired",
+                            "if false /* terminal */")
+        path.write_text(text, encoding="utf-8")
+        self._assert_fails("SESSION_REFRESH_BINDING_IMMUTABLE")
+
+    def test_session_complete_recheck_removed_rejected(self) -> None:
+        self._edit(SESSION, "!equalRoleBindings(original.Bindings, refreshed.Bindings)",
+                   "true")
+        self._assert_fails("SESSION_COMPLETE_RECHECK")
+
+    def test_session_tenant_isolation_guard_removed_rejected(self) -> None:
+        self._edit(SESSION, "if actorTenant != session.TenantID {", "if false {")
+        self._assert_fails("SESSION_TENANT_ISOLATION")
+
+    def test_session_named_test_removed_rejected(self) -> None:
+        self._edit(SESSION_TEST, "func TestEvaluateRefreshRejectsBindingDrift(",
+                   "func TestRefreshDrift(")
+        self._assert_fails("SESSION_TESTS_BOUND")
+
+    def test_config_session_lifetime_drift_rejected(self) -> None:
+        self._edit(CONFIG, "maxLifetimeSeconds: 43200", "maxLifetimeSeconds: 86400")
+        self._assert_fails("CONFIG_SESSION_LIFECYCLE_PARITY")
+
+    def test_config_session_offline_refresh_flip_rejected(self) -> None:
+        self._edit(CONFIG, "offlineRefreshAllowed: false", "offlineRefreshAllowed: true")
+        self._assert_fails("CONFIG_SESSION_LIFECYCLE_PARITY")
+
+    def test_doc_session_lifecycle_removed_rejected(self) -> None:
+        self._edit(DOC, "MaxExternalSessionLifetime", "UnboundedWindow")
+        self._assert_fails("DOC_SESSION_LIFECYCLE")
 
 
 if __name__ == "__main__":

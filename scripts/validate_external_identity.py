@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Fail-closed binding of the HARD-004 external-identity contract (task 4.1).
+"""Fail-closed binding of the HARD-004 external-identity contract (4.1 + 4.2).
 
 Task 4.1 adds a configuration + group/role mapping contract for the platform
-CONSUMING an external IdP (OIDC/LDAP/SSO, Dex/Keycloak compatible). The Go
-contract (pkg/iam/external_identity.go) is stdlib-only and never talks to a
-network; this gate pins it to the functional config reference and the operator
-doc so none of them can drift into an optimistic or false-production claim.
+CONSUMING an external IdP (OIDC/LDAP/SSO, Dex/Keycloak compatible). Task 4.2
+adds a session lifecycle DECISION contract (login/refresh/logout + tenant
+isolation). Both Go contracts (external_identity.go, external_session.go) are
+stdlib-only and never talk to a network; this gate pins them to the functional
+config reference and the operator doc so none can drift into an optimistic or
+false-production claim.
 
 This is a TEST-LAYER consistency gate (Python); the runtime stays pure Go. It
-does NOT contact an IdP, verify a token, or claim a live login (that is 4.2).
-It also does not confuse this direction with deploy/rbac/oidc-config-reference,
+does NOT contact an IdP, verify a token, or claim a live login/handshake. It
+also does not confuse this direction with deploy/rbac/oidc-config-reference,
 where the platform is the issuer for the Kubernetes API server.
 
 Run: python3 scripts/validate_external_identity.py [--root DIR] [--json]
@@ -29,6 +31,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 CONTRACT = "pkg/iam/external_identity.go"
 CONTRACT_TEST = "pkg/iam/external_identity_test.go"
+SESSION = "pkg/iam/external_session.go"
+SESSION_TEST = "pkg/iam/external_session_test.go"
 CONFIG = "deploy/rbac/external-idp-contract.yaml"
 DOC = "docs/deployment/external-identity.md"
 DOC_INDEX = "docs/README.md"
@@ -70,6 +74,8 @@ def evaluate(root: Path) -> dict[str, Any]:
 
     src = read(root, CONTRACT)
     test = read(root, CONTRACT_TEST)
+    session_src = read(root, SESSION)
+    session_test = read(root, SESSION_TEST)
 
     # ---- closed sets ------------------------------------------------------
     m = re.search(r"const\s*\(\s*(.*?)\n\)", src, re.S)
@@ -210,6 +216,116 @@ def evaluate(root: Path) -> dict[str, Any]:
     check("ISSUER_DIRECTION_PRESERVED",
           "kube-apiserver" in read(root, PLATFORM_AS_ISSUER),
           "the pre-existing platform-as-issuer reference is intact")
+
+    # ---- 4.2: session lifecycle decision contract ------------------------
+    session_imports = set(GO_IMPORT_RE.findall(session_src))
+    session_stdlib = {"errors", "fmt", "strings", "time"}
+    session_external = [i for i in session_imports if i not in session_stdlib and "." in i.split("/")[0]]
+    check("SESSION_STDLIB_ONLY", not session_external,
+          f"session contract imports only stdlib (external: {session_external})"
+          if session_external else "session contract has no external dependency")
+    check("SESSION_NO_NETWORK",
+          not any(x in session_src for x in ("net/http", "http.Get", "http.Post", "jwt.", "IssueToken")),
+          "session contract performs no network call and issues no token")
+    check("SESSION_STATES_CLOSED_SET",
+          all(x in session_src for x in (
+              'SessionActive     SessionState = "active"',
+              'SessionRefreshing SessionState = "refreshing"',
+              'SessionRevoked    SessionState = "revoked"',
+              'SessionExpired    SessionState = "expired"',
+              "func isSessionState("))
+          and 'SessionState("bogus")' in session_test,
+          "session states form a closed set with an unknown-state negative test")
+    check("SESSION_ABSOLUTE_LIFETIME",
+          "MaxExternalSessionLifetime = 12 * time.Hour" in session_src
+          and "ceiling := session.AuthTime.Add(MaxExternalSessionLifetime)" in session_src
+          and "if newExpiry.After(ceiling)" in session_src,
+          "refresh sliding expiry is capped by an absolute lifetime ceiling")
+    # Bind decisions to their ACTIVE guards, not mere symbol presence.
+    check("SESSION_LOGIN_FAIL_CLOSED",
+          all(x in session_src for x in (
+              "if !NewLoginAllowed(cfg, idpAvailable, idpReachable)",
+              "if err := cfg.Validate(knownRoles); err != nil",
+              'claims.Tenant == "*"',
+              "if claims.Issuer != cfg.IssuerURL",
+              "if len(bindings) == 0",
+              "if !now.Before(expires)")),
+          "login denies outage/invalid-config/wildcard-tenant/issuer-mismatch/no-binding/stale claim")
+    check("SESSION_REFRESH_BINDING_IMMUTABLE",
+          all(x in session_src for x in (
+              "if claims.Subject != session.Subject || claims.Tenant != session.TenantID",
+              "if claims.Issuer != cfg.IssuerURL",
+              "if !isSessionState(session.State)",
+              "if session.State == SessionRevoked || session.State == SessionExpired",
+              "if !now.Before(session.ExpiresAt)")),
+          "refresh requires a fresh matching assertion and refuses terminal/expired sessions")
+    check("SESSION_COMPLETE_RECHECK",
+          all(x in session_src for x in (
+              "func CompleteRefresh(original, refreshed ExternalSession)",
+              "if original.Subject != refreshed.Subject || original.TenantID != refreshed.TenantID",
+              "!equalRoleBindings(original.Bindings, refreshed.Bindings)")),
+          "CompleteRefresh re-checks the immutable binding against the pre-refresh session")
+    check("SESSION_LOGOUT_TERMINAL",
+          "revoked := session" in session_src
+          and "revoked.State = SessionRevoked" in session_src
+          and "if session.State == SessionRevoked || session.State == SessionExpired" in session_src,
+          "logout revokes and is terminal/idempotent")
+    check("SESSION_TENANT_ISOLATION",
+          all(x in session_src for x in (
+              "func EnforceTenantIsolation(",
+              'session.TenantID == "*" ||',
+              'actorTenant == "*"',
+              "if actorTenant != session.TenantID",
+              "if strings.TrimSpace(actorSubject) == \"\" || actorSubject != session.Subject")),
+          "cross-tenant/wildcard/subject-drift access is denied")
+    check("SESSION_NO_OFFLINE_REFRESH",
+          "fresh.ObservedAt = time.Time{}" in session_test
+          and "ErrSessionClaim" in session_test,
+          "a refresh during IdP outage with no fresh assertion fails closed")
+
+    session_named = [
+        "TestEvaluateLoginEstablishesBoundSession",
+        "TestEvaluateLoginFailsClosedOnIdPOutage",
+        "TestEvaluateLoginRejectsMissingAndWildcardClaims",
+        "TestEvaluateLoginRejectsIssuerMismatch",
+        "TestEvaluateLoginRejectsUnmappedGroups",
+        "TestEvaluateRefreshExtendsWithinAbsoluteLifetime",
+        "TestEvaluateRefreshRejectsTerminalAndUnknown",
+        "TestEvaluateRefreshRejectsBindingDrift",
+        "TestEvaluateRefreshRejectsIssuerMismatch",
+        "TestEvaluateRefreshRejectsPastExpiry",
+        "TestCompleteRefreshRejectsNonRefreshingAndTamperedBinding",
+        "TestEvaluateLogoutIsTerminalAndIdempotent",
+        "TestCanResumeHonorsTTLAndTerminalStates",
+        "TestEnforceTenantIsolation",
+        "TestEnforceTenantIsolationRejectsNonActiveSession",
+        "TestEvaluateRefreshRequiresFreshAssertionDuringOutage",
+    ]
+    missing_session = [t for t in session_named if f"func {t}(" not in session_test]
+    check("SESSION_TESTS_BOUND", not missing_session,
+          f"{len(session_named) - len(missing_session)}/{len(session_named)} session tests present"
+          if not missing_session else "missing: " + ",".join(missing_session))
+
+    # ---- 4.2: config lifecycle section + doc boundary --------------------
+    lifecycle = cfg.get("sessionLifecycle") or {}
+    lifecycle_ok = (
+        lifecycle.get("status") == "reference"
+        and lifecycle.get("states") == ["active", "refreshing", "revoked", "expired"]
+        and lifecycle.get("terminalStates") == ["revoked", "expired"]
+        and lifecycle.get("maxLifetimeSeconds") == 43200
+        and lifecycle.get("refreshRequiresFreshAssertion") is True
+        and lifecycle.get("offlineRefreshAllowed") is False
+        and lifecycle.get("logoutTerminalAndIdempotent") is True
+        and lifecycle.get("tenantIsolationEnforced") is True
+        and lifecycle.get("contractTests") == SESSION_TEST
+    )
+    check("CONFIG_SESSION_LIFECYCLE_PARITY", lifecycle_ok,
+          "config sessionLifecycle mirrors the Go decision contract (non-production)")
+    check("DOC_SESSION_LIFECYCLE",
+          all(x in doc for x in ("SessionState", "EvaluateLogin", "EvaluateRefresh",
+                                 "EvaluateLogout", "EnforceTenantIsolation",
+                                 "MaxExternalSessionLifetime", "no live authorization-code")),
+          "operator doc describes the 4.2 decision contract and its live-handshake boundary")
 
     failed = [c for c in checks if c["status"] == "fail"]
     return {

@@ -1,9 +1,11 @@
 # External identity (OIDC/LDAP/SSO) configuration contract
 
-Status: **contract + functional reference, not a live IdP integration**.
+Status: **decision contract + functional reference, not a live IdP integration**.
 `productionAuthorized=false`. This closes HARD-004 task 4.1 (configuration and
-group/role mapping contract). The live login/logout/refresh handshake and tenant
-isolation tests are task 4.2 and are **not** claimed here.
+group/role mapping contract) and task 4.2 (login/logout/refresh + tenant
+isolation decision contract and tests). The **live** IdP handshake -- the
+authorization-code exchange, JWKS discovery and end-session call -- is not
+performed here and remains the honest boundary of both tasks.
 
 ## Two different OIDC directions
 
@@ -48,13 +50,42 @@ change the authorization decision.
 ## Failure mode (design.md)
 
 When the IdP is unavailable or unreachable, already-established sessions
-continue until their TTL, but **new logins are denied**. The session-layer TTL
-continuation is out of scope for this contract; `NewLoginAllowed` only governs
-new logins.
+continue until their TTL, but **new logins are denied**. `NewLoginAllowed`
+governs new logins; the session-layer decisions below govern the rest.
+
+## Session lifecycle decision contract (task 4.2)
+
+`pkg/iam/external_session.go` (stdlib-only, no network) turns the 4.1 contract
+into a fail-closed state machine. `pkg/iam/external_session_test.go` exercises
+every decision with positive and negative controls. These are the decisions a
+live handshake MUST enforce -- they are not a claim that a handshake ran.
+
+- **States** (`SessionState` closed set): `active → (refreshing → active)* →
+  revoked | expired`. `revoked` and `expired` are terminal.
+- **Login** (`EvaluateLogin`): denies when the IdP is unavailable/unreachable,
+  the config fails 4.1 `Validate`, a claim is missing/over-long/wildcard, the
+  claim issuer differs from the configured issuer, no group maps to a role, or
+  the assertion is stale. On success it mints a session bound to exactly one
+  subject + tenant with the resolved role bindings.
+- **Refresh** (`EvaluateRefresh` + `CompleteRefresh`): requires a **fresh IdP
+  assertion** that matches the established subject/tenant/issuer exactly -- a
+  different tenant's token cannot refresh this session (the cross-tenant
+  refresh attack). The expiry slides forward but is capped at
+  `authTime + MaxExternalSessionLifetime` (12h); no unbounded sliding window.
+  `CompleteRefresh` re-checks the binding against the pre-refresh session so a
+  mid-flight tamper cannot be activated. There is no offline refresh: an IdP
+  outage lets an existing session resume only until its TTL.
+- **Logout** (`EvaluateLogout`): revocation is terminal and idempotent; a
+  revoked session can never be refreshed or resume.
+- **Tenant isolation** (`EnforceTenantIsolation`): the acting subject and tenant
+  must match the session binding exactly; empty/wildcard tenant, cross-tenant
+  access, subject drift and non-active sessions are all denied.
 
 ## Boundary
 
 - No network call, token signature verification, or session issuance here.
-- No real Dex/Keycloak/LDAP server was contacted to produce this contract.
-- This does not make any gate `certified`: HARD-004 stays `blocked`, and the
-  platform remains `productionAuthorized=false`.
+- No real Dex/Keycloak/LDAP server was contacted to produce this contract, and
+  no live authorization-code / JWKS / end-session exchange was tested.
+- These are fail-closed **decision unit tests**, not a live conformance run and
+  not production evidence: HARD-004 stays `blocked` and the platform remains
+  `productionAuthorized=false`.

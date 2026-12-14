@@ -1,9 +1,11 @@
-# External identity provider configuration contract (HARD-004 / task 4.1).
+# External identity provider configuration contract (HARD-004 / tasks 4.1-4.2).
 #
 # This is a CONTRACT + functional sample, NOT live configuration and NOT proof
 # that a real IdP was ever contacted. `status: reference` and
-# `productionAuthorized: false` are deliberate. The Go contract lives in
-# pkg/iam/external_identity.go; the live login/refresh flow is task 4.2.
+# `productionAuthorized: false` are deliberate. The config/mapping contract
+# lives in pkg/iam/external_identity.go and the session lifecycle decisions in
+# pkg/iam/external_session.go. The live authorization-code/JWKS/end-session
+# handshake is NOT performed here and remains the boundary of task 4.2.
 #
 # Scope note: this file is about the platform CONSUMING an external IdP.
 # deploy/rbac/oidc-config-reference.yaml is the opposite direction -- the
@@ -70,3 +72,24 @@ validScopes:
   - workspace
   - cluster
   - project
+
+# Session lifecycle decision contract (task 4.2, pkg/iam/external_session.go).
+# Decision unit tests only; no live IdP handshake is claimed.
+sessionLifecycle:
+  status: reference
+  # new -> active -> (refreshing -> active)* -> revoked | expired
+  states: ["active", "refreshing", "revoked", "expired"]
+  terminalStates: ["revoked", "expired"]
+  # Refresh requires a FRESH assertion matching subject/tenant/issuer exactly.
+  refreshRequiresFreshAssertion: true
+  refreshBindingImmutable: [subject, tenant, issuer, provider, roleBindings]
+  # Sliding expiry is capped at authTime + maxLifetimeSeconds (no unbounded window).
+  maxLifetimeSeconds: 43200
+  # During an IdP outage: established sessions resume until TTL; new logins denied.
+  outageExistingSessionUntilTTL: true
+  outageNewLoginsDenied: true
+  offlineRefreshAllowed: false
+  logoutTerminalAndIdempotent: true
+  # Cross-tenant, wildcard and subject-drift access are all denied.
+  tenantIsolationEnforced: true
+  contractTests: pkg/iam/external_session_test.go
