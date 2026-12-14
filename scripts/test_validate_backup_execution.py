@@ -50,6 +50,8 @@ FILES = [
     "pkg/core/backup/secrets/secrets.go",
     "pkg/core/backup/secrets/secrets_test.go",
     "pkg/core/backup/secrets/secrets_drill_test.go",
+    "pkg/core/backup/postgres/restoredrill_evidence_test.go",
+    "docs/acceptance/restore-drill-evidence.json",
 ]
 
 MIGRATION = "database/postgresql/migrations/120_backup_execution_schema.sql"
@@ -77,6 +79,8 @@ HARBOR_DRILL = "pkg/core/backup/harbor/harbor_drill_test.go"
 SECRETS_EXECUTOR = "pkg/core/backup/secrets/secrets.go"
 SECRETS_EXECUTOR_TEST = "pkg/core/backup/secrets/secrets_test.go"
 SECRETS_DRILL = "pkg/core/backup/secrets/secrets_drill_test.go"
+RESTORE_DRILL_HARNESS = "pkg/core/backup/postgres/restoredrill_evidence_test.go"
+RESTORE_DRILL_EVIDENCE = "docs/acceptance/restore-drill-evidence.json"
 
 
 def clone_tree(root: Path) -> None:
@@ -107,6 +111,12 @@ class BackupExecutionGateTests(unittest.TestCase):
         self.assertIn("COMMIT;", text, f"{rel}: no COMMIT anchor")
         path.write_text(text.replace("COMMIT;", addition + "\nCOMMIT;", 1), encoding="utf-8")
 
+    def _edit_json(self, rel: str, old: str, new: str) -> None:
+        path = self.root / rel
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text, f"needle not found in {rel}: {old!r}")
+        path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
     def _assert_fails(self, code: str) -> None:
         result = evaluate(self.root)
         self.assertFalse(result["coherent"], f"gate should fail on {code}")
@@ -116,7 +126,7 @@ class BackupExecutionGateTests(unittest.TestCase):
     def test_coherent_tree_passes(self) -> None:
         result = evaluate(self.root)
         self.assertTrue(result["coherent"], f"coherent tree failed: {result['failures']}")
-        self.assertEqual(result["checkCount"], 132)
+        self.assertEqual(result["checkCount"], 145)
 
     # ---- closed-set parity ------------------------------------------------
     def test_kind_removed_from_sql_rejected(self) -> None:
@@ -740,6 +750,49 @@ class BackupExecutionGateTests(unittest.TestCase):
     def test_retention_order_preservation_removed_rejected(self) -> None:
         self._edit("pkg/core/backup/retention.go", "preserving input order", "in arbitrary order")
         self._assert_fails("RETENTION_REPORT_PRESERVES_ORDER")
+
+    # ---- 3.10 clean-target drill evidence --------------------------------
+    def test_drill_harness_build_tag_removed_rejected(self) -> None:
+        self._edit(RESTORE_DRILL_HARNESS, "//go:build restoredrill\n", "")
+        self._assert_fails("RESTORE_DRILL_HARNESS_TAGGED")
+
+    def test_drill_evidence_missing_rejected(self) -> None:
+        (self.root / RESTORE_DRILL_EVIDENCE).unlink()
+        self._assert_fails("RESTORE_DRILL_HARNESS_TAGGED")
+
+    def test_drill_evidence_hand_written_passed_verdict_rejected(self) -> None:
+        # Flip one verdict to "passed" without changing its failed checks: the
+        # gate re-grades from the checks and must reject the forgery.
+        text = (self.root / RESTORE_DRILL_EVIDENCE).read_text(encoding="utf-8")
+        self.assertIn('"passed": false', text)
+        (self.root / RESTORE_DRILL_EVIDENCE).write_text(
+            text.replace('"passed": false', '"passed": true', 1), encoding="utf-8"
+        )
+        self._assert_fails("RESTORE_DRILL_EVIDENCE_VERDICT_REGRADED_FAIL_CLOSED")
+
+    def test_drill_evidence_missing_semantic_check_rejected(self) -> None:
+        text = (self.root / RESTORE_DRILL_EVIDENCE).read_text(encoding="utf-8")
+        # Remove the tenant_identity check block from the first plane.
+        start = text.index('          {\n            "key": "tenant_identity"')
+        end = text.index('          {\n            "key": "secrets"', start)
+        (self.root / RESTORE_DRILL_EVIDENCE).write_text(text[:start] + text[end:], encoding="utf-8")
+        self._assert_fails("RESTORE_DRILL_EVIDENCE_VERDICT_REGRADED_FAIL_CLOSED")
+
+    def test_drill_evidence_rows_not_recovered_rejected(self) -> None:
+        self._edit_json(RESTORE_DRILL_EVIDENCE, '"rowsObserved": 250', '"rowsObserved": 249')
+        self._assert_fails("RESTORE_DRILL_EVIDENCE_DATA_RECOVERED")
+
+    def test_drill_evidence_tamper_not_rejected_rejected(self) -> None:
+        self._edit_json(RESTORE_DRILL_EVIDENCE, '"tamperRejected": true', '"tamperRejected": false')
+        self._assert_fails("RESTORE_DRILL_EVIDENCE_DATA_RECOVERED")
+
+    def test_drill_evidence_isolation_broken_rejected(self) -> None:
+        self._edit_json(RESTORE_DRILL_EVIDENCE, '"distinctDatabase": true', '"distinctDatabase": false')
+        self._assert_fails("RESTORE_DRILL_EVIDENCE_ISOLATED")
+
+    def test_drill_evidence_production_claim_rejected(self) -> None:
+        self._edit_json(RESTORE_DRILL_EVIDENCE, '"productionAuthorized": false', '"productionAuthorized": true')
+        self._assert_fails("RESTORE_DRILL_ENV_NOT_PRODUCTION")
 
 
 if __name__ == "__main__":

@@ -119,6 +119,10 @@ verified before the result is called a restore.
   functional restore on kind; `functionalTest=true`, no production target.
 - `docs/acceptance/reports/20261114-rto-rpo-drill.md` — `rtoSeconds 33`,
   `rpoSeconds 24`, marker-derived, `productionAuthorized=false`.
+- `docs/acceptance/reports/20261214-clean-target-restore-drill.md` — real
+  clean-target PG restore into a distinct database, 250/250 rows per plane,
+  tamper rejected, verdict kept `check_failed`; machine bundle at
+  `docs/acceptance/restore-drill-evidence.json` (functional, not production).
 
 None of these is a production RTO/RPO. Quote them as "the procedure works",
 never as "restore takes 33 seconds in production".
@@ -198,10 +202,15 @@ never as "restore takes 33 seconds in production".
   `HNB_SECRETS_DRILL_IDENTITY`) skips by default. Its restore reports the 3.8
   semantic checks as failed on purpose.
 - The check framework for restore verification (3.8) and retention decisions
-  (3.9) is implemented and fail-closed, but no engine carries real observations
-  for tenant identity, secrets resolvability, audit continuity or RPO. Those
-  require the clean-target restore drill (3.10), which has not been run; expiry
-  candidates are reported, never executed.
+  (3.9) is implemented and fail-closed. The clean-target restore drill (3.10)
+  now runs for the three PostgreSQL planes
+  (`docs/acceptance/reports/20261214-clean-target-restore-drill.md`): data is
+  recovered into a distinct database and the verdict is re-graded by the gate.
+  Still, no engine carries real production observations for tenant identity,
+  secrets resolvability, audit continuity or RPO, so those checks remain failed
+  and no restore grades `success`; expiry candidates are reported, never
+  executed. etcd, NATS, Harbor and secrets still have no recorded clean-target
+  run.
 - `docs/restore-runbook.md` used to claim an "hourly pg_dump cron job"; the
   code default is a 24h interval inside the worker, with no cron. The document
   now points here instead of asserting a schedule nobody configured.

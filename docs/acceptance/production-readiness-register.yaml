@@ -69,9 +69,9 @@ gates:
     title: "Backup and restore execution"
     status: blocked
     blockers:
-      - "backup-restore runbook is blocked; only functional/lab restore drills exist"
+      - "backup-restore runbook is blocked; restore evidence is functional/lab only, not a production SLO"
       - "contract landed; etcd/PG logical/PG physical/NATS JetStream/Harbor/secrets have stdlib-only executors but none is wired into the deployed worker, and no PVC executor exists yet"
-      - "no automated clean-target restore drill; 3.8 check framework and 3.9 retention decisions are fail-closed but carry no real observations, and no live retention or encryption enforcement exists in production"
+      - "a functional clean-target drill now runs for the three PG planes (3.10), but the four semantic checks (tenant identity, secrets, audit continuity, RPO) still carry no production observations, so restores stay fail-closed; etcd/NATS/Harbor/secrets have no clean-target run and no live retention or encryption enforcement exists in production"
     checks:
       - kind: yaml_scalar
         path: docs/runbooks/backup-restore.md
@@ -84,6 +84,15 @@ gates:
       - kind: contains
         path: database/postgresql/migrations/120_backup_execution_schema.sql
         text: "CREATE TABLE IF NOT EXISTS backup_verifications"
+        observed: true
+        certifiedWhen: true
+      # 3.10: a real clean-target drill produced a functional evidence bundle,
+      # re-graded by validate_backup_execution.py. This is a presence check for
+      # the observation, not a production certificate -- the verdict stays
+      # check_failed and productionAuthorized stays false in that same file.
+      - kind: contains
+        path: docs/acceptance/restore-drill-evidence.json
+        text: '"schemaVersion": "hnb.restore-drill-evidence/v1"'
         observed: true
         certifiedWhen: true
     evidence: []

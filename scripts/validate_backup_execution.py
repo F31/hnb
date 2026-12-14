@@ -31,6 +31,7 @@ Run: python3 scripts/validate_backup_execution.py
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -65,6 +66,11 @@ HARBOR_DRILL = "pkg/core/backup/harbor/harbor_drill_test.go"
 SECRETS_EXECUTOR = "pkg/core/backup/secrets/secrets.go"
 SECRETS_EXECUTOR_TEST = "pkg/core/backup/secrets/secrets_test.go"
 SECRETS_DRILL = "pkg/core/backup/secrets/secrets_drill_test.go"
+# 3.10 clean-target drill evidence harness + the JSON bundle it emits against
+# a real, isolated PostgreSQL instance. The harness is build-tagged and the
+# bundle carries only observations a real run can produce.
+RESTORE_DRILL_HARNESS = "pkg/core/backup/postgres/restoredrill_evidence_test.go"
+RESTORE_DRILL_EVIDENCE = "docs/acceptance/restore-drill-evidence.json"
 VERIFICATION = "pkg/core/backup/verification.go"
 VERIFICATION_TEST = "pkg/core/backup/verification_test.go"
 RETENTION = "pkg/core/backup/retention.go"
@@ -134,6 +140,10 @@ def read(root: Path, rel: str) -> str:
     if not path.is_file():
         raise FileNotFoundError(f"{rel}: required file is missing")
     return path.read_text(encoding="utf-8")
+
+
+def has_all(text: str, needles: tuple[str, ...]) -> bool:
+    return all(needle in text for needle in needles)
 
 
 def go_consts(text: str, type_name: str) -> dict[str, str]:
@@ -1162,6 +1172,153 @@ def evaluate(root: Path) -> dict:
         '"121_physical_pitr_backup": "physical_pitr_schema_rollback_test.sql"' in migration_gate,
         "PHYSICAL_MIGRATION_GATE_REGISTERED",
     )
+
+    # ---- 6. clean-target restore drill evidence (3.10) ---------------------
+    # The harness must stay build-tagged (a plain `go test` must never claim a
+    # drill ran), must refuse to run without a DSN, must use a distinct clean
+    # target database, and must keep the verdict fail-closed. Most importantly
+    # the emitted bundle is re-graded here from its own recorded checks: a
+    # hand-written "passed" verdict or a fabricated observation cannot satisfy
+    # the gate, because the same closed-set rules as EvaluateRestore are
+    # re-applied to the payload.
+    try:
+        harness = read(root, RESTORE_DRILL_HARNESS)
+        evidence = read(root, RESTORE_DRILL_EVIDENCE)
+    except FileNotFoundError:
+        harness, evidence = "", ""
+
+    check(harness.startswith("//go:build restoredrill"), "RESTORE_DRILL_HARNESS_TAGGED")
+    check(
+        has_all(harness, (
+            "HNB_PG_DRILL_DSN",
+            "HNB_DRILL_EVIDENCE_OUT",
+            "t.Skip(",
+            "result.Verdict.Passed",
+        )),
+        "RESTORE_DRILL_HARNESS_GUARDED",
+    )
+    check(
+        has_all(harness, ("_scratch", "DistinctDatabase", "TargetTableBeforeRestore", "TamperRejected")),
+        "RESTORE_DRILL_HARNESS_ISOLATION_AND_TAMPER",
+    )
+
+    bundle = None
+    if evidence:
+        try:
+            bundle = json.loads(evidence)
+        except json.JSONDecodeError:
+            bundle = None
+    check(isinstance(bundle, dict), "RESTORE_DRILL_EVIDENCE_VALID_JSON")
+
+    required_check_keys = [
+        "data_integrity", "tenant_identity", "secrets",
+        "audit_continuity", "rto", "rpo",
+    ]
+    semantic_keys = {"tenant_identity", "secrets", "audit_continuity", "rpo"}
+    valid_outcomes = {"passed", "failed"}
+
+    def regrade(checks: list, budget: dict) -> tuple[bool, str]:
+        """Mirror backup.EvaluateRestore: fail closed on any drift."""
+        if not isinstance(budget, dict) or budget.get("rtoSeconds", 0) <= 0 or budget.get("rpoSeconds", 0) <= 0:
+            return False, "budget_undeclared"
+        seen: dict[str, dict] = {}
+        for c in checks:
+            if not isinstance(c, dict):
+                return False, "unknown_check"
+            key, outcome = c.get("key"), c.get("outcome")
+            if key not in required_check_keys:
+                return False, "unknown_check"
+            if key in seen:
+                return False, "duplicate_check"
+            if outcome not in valid_outcomes:
+                return False, "unknown_outcome"
+            seen[key] = c
+        if any(k not in seen for k in required_check_keys):
+            return False, "incomplete_verification"
+        failed = [k for k, c in seen.items() if c["outcome"] != "passed"]
+        if failed:
+            return False, "check_failed"
+        if seen["rto"].get("observedSeconds", 0) > budget["rtoSeconds"]:
+            return False, "budget_exceeded"
+        if seen["rpo"].get("observedSeconds", 0) > budget["rpoSeconds"]:
+            return False, "budget_exceeded"
+        return True, "all_checks_passed"
+
+    if isinstance(bundle, dict):
+        env = bundle.get("environment", {})
+        iso = bundle.get("isolation", {})
+        overall = bundle.get("overall", {})
+        planes = bundle.get("planes", [])
+        budget = env.get("budget", {}) if isinstance(env, dict) else {}
+
+        check(bundle.get("schemaVersion") == "hnb.restore-drill-evidence/v1", "RESTORE_DRILL_EVIDENCE_SCHEMA")
+        check(bundle.get("status") == "executed", "RESTORE_DRILL_EVIDENCE_EXECUTED")
+        check(
+            isinstance(env, dict)
+            and env.get("level") == "functional"
+            and env.get("productionAuthorized") is False
+            and env.get("engine") == "postgres",
+            "RESTORE_DRILL_ENV_NOT_PRODUCTION",
+        )
+        check(
+            isinstance(iso, dict)
+            and iso.get("mode") == "distinct-database"
+            and iso.get("distinctDatabase") is True
+            and iso.get("targetTableBeforeRestore") == 0
+            and iso.get("sourceDatabase") != iso.get("cleanTargetDatabase"),
+            "RESTORE_DRILL_EVIDENCE_ISOLATED",
+        )
+        check(isinstance(planes, list) and len(planes) == 3, "RESTORE_DRILL_EVIDENCE_ALL_PLANES")
+        check(
+            {p.get("plane") for p in planes if isinstance(p, dict)} == {"platform", "market", "artifact"},
+            "RESTORE_DRILL_EVIDENCE_PLANE_SET",
+        )
+
+        every_plane_ok = bool(planes)
+        every_verdict_fail_closed = bool(planes)
+        for p in planes:
+            if not isinstance(p, dict):
+                every_plane_ok = every_verdict_fail_closed = False
+                continue
+            restore = p.get("restore", {})
+            observed_checks = restore.get("checks", []) if isinstance(restore, dict) else []
+            verdict = restore.get("verdict", {}) if isinstance(restore, dict) else {}
+            # Data really came back into the clean target; tamper was rejected.
+            if not (restore.get("rowsExpected") == 250 and restore.get("rowsObserved") == 250):
+                every_plane_ok = False
+            if p.get("tamperRejected") is not True:
+                every_plane_ok = False
+            # Re-derive the verdict from the recorded checks and require it to
+            # match the recorded verdict exactly -- no hand-written green.
+            passed, reason = regrade(observed_checks, budget)
+            if passed is not verdict.get("passed") or reason != verdict.get("reason"):
+                every_verdict_fail_closed = False
+            if verdict.get("passed") is not False or verdict.get("reason") != "check_failed":
+                every_verdict_fail_closed = False
+            observed_keys = {c.get("key") for c in observed_checks if isinstance(c, dict)}
+            if not semantic_keys.issubset(observed_keys):
+                every_verdict_fail_closed = False
+        check(every_plane_ok, "RESTORE_DRILL_EVIDENCE_DATA_RECOVERED")
+        check(every_verdict_fail_closed, "RESTORE_DRILL_EVIDENCE_VERDICT_REGRADED_FAIL_CLOSED")
+        check(
+            isinstance(overall, dict)
+            and overall.get("planesRecovered") == 3
+            and overall.get("planesExpected") == 3
+            and overall.get("tamperRejected") is True
+            and overall.get("verdictsFailClosed") is True
+            and overall.get("drillAssertionsPassed") is True,
+            "RESTORE_DRILL_EVIDENCE_OVERALL_ASSERTIONS",
+        )
+    else:
+        for code in (
+            "RESTORE_DRILL_EVIDENCE_SCHEMA", "RESTORE_DRILL_EVIDENCE_EXECUTED",
+            "RESTORE_DRILL_ENV_NOT_PRODUCTION", "RESTORE_DRILL_EVIDENCE_ISOLATED",
+            "RESTORE_DRILL_EVIDENCE_ALL_PLANES", "RESTORE_DRILL_EVIDENCE_PLANE_SET",
+            "RESTORE_DRILL_EVIDENCE_DATA_RECOVERED",
+            "RESTORE_DRILL_EVIDENCE_VERDICT_REGRADED_FAIL_CLOSED",
+            "RESTORE_DRILL_EVIDENCE_OVERALL_ASSERTIONS",
+        ):
+            check(False, code)
 
     return {"coherent": not failures, "failures": failures, "checkCount": checks}
 

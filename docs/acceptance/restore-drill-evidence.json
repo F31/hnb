@@ -1,0 +1,199 @@
+{
+  "schemaVersion": "hnb.restore-drill-evidence/v1",
+  "status": "executed",
+  "environment": {
+    "level": "functional",
+    "productionAuthorized": false,
+    "engine": "postgres",
+    "postgresVersion": "PostgreSQL 16.16 (Debian 16.16-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+    "budget": {
+      "rtoSeconds": 900,
+      "rpoSeconds": 3600
+    }
+  },
+  "isolation": {
+    "mode": "distinct-database",
+    "sourceDatabase": "platform",
+    "cleanTargetDatabase": "platform_scratch",
+    "distinctDatabase": true,
+    "targetTableBeforeRestore": 0
+  },
+  "planes": [
+    {
+      "plane": "artifact",
+      "backupId": "pg-artifact-20261214T142400Z-903641",
+      "digest": "sha256:8efd00acc825c2829f21ed9e5bd94798ea70ddbddd9eb713bb298e4350dd8b31",
+      "sizeBytes": 2763,
+      "retainUntil": "2026-12-15T14:24:00Z",
+      "tamperRejected": true,
+      "restore": {
+        "rowsExpected": 250,
+        "rowsBeforeRestore": 0,
+        "rowsObserved": 250,
+        "durationSeconds": 0,
+        "checks": [
+          {
+            "key": "data_integrity",
+            "outcome": "passed",
+            "detail": "digest sha256:8efd00acc825c2829f21ed9e5bd94798ea70ddbddd9eb713bb298e4350dd8b31 re-verified and the dump replayed into clean-target"
+          },
+          {
+            "key": "tenant_identity",
+            "outcome": "failed",
+            "detail": "not verified: row-count and tenant identity checks land in HARD-003 3.8"
+          },
+          {
+            "key": "secrets",
+            "outcome": "failed",
+            "detail": "not verified: secret resolvability checks land in HARD-003 3.8"
+          },
+          {
+            "key": "audit_continuity",
+            "outcome": "failed",
+            "detail": "not verified: audit continuity checks land in HARD-003 3.8"
+          },
+          {
+            "key": "rto",
+            "outcome": "passed",
+            "detail": "restore wall-clock measured; graded against the declared RTO"
+          },
+          {
+            "key": "rpo",
+            "outcome": "failed",
+            "detail": "not measured: a logical dump's RPO is the dump interval, HARD-003 3.8"
+          }
+        ],
+        "verdict": {
+          "passed": false,
+          "reason": "check_failed",
+          "failed": [
+            "audit_continuity",
+            "rpo",
+            "secrets",
+            "tenant_identity"
+          ]
+        }
+      }
+    },
+    {
+      "plane": "market",
+      "backupId": "pg-market-20261214T142401Z-5d7149",
+      "digest": "sha256:07c425248c7f86d496d71a8e0be11956cbbfe3d540d524dc355d902677e9a6e5",
+      "sizeBytes": 2755,
+      "retainUntil": "2026-12-15T14:24:01Z",
+      "tamperRejected": true,
+      "restore": {
+        "rowsExpected": 250,
+        "rowsBeforeRestore": 0,
+        "rowsObserved": 250,
+        "durationSeconds": 0,
+        "checks": [
+          {
+            "key": "data_integrity",
+            "outcome": "passed",
+            "detail": "digest sha256:07c425248c7f86d496d71a8e0be11956cbbfe3d540d524dc355d902677e9a6e5 re-verified and the dump replayed into clean-target"
+          },
+          {
+            "key": "tenant_identity",
+            "outcome": "failed",
+            "detail": "not verified: row-count and tenant identity checks land in HARD-003 3.8"
+          },
+          {
+            "key": "secrets",
+            "outcome": "failed",
+            "detail": "not verified: secret resolvability checks land in HARD-003 3.8"
+          },
+          {
+            "key": "audit_continuity",
+            "outcome": "failed",
+            "detail": "not verified: audit continuity checks land in HARD-003 3.8"
+          },
+          {
+            "key": "rto",
+            "outcome": "passed",
+            "detail": "restore wall-clock measured; graded against the declared RTO"
+          },
+          {
+            "key": "rpo",
+            "outcome": "failed",
+            "detail": "not measured: a logical dump's RPO is the dump interval, HARD-003 3.8"
+          }
+        ],
+        "verdict": {
+          "passed": false,
+          "reason": "check_failed",
+          "failed": [
+            "audit_continuity",
+            "rpo",
+            "secrets",
+            "tenant_identity"
+          ]
+        }
+      }
+    },
+    {
+      "plane": "platform",
+      "backupId": "pg-platform-20261214T142401Z-551d97",
+      "digest": "sha256:4994dcd68ec8db0527a71e618b702ce72219ac8e4cb7cfc6b450e4115b6593ce",
+      "sizeBytes": 2763,
+      "retainUntil": "2026-12-15T14:24:01Z",
+      "tamperRejected": true,
+      "restore": {
+        "rowsExpected": 250,
+        "rowsBeforeRestore": 0,
+        "rowsObserved": 250,
+        "durationSeconds": 0,
+        "checks": [
+          {
+            "key": "data_integrity",
+            "outcome": "passed",
+            "detail": "digest sha256:4994dcd68ec8db0527a71e618b702ce72219ac8e4cb7cfc6b450e4115b6593ce re-verified and the dump replayed into clean-target"
+          },
+          {
+            "key": "tenant_identity",
+            "outcome": "failed",
+            "detail": "not verified: row-count and tenant identity checks land in HARD-003 3.8"
+          },
+          {
+            "key": "secrets",
+            "outcome": "failed",
+            "detail": "not verified: secret resolvability checks land in HARD-003 3.8"
+          },
+          {
+            "key": "audit_continuity",
+            "outcome": "failed",
+            "detail": "not verified: audit continuity checks land in HARD-003 3.8"
+          },
+          {
+            "key": "rto",
+            "outcome": "passed",
+            "detail": "restore wall-clock measured; graded against the declared RTO"
+          },
+          {
+            "key": "rpo",
+            "outcome": "failed",
+            "detail": "not measured: a logical dump's RPO is the dump interval, HARD-003 3.8"
+          }
+        ],
+        "verdict": {
+          "passed": false,
+          "reason": "check_failed",
+          "failed": [
+            "audit_continuity",
+            "rpo",
+            "secrets",
+            "tenant_identity"
+          ]
+        }
+      }
+    }
+  ],
+  "overall": {
+    "planesRecovered": 3,
+    "planesExpected": 3,
+    "tamperRejected": true,
+    "verdictsFailClosed": true,
+    "drillAssertionsPassed": true
+  },
+  "executedAt": "2026-12-14T14:23:58Z"
+}
