@@ -68,6 +68,11 @@ jobs:
       # passed verification, restore-backup pinning, dependency-free contract.
       # Real backup/restore executors and the clean-target drill remain open.
       - run: python3 scripts/validate_backup_execution.py
+      # HARD-005 5.1/5.2: pin the shared v2 execution envelope (closed fields,
+      # fail-closed error/retryable, exact audience, fail-closed role
+      # supervision) and the stdlib-only provider scaffold generator + its
+      # generated conformance harness. A live conformance run remains open.
+      - run: python3 scripts/validate_provider_sdk.py
       # HARD-001 readiness is coherent-but-BLOCKED today; the gate validates
       # register/source coherence (not authorization) so CI stays green while
       # honest. A release job that needs production adds --require-authorized.

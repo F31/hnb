@@ -135,10 +135,10 @@
 
 ## 5. Provider Runtime Consolidation
 
-- [ ] 5.1 (HARD-005) Extract shared provider runtime SDK contract and error/envelope package.
-- [ ] 5.2 (HARD-005) Add SDK scaffold command and generated provider test harness.
-- [ ] 5.3 (HARD-005) Migrate one read-only provider and one write provider to the SDK.
-- [ ] 5.4 (HARD-005) Add multi-role binary mode for network/gateway/storage roles with role isolation tests.
+- [x] 5.1 (HARD-005) Extract shared provider runtime SDK contract and error/envelope package. (SDK contract pre-existed; now pinned by validate_provider_sdk.py: closed envelope fields, fail-closed retryable, exact audience, fail-closed role supervision.)
+- [x] 5.2 (HARD-005) Add SDK scaffold command and generated provider test harness. (cmd/provider-scaffold, stdlib-only; renders gofmt-checked skeleton + generated conformance harness; real conformance run remains open.)
+- [x] 5.3 (HARD-005) Migrate one read-only provider and one write provider to the SDK. (Migration landed in earlier SDK-refactor commits; now pinned by validate_provider_sdk.py: read/write providers bootstrap auth/tracing through the SDK + multi-role provider uses SDK supervision. No live conformance run claimed.)
+- [x] 5.4 (HARD-005) Add multi-role binary mode for network/gateway/storage roles with role isolation tests. (New RunRolesIsolated: a failed/disabled role no longer cancels peers, each outcome carries a distinct provider identity with immediate audit callback; hnb-core-provider wired with buildRoleSpecs + negative controls. Real multi-role conformance run remains open.)
 - [ ] 5.5 (HARD-005) Add provider conformance compatibility tests for SDK-built providers.
 - [ ] 5.6 (HARD-005) Document migration and rollback from independent provider processes.
 

@@ -115,7 +115,7 @@ gates:
     status: partial
     blockers:
       - "feature flags mark sdkRuntime enforced but multi-role conformance evidence is partial"
-      - "no production conformance run for new SDK-based providers"
+      - "shared v2 envelope + stdlib-only provider scaffold/generated harness exist and are gate-locked (5.1/5.2); read/write providers use SDK bootstrap (5.3) and hnb-core-provider runs network/gateway/storage under RunRolesIsolated with distinct identities and per-role audit (5.4), but no production conformance run for an SDK-based provider and no live multi-role isolation drill (5.5/5.6)"
     checks:
       - kind: yaml_map_field
         path: docs/deployment/feature-flags.yaml

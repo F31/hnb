@@ -32,23 +32,44 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	active := make([]providerruntime.Role, 0, 3)
-	if roles["network"] {
-		active = append(active, providerruntime.RoleFunc{RoleName: "network", RunFunc: runNetwork})
-	}
-	if roles["gateway"] {
-		active = append(active, providerruntime.RoleFunc{RoleName: "gateway", RunFunc: runGateway})
-	}
-	if roles["storage"] {
-		active = append(active, providerruntime.RoleFunc{RoleName: "storage", RunFunc: runStorage})
-	}
+	// HARD-005: one binary hosts several provider roles. Isolated supervision
+	// keeps a failing or disabled role from tearing down its peers, and tags
+	// every outcome with a distinct provider identity for audit/conformance.
+	specs := buildRoleSpecs(roles)
 	startMetrics(ctx, roles)
 
-	log.Printf("hnb-core-provider roles=%s starting", strings.Join(roleNames(roles), ","))
-	if err := providerruntime.RunRoles(ctx, active...); err != nil {
-		log.Fatalf("provider role failed: %v", err)
+	log.Printf("hnb-core-provider roles=%s starting (isolated supervision)", strings.Join(roleNames(roles), ","))
+	outcomes := providerruntime.RunRolesIsolated(ctx, func(o providerruntime.RoleOutcome) {
+		log.Printf("provider role=%s identity=%s state=%s err=%v", o.Role, o.Identity, o.State, o.Err)
+	}, specs...)
+	if providerruntime.AllEnabledFailed(outcomes) {
+		log.Fatalf("all enabled provider roles failed")
 	}
 	log.Println("hnb-core-provider shutting down")
+}
+
+// buildRoleSpecs maps the enabled role set to isolated supervision specs. Every
+// role carries a distinct provider identity. Disabled roles are still emitted
+// (with Disabled=true) so they appear in the audit stream as explicitly off
+// rather than silently absent.
+func buildRoleSpecs(roles map[string]bool) []providerruntime.IsolationSpec {
+	return []providerruntime.IsolationSpec{
+		{
+			Role:     providerruntime.RoleFunc{RoleName: "network", RunFunc: runNetwork},
+			Identity: "hnb-network-provider",
+			Disabled: !roles["network"],
+		},
+		{
+			Role:     providerruntime.RoleFunc{RoleName: "gateway", RunFunc: runGateway},
+			Identity: "hnb-gateway-provider",
+			Disabled: !roles["gateway"],
+		},
+		{
+			Role:     providerruntime.RoleFunc{RoleName: "storage", RunFunc: runStorage},
+			Identity: "hnb-storage-provider",
+			Disabled: !roles["storage"],
+		},
+	}
 }
 
 func runGateway(ctx context.Context) error {

@@ -72,6 +72,8 @@ cmd/projection-controller/**/testdata
 !cmd/rbac-syncer/**
 !cmd/provider-conformance
 !cmd/provider-conformance/**
+!cmd/provider-scaffold
+!cmd/provider-scaffold/**
 calico-provider
 cilium-provider
 kube-ovn-provider

@@ -22,6 +22,7 @@ use (
 	cmd/projection-controller
 	cmd/provider-bootstrap-refresher
 	cmd/provider-conformance
+	cmd/provider-scaffold
 	cmd/rbac-syncer
 	cmd/runtime-target-lifecycle-provider
 	cmd/tunnel-server
