@@ -745,10 +745,23 @@
       unknown/unrecognised reasons, truncation, missing trusted context and query
       error; `go test ./internal/handler ./internal/router ./internal/middleware`
       passes.
-    - NOT executed: no frontend consumes `/fleet/targets` (the existing fleet
-      strip still reads only `/fleet/summary`), no `POST /fleet/policies`, no real
-      tenant data and no cursor pagination. The checkbox stays open because the
-      task also names policies, drift and UI.
+    - 2026-12-15 Fleet UI slice: `web/plugins/resource` adds `FleetTargetsPage.vue`
+      at route `/resource/fleet` (menu `Fleet 目标`, permission `cluster:list`),
+      backed by `api/fleetTargetsApi.ts` reading only `GET /api/v1/fleet/targets`.
+      The page renders stored lifecycle/health/connectivity/freshness verbatim
+      (including `UNKNOWN`/unrecognised values), ready/total nodes, degraded
+      providers, delivery ready/bindings, attention reasons in server order and
+      an explicit truncation banner; `notModeled` is shown in a dedicated notice
+      listing its items (no policies/drift column, never an empty array/0/healthy
+      cell). The API rejects a response missing `notModeled` or required fields,
+      so the page falls into its error state instead of claiming all-modeled.
+      `FleetTargetsPage.test.ts` + `fleetTargetsApi.test.ts` add 7 vitest tests;
+      `pnpm --filter @hnb/plugin-resource typecheck` and the API boundary check
+      pass.
+    - NOT executed: no `POST /fleet/policies`, no policies/drift read model
+      (still declared `notModeled`), no real tenant data, no cursor pagination
+      and no live cluster/e2e run of the Fleet page (vitest/jsdom only). The
+      checkbox stays open because policies and drift remain unmodeled.
 - [ ] 9.5 (HARD-009) Add Karmada/OCM integration compatibility tests.
     - 2026-12-12 slice: the compatibility claim is now machine-checked instead
       of documented. `deploy/compat/fleet-backend-compat.yaml`

@@ -21,6 +21,8 @@ import SecurityConfigurationPage from './pages/cluster-management/SecurityConfig
 import PluginMarketPage from './pages/cluster-management/PluginMarketPage.vue'
 import DeploymentTopologyPage from './pages/cluster-management/DeploymentTopologyPage.vue'
 import BackupRestorePage from './pages/cluster-management/BackupRestorePage.vue'
+import FleetTargetsPage from './pages/cluster-management/FleetTargetsPage.vue'
+import { setFleetTargetsApiClient } from './pages/cluster-management/api/fleetTargetsApi'
 import ClusterPlaceholder from './pages/cluster-management/ClusterPlaceholder.vue'
 import ClusterRegisterWizard from './pages/cluster-management/components/ClusterRegisterWizard.vue'
 import ClusterSummaryCards from './pages/cluster-management/components/ClusterSummaryCards.vue'
@@ -78,6 +80,7 @@ const plugin: HNBPlugin = definePlugin({
     SecurityConfigurationPage: clusterMgmtEnabled && clusterAdvancedEnabled ? SecurityConfigurationPage : ClusterPlaceholder,
     PluginMarketPage: clusterMgmtEnabled ? PluginMarketPage : ClusterPlaceholder,
     BackupRestorePage: clusterMgmtEnabled && clusterAdvancedEnabled ? BackupRestorePage : ClusterPlaceholder,
+    FleetTargetsPage: clusterMgmtEnabled ? FleetTargetsPage : ClusterPlaceholder,
     ClusterRegisterWizard,
     ClusterSummaryCards,
     OperationList,
@@ -96,6 +99,7 @@ const plugin: HNBPlugin = definePlugin({
     setOperationApiClient(ctx.apiClient)
     setAlertApiClient(ctx.apiClient)
     setAgentOnboardingApiClient(ctx.apiClient)
+    setFleetTargetsApiClient(ctx.apiClient)
     setClusterContextStore(ctx.context)
     setClusterPermissionStore(ctx.permission)
     setClusterEventBus(ctx.eventBus)
@@ -109,6 +113,7 @@ const plugin: HNBPlugin = definePlugin({
         { path: '/resource', componentKey: 'ResourceLayout', pluginId: 'resource' },
         { path: '/resource/topology', componentKey: 'DeploymentTopologyPage', pluginId: 'resource', permission: 'cluster:list' },
         { path: '/resource/clusters', componentKey: 'ClusterList', pluginId: 'resource', permission: 'cluster:list' },
+        { path: '/resource/fleet', componentKey: 'FleetTargetsPage', pluginId: 'resource', permission: 'cluster:list' },
         { path: '/resource/clusters/:clusterId', componentKey: 'ClusterDetailRedirect', pluginId: 'resource', permission: 'cluster:read' },
         { path: '/resource/clusters/:clusterId/overview', componentKey: 'ClusterOverviewPage', pluginId: 'resource', permission: 'cluster:read' },
         { path: '/resource/clusters/:clusterId/monitoring', componentKey: 'ClusterMonitoringPage', pluginId: 'resource', permission: 'cluster:read' },
@@ -139,6 +144,7 @@ const plugin: HNBPlugin = definePlugin({
       menuItems: [
         { title: t('menu.topology'), path: '/resource/topology', icon: 'topology', permission: 'cluster:list' },
         { title: t('menu.clusters'), path: '/resource/clusters', icon: 'cluster', permission: 'cluster:list' },
+        { title: t('menu.fleet'), path: '/resource/fleet', icon: 'cluster', permission: 'cluster:list' },
         { title: t('menu.operations'), path: '/resource/operations', icon: 'operation', permission: 'operation:list' },
         { title: t('menu.alerts'), path: '/resource/alerts', icon: 'alert', permission: 'alert:list' },
         ...(networkEnabled ? [
