@@ -12,6 +12,7 @@ require (
 )
 
 require (
+	github.com/F31/hnb/pkg/supplychain v0.0.0
 	github.com/davecgh/go-spew v1.1.1 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.0 // indirect
 	github.com/go-logr/logr v1.4.2 // indirect
@@ -49,3 +50,5 @@ replace github.com/F31/hnb/pkg/db => ../../pkg/db
 replace github.com/F31/hnb/pkg/iam => ../../pkg/iam
 
 replace github.com/F31/hnb/pkg/provision => ../../pkg/provision
+
+replace github.com/F31/hnb/pkg/supplychain => ../../pkg/supplychain

@@ -204,7 +204,7 @@ func init() {
 		},
 		{
 			Name: "release", Summary: "owning-plane release material directory (register/list require the platform; verify is offline)",
-			Usage: "hnbctl release register|list|verify\n    register: --bundle <bundle.json> --lock <lock.yaml> --cache-dir <dir> --role console|control-plane|worker --platform-url https://... --token-file <path> [--timeout <dur>] [--format human|json]\n    list:     --platform-url https://... --token-file <path> [--format human|json]\n    verify:   --bundle <bundle.json> --lock <lock.yaml> --cache-dir <dir> --role console|control-plane|worker [--format human|json] (refuses platform flags)",
+			Usage: "hnbctl release register|list|verify\n    register: --bundle <bundle.json> --lock <lock.yaml> --cache-dir <dir> --role console|control-plane|worker --platform-url https://... --token-file <path> [--supply-chain-evidence <evidence.json>] [--timeout <dur>] [--format human|json]\n    list:     --platform-url https://... --token-file <path> [--format human|json]\n    verify:   --bundle <bundle.json> --lock <lock.yaml> --cache-dir <dir> --role console|control-plane|worker [--supply-chain-evidence <evidence.json>] [--format human|json] (refuses platform flags)",
 			Run:   runRelease,
 		},
 	}

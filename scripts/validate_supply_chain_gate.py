@@ -31,6 +31,11 @@ TASKS = "openspec/changes/production-platform-hardening/tasks.md"
 GO_CONTRACT = "pkg/supplychain/contract.go"
 GO_VERIFIER = "pkg/supplychain/verify.go"
 GO_TEST = "pkg/supplychain/supplychain_test.go"
+GO_BUNDLE = "pkg/supplychain/bundle.go"
+GO_LOADER = "cmd/hnbctl/internal/toolkit/supply_chain.go"
+GO_LOADER_TEST = "cmd/hnbctl/internal/toolkit/supply_chain_test.go"
+GO_CLI = "cmd/hnbctl/internal/cli/release.go"
+GO_CLI_TEST = "cmd/hnbctl/internal/cli/release_supply_chain_test.go"
 
 TASK_LINE = "- [ ] 4.6 (HARD-004) Add cosign signature verification and Trivy/SBOM gate."
 
@@ -64,6 +69,22 @@ EXPECTED_SECTIONS: dict[str, Any] = {
         "transparencyLog": False,
         "keylessOIDC": False,
         "wiredIntoDeployment": False,
+        "cliPreflight": {
+            "command": "hnbctl release verify|register",
+            "flag": "--supply-chain-evidence",
+            "optIn": True,
+            "default": "not-evaluated",
+            "requiredForClosure": False,
+            "bundleSchema": "hnb.supply-chain-evidence/v1",
+            "strictJSON": True,
+            "maxBundleBytes": 67108864,
+            "rejectSymlinks": True,
+            "gateModule": "pkg/supplychain",
+            "gateFunction": "EvaluateGate",
+            "loader": GO_LOADER,
+            "cli": GO_CLI,
+            "tests": [GO_TEST, GO_LOADER_TEST, GO_CLI_TEST],
+        },
     },
     "signature": {
         "kind": "cosign-simple-signing",
@@ -102,6 +123,8 @@ EXPECTED_SECTIONS: dict[str, Any] = {
         "liveCosignVerified": False,
         "liveTrivyScanned": False,
         "deploymentEnforcement": False,
+        "liveReleaseEvidence": False,
+        "installExecuteWired": False,
     },
 }
 
@@ -109,6 +132,11 @@ EXPECTED_BINDINGS = {
     "goContract": GO_CONTRACT,
     "goVerifier": GO_VERIFIER,
     "goTest": GO_TEST,
+    "goBundle": GO_BUNDLE,
+    "goLoader": GO_LOADER,
+    "goLoaderTest": GO_LOADER_TEST,
+    "goCLI": GO_CLI,
+    "goCLITest": GO_CLI_TEST,
     "doc": DOC,
 }
 
@@ -130,7 +158,11 @@ REQUIRED_TESTS = [
 ]
 
 DOC_MARKERS = [
-    "offline-verifier-not-integrated",
+    "offline-verifier-opt-in-cli-preflight",
+    "--supply-chain-evidence",
+    "supply-chain=not-evaluated",
+    "hnb.supply-chain-evidence/v1",
+    "release register",
     "没有运行 cosign",
     "## 1. 范围与边界",
     "## 2. 签名校验契约",
@@ -178,7 +210,7 @@ def evaluate(root: Path) -> dict[str, Any]:
             section_problems.append(name)
     schema_ok = (
         contract.get("schemaVersion") == "hnb.supply-chain-gate/v1"
-        and contract.get("status") == "offline-verifier-not-integrated"
+        and contract.get("status") == "offline-verifier-opt-in-cli-preflight"
         and contract.get("task") == "HARD-004/4.6"
         and not section_problems
     )
@@ -190,6 +222,11 @@ def evaluate(root: Path) -> dict[str, Any]:
         go_contract = read(root, GO_CONTRACT)
         go_verifier = read(root, GO_VERIFIER)
         go_test = read(root, GO_TEST)
+        go_bundle = read(root, GO_BUNDLE)
+        go_loader = read(root, GO_LOADER)
+        go_loader_test = read(root, GO_LOADER_TEST)
+        go_cli = read(root, GO_CLI)
+        go_cli_test = read(root, GO_CLI_TEST)
     except FileNotFoundError as exc:
         check("SUPPLY_CHAIN_GO_CONTRACT_BOUND", False, str(exc))
         failed = [c["code"] for c in checks if c["status"] == "fail"]
@@ -291,6 +328,63 @@ def evaluate(root: Path) -> dict[str, Any]:
           "verifier uses stdlib crypto only; no network, process or TLS client imports"
           if offline_ok else "missing crypto import or forbidden network/process import present")
 
+    bundle_guards = [
+        'EvidenceBundleSchemaVersion = "hnb.supply-chain-evidence/v1"',
+        "MaxEvidenceBundleBytes = 64 << 20",
+        "dec.DisallowUnknownFields()",
+        "if err := dec.Decode(&trailing); err != io.EOF {",
+        "if bundle.SchemaVersion != EvidenceBundleSchemaVersion {",
+        "if len(bundle.Images) == 0 {",
+    ]
+    missing_bundle = [g for g in bundle_guards if g not in go_bundle]
+    loader_guards = [
+        "func LockImageRefs(lock *ReleaseLock) ([]supplychain.ImageRef, error)",
+        "if len(lock.Images) == 0 {",
+        'return nil, fmt.Errorf("duplicate locked image reference %q", ref)',
+        "supplychain.ImageRef{Name: ref, Digest: digest}",
+        "before.Mode()&os.ModeSymlink != 0",
+        "before.Size() > supplychain.MaxEvidenceBundleBytes",
+        "io.ReadAll(io.LimitReader(file, supplychain.MaxEvidenceBundleBytes+1))",
+        "!os.SameFile(before, after)",
+        "supplychain.DecodeEvidenceBundle(raw)",
+        "supplychain.EvaluateGate(refs, evidence, supplychain.DefaultPolicy())",
+    ]
+    missing_loader = [g for g in loader_guards if g not in go_loader]
+    cli_guards = [
+        '"supply-chain-evidence"',
+        "if f.supplyChainEvidence == \"\" {",
+        'return "not-evaluated", nil, success("")',
+        "toolkit.EvaluateReleaseSupplyChain(lock, f.supplyChainEvidence)",
+        '"supply-chain gate input rejected: "+err.Error()',
+        '"supply-chain gate failed: "+strings.Join(verdict.ReasonCodes, ",")',
+        'return "passed", &verdict, success("")',
+        '" closure=ready supply-chain=" + supplyChain',
+        '"supplyChainGate": supplyChain,',
+    ]
+    missing_cli = [g for g in cli_guards if g not in go_cli]
+    register_order = go_cli.find("f.evaluateSupplyChain(lock)") < go_cli.find("newPlatformClient(clusterFlags{baseURL: f.baseURL")
+    cli_tests = [
+        "TestReleaseVerifySupplyChainNotEvaluatedByDefault",
+        "TestReleaseVerifySupplyChainPassesWithValidEvidence",
+        "TestReleaseVerifySupplyChainFailsClosed",
+        "TestReleaseRegisterRefusesFailedSupplyChainEvidence",
+    ]
+    missing_cli_tests = [t for t in cli_tests if t not in go_cli_test]
+    loader_tests = [
+        "TestLockImageRefsRejectsIncompleteOrDuplicateLocks",
+        "TestLoadSupplyChainEvidenceRejectsBadInputs",
+    ]
+    missing_loader_tests = [t for t in loader_tests if t not in go_loader_test]
+    cli_wired = (
+        not missing_bundle and not missing_loader and not missing_cli
+        and not missing_cli_tests and not missing_loader_tests
+        and register_order
+        and '"github.com/F31/hnb/pkg/supplychain"' in go_cli
+    )
+    check("SUPPLY_CHAIN_CLI_PREFLIGHT_WIRED", cli_wired,
+          "opt-in CLI preflight maps every locked image, loads strict bounded evidence and fails closed before registration"
+          if cli_wired else f"bundle={missing_bundle} loader={missing_loader} cli={missing_cli} tests={missing_cli_tests + missing_loader_tests} register_order={register_order}")
+
     missing_tests = [t for t in REQUIRED_TESTS if t not in go_test]
     check("SUPPLY_CHAIN_GO_TESTS_BOUND", not missing_tests,
           f"{len(REQUIRED_TESTS)} named Go tests present" if not missing_tests
@@ -321,6 +415,8 @@ def evaluate(root: Path) -> dict[str, Any]:
         and "4.6 supply-chain gate is an offline" in blocker_text
         and "no live cosign/Trivy" in blocker_text
         and "no deployment/admission wiring" in blocker_text
+        and "opt-in --supply-chain-evidence offline preflight" in blocker_text
+        and "no install/execute wiring" in blocker_text
     )
     check("SUPPLY_CHAIN_TASK_AND_REGISTER_BOUNDARY", boundary_ok,
           "task 4.6 remains open; HARD-004 blocked with offline verifier boundary"

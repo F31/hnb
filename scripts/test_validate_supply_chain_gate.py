@@ -26,6 +26,11 @@ FILES = [
     "pkg/supplychain/contract.go",
     "pkg/supplychain/verify.go",
     "pkg/supplychain/supplychain_test.go",
+    "pkg/supplychain/bundle.go",
+    "cmd/hnbctl/internal/toolkit/supply_chain.go",
+    "cmd/hnbctl/internal/toolkit/supply_chain_test.go",
+    "cmd/hnbctl/internal/cli/release.go",
+    "cmd/hnbctl/internal/cli/release_supply_chain_test.go",
 ]
 
 
@@ -67,7 +72,7 @@ class SupplyChainGateTests(unittest.TestCase):
         self._fresh()
         result = evaluate(self.root)
         self.assertTrue(result["coherent"], f"coherent tree failed: {result['failures']}")
-        self.assertEqual(result["checkCount"], 10)
+        self.assertEqual(result["checkCount"], 11)
 
     # ---- contract / non-production boundary ------------------------------
     def test_contract_live_cosign_claim_rejected(self) -> None:
@@ -79,8 +84,26 @@ class SupplyChainGateTests(unittest.TestCase):
     def test_contract_status_promotion_rejected(self) -> None:
         self._fresh()
         self._edit("docs/security/supply-chain-gate.yaml",
-                   "status: offline-verifier-not-integrated",
+                   "status: offline-verifier-opt-in-cli-preflight",
                    "status: production-enforced")
+        self._assert_fails("SUPPLY_CHAIN_CONTRACT_SCHEMA")
+
+    def test_contract_cli_preflight_drift_rejected(self) -> None:
+        self._fresh()
+        self._edit("docs/security/supply-chain-gate.yaml",
+                   "requiredForClosure: false", "requiredForClosure: true")
+        self._assert_fails("SUPPLY_CHAIN_CONTRACT_SCHEMA")
+
+    def test_contract_install_wiring_claim_rejected(self) -> None:
+        self._fresh()
+        self._edit("docs/security/supply-chain-gate.yaml",
+                   "installExecuteWired: false", "installExecuteWired: true")
+        self._assert_fails("SUPPLY_CHAIN_CONTRACT_SCHEMA")
+
+    def test_contract_live_release_evidence_claim_rejected(self) -> None:
+        self._fresh()
+        self._edit("docs/security/supply-chain-gate.yaml",
+                   "liveReleaseEvidence: false", "liveReleaseEvidence: true")
         self._assert_fails("SUPPLY_CHAIN_CONTRACT_SCHEMA")
 
     def test_contract_production_authorization_rejected(self) -> None:
@@ -170,6 +193,72 @@ class SupplyChainGateTests(unittest.TestCase):
         self._edit("docs/security/supply-chain-gate.md",
                    "## 4. Trivy 漏洞门禁", "## 4. 已删除")
         self._assert_fails("SUPPLY_CHAIN_DOC_AND_BINDINGS")
+
+    # ---- CLI preflight wiring -------------------------------------------
+    def test_cli_bundle_unknown_field_guard_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("pkg/supplychain/bundle.go",
+                   "dec.DisallowUnknownFields()", "// strict decoding removed")
+        self._assert_fails("SUPPLY_CHAIN_CLI_PREFLIGHT_WIRED")
+
+    def test_cli_bundle_schema_guard_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("pkg/supplychain/bundle.go",
+                   "if bundle.SchemaVersion != EvidenceBundleSchemaVersion {", "if false {")
+        self._assert_fails("SUPPLY_CHAIN_CLI_PREFLIGHT_WIRED")
+
+    def test_cli_loader_digest_binding_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("cmd/hnbctl/internal/toolkit/supply_chain.go",
+                   "supplychain.ImageRef{Name: ref, Digest: digest}",
+                   "supplychain.ImageRef{Name: ref}")
+        self._assert_fails("SUPPLY_CHAIN_CLI_PREFLIGHT_WIRED")
+
+    def test_cli_loader_symlink_guard_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("cmd/hnbctl/internal/toolkit/supply_chain.go",
+                   "before.Mode()&os.ModeSymlink != 0", "false")
+        self._assert_fails("SUPPLY_CHAIN_CLI_PREFLIGHT_WIRED")
+
+    def test_cli_loader_gate_call_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("cmd/hnbctl/internal/toolkit/supply_chain.go",
+                   "supplychain.EvaluateGate(refs, evidence, supplychain.DefaultPolicy())",
+                   "supplychain.GateVerdict{Passed: true}")
+        self._assert_fails("SUPPLY_CHAIN_CLI_PREFLIGHT_WIRED")
+
+    def test_cli_opt_in_default_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("cmd/hnbctl/internal/cli/release.go",
+                   'return "not-evaluated", nil, success("")',
+                   'return "passed", nil, success("")')
+        self._assert_fails("SUPPLY_CHAIN_CLI_PREFLIGHT_WIRED")
+
+    def test_cli_gate_invocation_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("cmd/hnbctl/internal/cli/release.go",
+                   "toolkit.EvaluateReleaseSupplyChain(lock, f.supplyChainEvidence)",
+                   "supplychain.GateVerdict{Passed: true}, nil")
+        self._assert_fails("SUPPLY_CHAIN_CLI_PREFLIGHT_WIRED")
+
+    def test_cli_named_test_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("cmd/hnbctl/internal/cli/release_supply_chain_test.go",
+                   "func TestReleaseVerifySupplyChainFailsClosed(",
+                   "func TestRemovedSupplyChainFailClosed(")
+        self._assert_fails("SUPPLY_CHAIN_CLI_PREFLIGHT_WIRED")
+
+    def test_doc_cli_boundary_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("docs/security/supply-chain-gate.md",
+                   "supply-chain=not-evaluated", "supply-chain=verified")
+        self._assert_fails("SUPPLY_CHAIN_DOC_AND_BINDINGS")
+
+    def test_register_cli_preflight_boundary_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("docs/acceptance/production-readiness-register.yaml",
+                   "no install/execute wiring", "install/execute enforced")
+        self._assert_fails("SUPPLY_CHAIN_TASK_AND_REGISTER_BOUNDARY")
 
     def test_task_promotion_rejected(self) -> None:
         self._fresh()

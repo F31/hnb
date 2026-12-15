@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/F31/hnb/cmd/hnbctl/internal/toolkit"
+	"github.com/F31/hnb/pkg/supplychain"
 )
 
 var releaseDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -38,6 +39,7 @@ func runRelease(ctx context.Context, env *Env, args []string) Result {
 
 type releaseFlags struct {
 	bundle, lockPath, cacheDir, role, baseURL, tokenFile, format string
+	supplyChainEvidence                                          string
 	timeout                                                      time.Duration
 }
 
@@ -50,6 +52,7 @@ func parseReleaseRequestFlags(fs *flag.FlagSet, f *releaseFlags, args []string, 
 	fs.StringVar(&f.cacheDir, "cache-dir", "", "root of the content-addressed blob cache the bundle references")
 	fs.StringVar(&f.role, "role", "", "install target role: console, control-plane or worker")
 	fs.StringVar(&f.format, "format", "human", "stdout format: human or json")
+	fs.StringVar(&f.supplyChainEvidence, "supply-chain-evidence", "", "optional cosign/SBOM/Trivy evidence bundle JSON for the offline supply-chain gate")
 	fs.DurationVar(&f.timeout, "timeout", 30*time.Second, "platform request timeout")
 	if err := fs.Parse(args); err != nil {
 		return fail(ReasonInvalidConfig, err.Error())
@@ -105,6 +108,24 @@ func (f *releaseFlags) loadVerifiedRelease() (toolkit.OfflineBundle, *toolkit.Re
 	return bundle, lock, success("")
 }
 
+// supplyChainState labels the CLI result of the optional offline supply-chain
+// gate. Without --supply-chain-evidence the gate is NOT evaluated; an evaluated
+// bundle must pass every locked image or the command fails closed before any
+// registration request is made.
+func (f *releaseFlags) evaluateSupplyChain(lock *toolkit.ReleaseLock) (string, *supplychain.GateVerdict, Result) {
+	if f.supplyChainEvidence == "" {
+		return "not-evaluated", nil, success("")
+	}
+	verdict, err := toolkit.EvaluateReleaseSupplyChain(lock, f.supplyChainEvidence)
+	if err != nil {
+		return "", nil, fail(ReasonInvalidConfig, "supply-chain gate input rejected: "+err.Error())
+	}
+	if !verdict.Passed {
+		return "", nil, fail(ReasonInvalidConfig, "supply-chain gate failed: "+strings.Join(verdict.ReasonCodes, ","))
+	}
+	return "passed", &verdict, success("")
+}
+
 // runReleaseRegister verifies the local closure first, then registers the same
 // content identity on the owning-plane release directory.
 func runReleaseRegister(ctx context.Context, env *Env, args []string) Result {
@@ -116,9 +137,12 @@ func runReleaseRegister(ctx context.Context, env *Env, args []string) Result {
 	if f.baseURL == "" {
 		return fail(ReasonInvalidConfig, "release register requires --platform-url")
 	}
-	bundle, _, out := f.loadVerifiedRelease()
+	bundle, lock, out := f.loadVerifiedRelease()
 	if out.ExitCode != ExitSuccess {
 		return out
+	}
+	if _, _, gateOut := f.evaluateSupplyChain(lock); gateOut.ExitCode != ExitSuccess {
+		return gateOut
 	}
 	client, err := newPlatformClient(clusterFlags{baseURL: f.baseURL, tokenFile: f.tokenFile, timeout: f.timeout})
 	if err != nil {
@@ -212,12 +236,20 @@ func runReleaseVerify(ctx context.Context, env *Env, args []string) Result {
 	if out.ExitCode != ExitSuccess {
 		return out
 	}
-	line := "release " + bundle.ReleaseID + "/" + bundle.ReleaseVersion + " role=" + f.role + " closure=ready"
+	supplyChain, verdict, gateOut := f.evaluateSupplyChain(lock)
+	if gateOut.ExitCode != ExitSuccess {
+		return gateOut
+	}
+	line := "release " + bundle.ReleaseID + "/" + bundle.ReleaseVersion + " role=" + f.role + " closure=ready supply-chain=" + supplyChain
 	if f.format == "json" {
 		payload := map[string]any{
 			"releaseId": bundle.ReleaseID, "releaseVersion": bundle.ReleaseVersion,
 			"role": f.role, "closure": "ready", "lockDigest": bundle.LockDigest,
 			"contentDigest": bundle.ContentDigest, "compatibility": lock.Compatibility,
+			"supplyChainGate": supplyChain,
+		}
+		if verdict != nil {
+			payload["supplyChain"] = verdict
 		}
 		if err := json.NewEncoder(env.Stdout).Encode(payload); err != nil {
 			return fail(ReasonOutputFailed, "cannot write release verification")

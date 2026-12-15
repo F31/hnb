@@ -6,7 +6,7 @@
 # an OCI registry or Rekor transparency log, and is not wired into deployment
 # admission. No image has been signed or scanned by this task.
 schemaVersion: hnb.supply-chain-gate/v1
-status: offline-verifier-not-integrated
+status: offline-verifier-opt-in-cli-preflight
 task: "HARD-004/4.6"
 
 engine:
@@ -19,6 +19,24 @@ engine:
   transparencyLog: false
   keylessOIDC: false
   wiredIntoDeployment: false
+  cliPreflight:
+    command: hnbctl release verify|register
+    flag: --supply-chain-evidence
+    optIn: true
+    default: not-evaluated
+    requiredForClosure: false
+    bundleSchema: hnb.supply-chain-evidence/v1
+    strictJSON: true
+    maxBundleBytes: 67108864
+    rejectSymlinks: true
+    gateModule: pkg/supplychain
+    gateFunction: EvaluateGate
+    loader: cmd/hnbctl/internal/toolkit/supply_chain.go
+    cli: cmd/hnbctl/internal/cli/release.go
+    tests:
+      - pkg/supplychain/supplychain_test.go
+      - cmd/hnbctl/internal/toolkit/supply_chain_test.go
+      - cmd/hnbctl/internal/cli/release_supply_chain_test.go
 
 signature:
   kind: cosign-simple-signing
@@ -82,9 +100,16 @@ production:
   liveCosignVerified: false
   liveTrivyScanned: false
   deploymentEnforcement: false
+  liveReleaseEvidence: false
+  installExecuteWired: false
 
 bindings:
   goContract: pkg/supplychain/contract.go
   goVerifier: pkg/supplychain/verify.go
   goTest: pkg/supplychain/supplychain_test.go
+  goBundle: pkg/supplychain/bundle.go
+  goLoader: cmd/hnbctl/internal/toolkit/supply_chain.go
+  goLoaderTest: cmd/hnbctl/internal/toolkit/supply_chain_test.go
+  goCLI: cmd/hnbctl/internal/cli/release.go
+  goCLITest: cmd/hnbctl/internal/cli/release_supply_chain_test.go
   doc: docs/security/supply-chain-gate.md

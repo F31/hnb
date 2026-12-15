@@ -1,8 +1,9 @@
 # 供应链门禁离线校验器（任务 4.6）
 
-> 状态：**offline-verifier-not-integrated**。本轮只交付纯 Go、stdlib-only 的
-> 离线证据校验器与静态门禁；没有运行 cosign、Trivy 或 Syft，没有访问 OCI
-> Registry 或 Rekor 透明日志，也没有把校验器接入发行或部署执行路径。
+> 状态：**offline-verifier-opt-in-cli-preflight**。本轮交付纯 Go、stdlib-only
+> 的离线证据校验器、静态门禁，以及 `hnbctl release verify/register` 的
+> **可选** 证据预检；没有运行 cosign、Trivy 或 Syft，没有访问 OCI Registry
+> 或 Rekor 透明日志，也没有把校验器接入部署/安装执行路径。
 > 不能把本交付描述为“镜像已签名”“已完成漏洞扫描”或“生产供应链门禁已 enforce”。
 
 ## 1. 范围与边界
@@ -18,7 +19,16 @@
 
 明确未做：不调用 `cosign verify`，不拉取 OCI 签名/attestation，不校验 keyless
 证书链或 OIDC 身份，不查询 Rekor，不执行 `trivy image`，不生成 SBOM，不安装
-准入控制器，不修改部署流程。
+准入控制器，不修改部署/安装执行流程。
+
+CLI 预检：`hnbctl release verify` 与 `hnbctl release register` 新增可选参数
+`--supply-chain-evidence <path>`，文件为 `hnb.supply-chain-evidence/v1` JSON
+（`{schemaVersion, images: [...]}`）。不提供该参数时门禁状态为
+`supply-chain=not-evaluated`（JSON `supplyChainGate`），校验结果与之前完全一致，
+不会因缺少证据而拒绝现有闭包；提供参数时必须对每个锁定镜像给出完整、无多余、
+无重复证据，任何输入错误、签名/SBOM/Trivy 失败或漏洞阻断都会使命令失败关闭，
+且 `release register` 在向平台发出注册请求之前拒绝。未接入
+`hnbctl install --execute` 或任何部署/准入路径，仍不是强制发布门禁。
 
 ## 2. 签名校验契约
 
@@ -63,13 +73,16 @@
 - 空锁文件、重复/非法镜像引用、缺失/多余/重复证据、策略弱化都使整体门禁失败；
   单个镜像的多个失败会聚合保留。
 - `pkg/supplychain/supplychain_test.go` 用真实 ECDSA 密钥、SPDX/CycloneDX JSON 与
-  Trivy JSON 覆盖正负路径；`scripts/validate_supply_chain_gate.py` 及负向单测把
-  Go 守卫、契约字段、文档、任务和登记册边界锁死。
+  Trivy JSON 覆盖正负路径；`cmd/hnbctl/internal/cli/release_supply_chain_test.go`
+  与 `cmd/hnbctl/internal/toolkit/supply_chain_test.go` 覆盖 CLI 默认不评估、有效
+  证据通过、篡改签名/CRITICAL/多余证据/缺报告/未知字段失败关闭、注册拒绝且不发
+  平台请求；`scripts/validate_supply_chain_gate.py` 及负向单测把 Go 守卫、契约
+  字段、文档、任务和登记册边界锁死。
 
 ## 6. 与生产就绪的关系
 
-本交付是离线校验器与契约，不是生产供应链实施。HARD-004 仍为 `blocked`，平台仍
-`productionAuthorized=false`。上线前仍需要：真实签名身份与密钥托管、对正式锁文件
-和 Harbor 镜像运行 `cosign verify`/`trivy image` 并保留证据、接入 OCI Referrer 或
-等价不可变关联、把门禁接到发行与部署路径，并完成失败回滚演练。在此之前 4.6
-复选框保持未勾。
+本交付是离线校验器、契约与可选 CLI 预检，不是生产供应链实施。HARD-004 仍为
+`blocked`，平台仍 `productionAuthorized=false`。上线前仍需要：真实签名身份与密钥
+托管、对正式锁文件和 Harbor 镜像运行 `cosign verify`/`trivy image` 并保留证据、
+接入 OCI Referrer 或等价不可变关联、把门禁接到发行与部署/安装执行路径，并完成
+失败回滚演练。在此之前 4.6 复选框保持未勾。
