@@ -2,10 +2,10 @@
   "schemaVersion": "hnb.repo-facts/v1",
   "source": "repository tree (no timestamps: the snapshot must be reproducible)",
   "counts": {
-    "cmdModules": 24,
-    "pkgModules": 20,
+    "cmdModules": 25,
+    "pkgModules": 21,
     "stagingModules": 3,
-    "workspaceModules": 47,
+    "workspaceModules": 49,
     "forwardMigrations": 120,
     "rollbackMigrations": 91,
     "migrationMaxSequence": 121,
@@ -50,6 +50,7 @@
       "projection-controller",
       "provider-bootstrap-refresher",
       "provider-conformance",
+      "provider-scaffold",
       "rbac-syncer",
       "runtime-target-lifecycle-provider",
       "tunnel-server"
@@ -74,6 +75,7 @@
       "router",
       "storage",
       "storagemetrics",
+      "supplychain",
       "tunnel"
     ],
     "stagingModules": [
@@ -121,7 +123,8 @@
     "missingDockerfiles": [
       "ai-extension",
       "hnbctl",
-      "provider-conformance"
+      "provider-conformance",
+      "provider-scaffold"
     ]
   }
 }

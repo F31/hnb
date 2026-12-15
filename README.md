@@ -25,7 +25,7 @@ HNB 是一个云原生运维平台，采用微内核 + Provider 架构，通过 
 
 ### Core services
 
-`cmd/` holds <!-- repo-facts:cmd_modules -->24<!-- /repo-facts:cmd_modules --> service
+`cmd/` holds <!-- repo-facts:cmd_modules -->25<!-- /repo-facts:cmd_modules --> service
 modules; `deploy/charts/hnb` packages them as
 <!-- repo-facts:helm_subcharts -->24<!-- /repo-facts:helm_subcharts --> subcharts behind one
 umbrella chart. The table below lists the ones an operator meets first, not the full set.
@@ -172,7 +172,7 @@ hnb/
 └── .github/workflows/ci.yml      # GitHub Actions CI
 ```
 
-The Go workspace spans <!-- repo-facts:workspace_modules -->47<!-- /repo-facts:workspace_modules -->
+The Go workspace spans <!-- repo-facts:workspace_modules -->49<!-- /repo-facts:workspace_modules -->
 modules across `cmd/`, `pkg/` and `staging/`; CI and `make` iterate that tree
 instead of a fixed list.
 

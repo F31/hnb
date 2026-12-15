@@ -58,10 +58,26 @@ jobs:
       # promotion-rollback bundle. Honest default is NOT_RUN; only a genuinely
       # production bundle with verified artifacts grades PRODUCTION.
       - run: python3 scripts/validate_ha_drill.py --profile docs/acceptance/ha-drill-profile.yaml --evidence docs/acceptance/ha-drill-evidence.yaml
-      # HARD-004 security evidence: lock session rotation/revocation semantics
-      # and deny the audit-trail/threat-checklist from claiming a fake approval.
-      # Live rotation drills and external security audits remain separate.
+      # HARD-004 security evidence: lock the 4.3 mTLS/SPIFFE design contract
+      # (audit-only default, exact peer matrix, no plaintext fallback, design
+      # boundary), the opt-in 4.4 server/client TLS wiring slice (disabled unless
+      # HNB_MTLS_* is set, fail-closed on partial config), its default-off chart
+      # values/Secret mount, opt-in audit spool volume (PVC in enforce) and
+      # fail-closed fsynced audit spool (required in enforce mode), plus
+      # session rotation/revocation semantics, and
+      # deny the audit-trail/threat-checklist from claiming a fake approval.
+      # Live mTLS rollout, rotation drills and external security audits remain
+      # separate.
       - run: python3 scripts/validate_security_hardening.py
+      # HARD-004 4.5: Kyverno admission policies (image source, tenant namespace,
+      # PDB, quota) stay authored-not-applied in Audit mode; the gate rejects any
+      # Enforce promotion, guard removal or false cluster-application claim.
+      - run: python3 scripts/validate_admission_policies.py
+      # HARD-004 4.6: offline stdlib-only supply-chain gate verifier for
+      # cosign-style signatures, SPDX/CycloneDX SBOM manifests and Trivy JSON;
+      # the gate rejects live-tool/production claims, algorithm widening,
+      # Trivy threshold weakening and deployment wiring until evidence exists.
+      - run: python3 scripts/validate_supply_chain_gate.py
       # HARD-004 4.1: pin the external IdP config + group/role mapping contract
       # (stdlib-only Go) to its functional config reference and operator doc.
       # Not a live IdP login (4.2) and not confused with platform-as-issuer.
@@ -230,7 +246,7 @@ jobs:
           python-version: "3.12"
       - run: python3 -m pip install --quiet pyyaml
       - name: Chart render / profile / CRD tests
-        run: cd deploy/charts/hnb && python3 -m unittest test_candidate_components test_profiles test_crds
+        run: cd deploy/charts/hnb && python3 -m unittest test_candidate_components test_mtls_values test_profiles test_crds
 
   # 12.5: the Vue UI suite had no CI job; contracts:test only covers the
   # generated API contracts, not a single component test.
