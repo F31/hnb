@@ -204,4 +204,4 @@ Portal (Vue plugin) ── HTTPS ──> apiserver (BFF/read model)
 3. Provider runtime 多角色是否会影响独立升级/隔离？
 4. Fleet 采用 Karmada 还是 OCM 作为默认？
 5. Nano/Edge 是否需要 SQLite 本地缓存？
-6. Temporal 评估阈值：并发、持续时长、补偿复杂度。
+6. Temporal 评估阈值：并发、持续时长、补偿复杂度。→ 已记录决策：见 `docs/operations/temporal-cadence-evaluation.yaml` / `.md`（任务 8.6），当前 `decision-recorded-not-triggered`，不采用。

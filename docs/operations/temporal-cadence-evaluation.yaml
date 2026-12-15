@@ -1,0 +1,99 @@
+# HARD-008 / task 8.6: Temporal/Cadence evaluation decision record.
+#
+# This is a DECISION RECORD, not a benchmark, not a prototype and not a
+# Temporal/Cadence integration. Thresholds are evaluation TRIGGERS derived from
+# the existing performance budgets; none has been measured in this repository.
+# The supported capacity envelope (8.3) is NOT PUBLISHED and backlog recovery
+# (8.5) has no approved drill, so the evaluation is NOT TRIGGERED and the
+# existing Operation Engine stays unchanged.
+schemaVersion: hnb.workflow-engine-evaluation/v1
+task: "HARD-008/8.6"
+status: decision-recorded-not-triggered
+decisionDate: "2026-12-15"
+subject: "Evaluate Temporal/Cadence only if thresholds are exceeded"
+
+decision:
+  outcome: do-not-adopt
+  operationEngineReplaced: false
+  temporalCadenceDependencyAdded: false
+  prototypeBuilt: false
+  triggered: false
+  triggerReason: no-published-capacity-envelope
+  rationale: >-
+    Thresholds can only be evaluated against a measured, published capacity
+    envelope and an approved backlog drill. Neither exists, so adopting an
+    external workflow engine now would be an unmeasured rewrite, not a
+    capacity decision. Re-evaluation is required when 8.3/8.5 evidence lands.
+
+currentBaseline:
+  engine: hnb-operation-worker-outbox-nats
+  operationEnginePreserved: true
+  envelopePublished: false
+  envelopeDoc: docs/acceptance/capacity-envelope-template.md
+  backlogDrillApproved: false
+  compensationMechanismExists: true
+  compensationReviewed: false
+
+# Trigger vocabulary. A trigger is "exceeded" only against production-grade
+# measurements from scripts/capacity_benchmark.py + capacity_envelope.py; a
+# lab/functional/NOT_RUN report, an Unknown signal or a missing sample can
+# never satisfy a trigger.
+thresholds:
+  measurementRequirement: production-evidence
+  evidenceGradesAccepted:
+    - PRODUCTION_EVIDENCE
+  rejectedEvidence:
+    - lab
+    - functional
+    - MEASURED-only
+    - NOT_RUN
+    - INVALID
+    - unknown-signal
+  concurrency:
+    scopeTargets: 1000
+    scopeOperations: 10000
+    submissionConcurrency: 100
+    submitP95MsBudget: 500
+    listOperationsP95MsBudget: 200
+    throughputSubmitRpsBudget: 100
+    source: docs/performance-budgets.md
+    trigger: sustained-budget-breach-after-8.4-optimization
+  duration:
+    operationStepP95SecondsBudget: 30
+    backlogRecoveryWindowSeconds: [300, 600]
+    source: docs/performance-budgets.md
+    trigger: step-or-recovery-budget-breach-after-8.4-optimization
+  compensationComplexity:
+    mechanismPresent: true
+    measuredSteps: null
+    reviewStatus: not-reviewed
+    trigger: not-assessed-requires-explicit-review
+
+evaluation:
+  status: not-triggered
+  evaluatedEngines: []
+  prototypeExists: false
+  benchmarkCompared: false
+  migrationPlanExists: false
+  adopted: false
+  reevaluationRequiredWhen:
+    - capacity-envelope-published-with-budget-breach
+    - backlog-recovery-drill-approved-with-breach
+    - compensation-complexity-reviewed-and-exceeds-budget
+
+production:
+  authorized: false
+  evidenceClass: decision-record-only
+  liveTemporalTested: false
+  liveCadenceTested: false
+  capacityEnvelopePublished: false
+
+bindings:
+  design: openspec/changes/production-platform-hardening/design.md
+  tasks: openspec/changes/production-platform-hardening/tasks.md
+  register: docs/acceptance/production-readiness-register.yaml
+  capacityEnvelope: docs/acceptance/capacity-envelope-template.md
+  performanceBudgets: docs/performance-budgets.md
+  sloDefinition: deploy/monitoring/hnb-slos.yaml
+  doc: docs/operations/temporal-cadence-evaluation.md
+  docIndex: docs/README.md

@@ -658,6 +658,8 @@
       no production evidence bundle. The skip and the static gate do **not**
       close 8.5; the checkbox stays open.
 - [ ] 8.6 (HARD-008) Evaluate Temporal/Cadence only if thresholds are exceeded; record decision.
+    - 2026-12-15 decision record: `docs/operations/temporal-cadence-evaluation.yaml` + `.md`, linked from design Open Question 6. The decision is `decision-recorded-not-triggered` / `do-not-adopt`: no external workflow dependency, prototype, benchmark comparison, migration plan or Operation Engine replacement. Trigger thresholds are bound to the existing submit/list/step/backlog budgets, and only `PRODUCTION_EVIDENCE` can trigger re-evaluation. `scripts/validate_temporal_evaluation.py` (8 checks) + 22 negative-control tests pin the decision and budget parity; CI runs the gate.
+    - NOT executed: the supported capacity envelope remains NOT PUBLISHED and no approved backlog recovery drill or production measurement exists. No threshold breach has been observed, so no Temporal/Cadence evaluation was triggered. The checkbox stays open until 8.3/8.5 evidence permits a real evaluation and records its outcome.
 
 ## 9. Fleet and Lightweight Profiles
 

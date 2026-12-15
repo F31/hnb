@@ -206,6 +206,7 @@ gates:
     blockers:
       - "supported capacity envelope is NOT PUBLISHED; no PRODUCTION_EVIDENCE benchmark"
       - "no measured PG/outbox/NATS/provider latency baseline"
+      - "8.6 Temporal/Cadence evaluation is a decision record only (`docs/operations/temporal-cadence-evaluation.yaml`): decision-recorded-not-triggered / do-not-adopt; no production capacity envelope or approved backlog drill, no threshold breach measured, no engine prototype or replacement"
     checks:
       - kind: contains
         path: docs/acceptance/capacity-envelope-template.md

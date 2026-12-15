@@ -97,6 +97,11 @@ jobs:
       # register/source coherence (not authorization) so CI stays green while
       # honest. A release job that needs production adds --require-authorized.
       - run: python3 scripts/validate_production_readiness.py
+      # HARD-008 8.6: pin the Temporal/Cadence evaluation DECISION record --
+      # thresholds equal the existing performance budgets, outcome stays
+      # do-not-adopt/not-triggered while no production capacity envelope
+      # exists, and any adopted-engine or measured-breach claim is rejected.
+      - run: python3 scripts/validate_temporal_evaluation.py
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - run: python3 -m unittest discover -s deploy/monitoring -p 'test_*.py'
       - run: python3 -m unittest discover -s deploy/compat -p 'test_*.py'
