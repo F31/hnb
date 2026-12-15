@@ -66,6 +66,11 @@ Usage (inside a Deployment env list):
 {{- $auditDir := $audit.mountPath | default "/var/run/hnb-mtls-audit" -}}
 {{- $auditFile := $audit.fileName | default "audit.jsonl" -}}
 {{- $claim := $audit.existingClaim | default "" -}}
+{{- $auditMaxBytes := $audit.maxBytes | default "" -}}
+{{- $auditRetention := $audit.retention | default "" -}}
+{{- if and (not $auditEnabled) (or (ne (toString $auditMaxBytes) "") (ne (toString $auditRetention) "")) -}}
+{{- fail "mtls.audit.maxBytes/retention require mtls.audit.enabled" -}}
+{{- end -}}
 {{- if $auditEnabled -}}
 {{- if not (hasPrefix "/" (toString $auditDir)) -}}
 {{- fail "mtls.audit.mountPath must be an absolute path" -}}
@@ -81,6 +86,12 @@ Usage (inside a Deployment env list):
 {{- end -}}
 {{- if and (eq $mode "enforce") (not $claim) -}}
 {{- fail "mtls.audit.existingClaim is required when mtls.mode is enforce" -}}
+{{- end -}}
+{{- if and (ne (toString $auditMaxBytes) "") (not (regexMatch "^[1-9][0-9]*$" (toString $auditMaxBytes))) -}}
+{{- fail "mtls.audit.maxBytes must be a positive integer" -}}
+{{- end -}}
+{{- if and (ne (toString $auditRetention) "") (not (regexMatch "^[1-9][0-9]*$" (toString $auditRetention))) -}}
+{{- fail "mtls.audit.retention must be a positive integer" -}}
 {{- end -}}
 {{- else if eq $mode "enforce" -}}
 {{- fail "mtls.audit.enabled is required when mtls.mode is enforce" -}}
@@ -100,6 +111,14 @@ Usage (inside a Deployment env list):
 {{- if $auditEnabled }}
 - name: HNB_MTLS_AUDIT_FILE
   value: {{ printf "%s/%s" (toString $auditDir) (toString $auditFile) | quote }}
+{{- if ne (toString $auditMaxBytes) "" }}
+- name: HNB_MTLS_AUDIT_MAX_BYTES
+  value: {{ toString $auditMaxBytes | quote }}
+{{- end }}
+{{- if ne (toString $auditRetention) "" }}
+- name: HNB_MTLS_AUDIT_RETENTION
+  value: {{ toString $auditRetention | quote }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end -}}

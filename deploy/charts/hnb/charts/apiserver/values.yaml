@@ -79,3 +79,7 @@ mtls:
     mountPath: /var/run/hnb-mtls-audit
     fileName: audit.jsonl
     existingClaim: ""
+    # Optional rotation overrides rendered as HNB_MTLS_AUDIT_MAX_BYTES and
+    # HNB_MTLS_AUDIT_RETENTION. Empty uses the Go defaults (64 MiB, 8 files).
+    maxBytes: ""
+    retention: ""

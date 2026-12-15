@@ -148,8 +148,11 @@ rolloutSlice:
   auditPersisted: false
   # 2026-12-15 audit sink slice: JSONL file selected by HNB_MTLS_AUDIT_FILE,
   # fsynced per record. Enforce mode refuses to start without the file; any
-  # audit write failure fails the handshake closed. No rotation, no central
-  # shipping, no database row and no cluster volume wiring.
+  # audit write failure fails the handshake closed. The spool rotates before a
+  # record would exceed the size limit (atomic close/rename/open ordered by
+  # directory fsync), keeps a bounded number of rotated files and fails closed
+  # on any rotation or prune error. No central shipping, no database row and
+  # no cluster volume wiring.
   auditSink:
     status: implemented-opt-in-not-cluster-wired
     schemaVersion: hnb.mtls-audit/v1
@@ -159,6 +162,16 @@ rolloutSlice:
     failClosedOnWriteError: true
     requiredInEnforce: true
     enabledInCluster: false
+    rotation:
+      status: implemented-opt-in-not-cluster-wired
+      defaultMaxBytes: 67108864
+      defaultRetention: 8
+      maxBytesEnv: HNB_MTLS_AUDIT_MAX_BYTES
+      retentionEnv: HNB_MTLS_AUDIT_RETENTION
+      atomicRename: true
+      pruneBeyondRetention: true
+      failClosedOnRotationError: true
+      envOverridesValidated: true
   # Chart opt-in: disabled by default, renders no HNB_MTLS_* variable and no
   # Secret mount until enabled. Enabling fails closed on invalid mode, wildcard
   # trust domain/peer, duplicate peer or missing Secret. The audit spool volume
@@ -171,6 +184,8 @@ rolloutSlice:
     secretMountPath: /var/run/hnb-mtls
     auditVolumeMountPath: /var/run/hnb-mtls-audit
     auditFileEnv: HNB_MTLS_AUDIT_FILE
+    auditMaxBytesEnv: HNB_MTLS_AUDIT_MAX_BYTES
+    auditRetentionEnv: HNB_MTLS_AUDIT_RETENTION
     auditDefaultEnabled: false
     auditRequiresClaimInEnforce: true
     templates:
@@ -181,10 +196,11 @@ rolloutSlice:
     Opt-in server and partial client listener/client wiring only, not the full
     4.4 rollout. HNB_MTLS_CLIENT_PEERS is the outbound expected-server list,
     separate from the inbound HNB_MTLS_ALLOWED_PEERS list. The audit sink is an
-    opt-in local JSONL spool, not a central audit table or log pipeline. Charts
-    expose the same opt-in with a read-only 0440 Secret mount plus an optional
-    writable spool volume (PVC claim or ephemeral emptyDir); no cluster enables
-    either switch.
+    opt-in local JSONL spool with size-based rotation and bounded retention, not
+    a central audit table or log pipeline. Charts expose the same opt-in with a
+    read-only 0440 Secret mount plus an optional writable spool volume (PVC
+    claim or ephemeral emptyDir) and optional rotation overrides; no cluster
+    enables either switch.
 
 production:
   authorized: false

@@ -420,12 +420,14 @@ class SecurityHardeningTests(unittest.TestCase):
     # ---- 4.4 audit sink ---------------------------------------------------
     def test_mtls_audit_sink_append_removed_rejected(self) -> None:
         clone_tree(self.root)
-        self._edit("pkg/iam/mtls_audit.go", "os.O_APPEND", "os.O_TRUNC")
+        self._edit("pkg/iam/mtls_audit.go", "os.O_APPEND", "os.O_TRUNC",
+                   all_occurrences=True)
         self._assert_fails("MTLS_AUDIT_SINK_GUARDS")
 
     def test_mtls_audit_sink_sync_removed_rejected(self) -> None:
         clone_tree(self.root)
-        self._edit("pkg/iam/mtls_audit.go", "s.file.Sync()", "nil")
+        self._edit("pkg/iam/mtls_audit.go", "s.file.Sync()", "nil",
+                   all_occurrences=True)
         self._assert_fails("MTLS_AUDIT_SINK_GUARDS")
 
     def test_mtls_audit_enforce_file_requirement_removed_rejected(self) -> None:
@@ -436,8 +438,8 @@ class SecurityHardeningTests(unittest.TestCase):
 
     def test_mtls_audit_symlink_guard_removed_rejected(self) -> None:
         clone_tree(self.root)
-        self._edit("pkg/iam/mtls_audit.go", "before.Mode()&os.ModeSymlink != 0",
-                   "before.Mode()&0 != 0")
+        self._edit("pkg/iam/mtls_audit.go", "os.ModeSymlink", "0",
+                   all_occurrences=True)
         self._assert_fails("MTLS_AUDIT_SINK_GUARDS")
 
     def test_mtls_audit_test_removal_rejected(self) -> None:
@@ -538,6 +540,47 @@ class SecurityHardeningTests(unittest.TestCase):
                    "auditRequiresClaimInEnforce: true",
                    "auditRequiresClaimInEnforce: false")
         self._assert_fails("MTLS_ROLLOUT_SLICE_BOUND")
+
+
+    def test_mtls_audit_rotation_fail_closed_claim_rejected(self) -> None:
+        clone_tree(self.root)
+        self._edit("docs/security/mtls-spiffe-design.yaml",
+                   "failClosedOnRotationError: true",
+                   "failClosedOnRotationError: false")
+        self._assert_fails("MTLS_ROLLOUT_SLICE_BOUND")
+
+    def test_mtls_audit_rotation_o_excl_removed_rejected(self) -> None:
+        clone_tree(self.root)
+        self._edit("pkg/iam/mtls_audit.go", "os.O_EXCL", "0")
+        self._assert_fails("MTLS_AUDIT_SINK_GUARDS")
+
+    def test_mtls_audit_rotation_rename_removed_rejected(self) -> None:
+        clone_tree(self.root)
+        self._edit("pkg/iam/mtls_audit.go", "os.Rename(s.path, target)",
+                   "error(nil)")
+        self._assert_fails("MTLS_AUDIT_SINK_GUARDS")
+
+    def test_mtls_audit_rotation_test_removed_rejected(self) -> None:
+        clone_tree(self.root)
+        self._edit("pkg/iam/mtls_audit_test.go",
+                   "TestMTLSAuditFileSinkRotationFailureFailsClosed",
+                   "TestRemovedRotationFailure")
+        self._assert_fails("MTLS_AUDIT_TESTS_BOUND")
+
+    def test_mtls_chart_audit_rotation_env_guard_removed_rejected(self) -> None:
+        clone_tree(self.root)
+        for chart in ("platform-api", "apiserver", "operation-worker"):
+            self._edit(f"deploy/charts/hnb/charts/{chart}/templates/_mtls.tpl",
+                       "- name: HNB_MTLS_AUDIT_MAX_BYTES",
+                       "- name: HNB_MTLS_AUDIT_OTHER")
+        self._assert_fails("MTLS_CHART_OPT_IN")
+
+    def test_mtls_chart_audit_rotation_default_claimed_rejected(self) -> None:
+        clone_tree(self.root)
+        self._edit("deploy/charts/hnb/charts/platform-api/values.yaml",
+                   '    maxBytes: ""\n    retention: ""',
+                   '    maxBytes: "1024"\n    retention: ""')
+        self._assert_fails("MTLS_CHART_OPT_IN")
 
 
 if __name__ == "__main__":

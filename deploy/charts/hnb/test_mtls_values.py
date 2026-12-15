@@ -251,6 +251,45 @@ class MtlsChartValuesTests(unittest.TestCase):
                                     f"{label} unexpectedly rendered")
                 self.assertIn(expect, result.stderr)
 
+    def test_audit_rotation_overrides_render_only_when_set(self):
+        result = render(enable("platform-api", [APISERVER_PEER],
+                               audit={"enabled": True}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env = {e["name"]: e.get("value")
+               for e in deployment(result.stdout, "platform-api")
+               ["spec"]["template"]["spec"]["containers"][0]["env"]}
+        self.assertNotIn("HNB_MTLS_AUDIT_MAX_BYTES", env)
+        self.assertNotIn("HNB_MTLS_AUDIT_RETENTION", env)
+        tuned = render(enable("platform-api", [APISERVER_PEER],
+                              audit={"enabled": True, "maxBytes": "1048576",
+                                     "retention": "3"}))
+        self.assertEqual(tuned.returncode, 0, tuned.stderr)
+        env = {e["name"]: e.get("value")
+               for e in deployment(tuned.stdout, "platform-api")
+               ["spec"]["template"]["spec"]["containers"][0]["env"]}
+        self.assertEqual(env["HNB_MTLS_AUDIT_MAX_BYTES"], "1048576")
+        self.assertEqual(env["HNB_MTLS_AUDIT_RETENTION"], "3")
+
+    def test_invalid_audit_rotation_configuration_fails_closed(self):
+        orphan = render(enable("platform-api", [APISERVER_PEER],
+                               audit={"enabled": False, "maxBytes": "1024"}))
+        self.assertNotEqual(orphan.returncode, 0)
+        self.assertIn("mtls.audit.maxBytes/retention require mtls.audit.enabled",
+                      orphan.stderr)
+        cases = [
+            ("zero maxBytes", {"maxBytes": "0"}, "mtls.audit.maxBytes must be a positive integer"),
+            ("negative retention", {"retention": "-1"}, "mtls.audit.retention must be a positive integer"),
+            ("non-numeric maxBytes", {"maxBytes": "1Mi"}, "mtls.audit.maxBytes must be a positive integer"),
+            ("fractional retention", {"retention": "1.5"}, "mtls.audit.retention must be a positive integer"),
+        ]
+        for label, audit, expect in cases:
+            with self.subTest(case=label):
+                result = render(enable("platform-api", [APISERVER_PEER],
+                                       audit={"enabled": True, **audit}))
+                self.assertNotEqual(result.returncode, 0,
+                                    f"{label} unexpectedly rendered")
+                self.assertIn(expect, result.stderr)
+
     def test_empty_peer_list_fails_closed_for_both_roles(self):
         for component in ("platform-api", "apiserver"):
             with self.subTest(component=component):

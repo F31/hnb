@@ -3,6 +3,7 @@ package iam
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -286,5 +287,191 @@ func TestOpenMTLSAuditFromEnvFailsClosedOnBadAuditPath(t *testing.T) {
 	}
 	if _, _, err := OpenMTLSAuditFromEnv(envMap(values), nil); !errors.Is(err, ErrMTLSAudit) {
 		t.Fatalf("unopenable audit file err=%v, want ErrMTLSAudit", err)
+	}
+}
+
+func TestMTLSAuditFileSinkRotationPreservesEveryRecord(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.jsonl")
+	sink, err := OpenMTLSAuditFileSinkWithRotation(path, MTLSAuditRotation{MaxBytes: 700, Retention: 100})
+	if err != nil {
+		t.Fatalf("open rotating sink: %v", err)
+	}
+	const total = 25
+	for i := 0; i < total; i++ {
+		event := testAuditEvent(PeerOutcomeObserved, PeerReasonNotAllowed,
+			fmt.Sprintf("peer-%03d", i), time.Now().UTC())
+		if err := sink.Write(event); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read dir: %v", err)
+	}
+	if len(entries) < 3 {
+		t.Fatalf("expected multiple rotated files, got %d", len(entries))
+	}
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			t.Fatalf("read %s: %v", entry.Name(), err)
+		}
+		if int64(len(raw)) > 700 {
+			t.Fatalf("%s size=%d exceeds max bytes", entry.Name(), len(raw))
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			if line == "" {
+				continue
+			}
+			var record MTLSAuditRecord
+			if err := json.Unmarshal([]byte(line), &record); err != nil {
+				t.Fatalf("%s has torn line: %v", entry.Name(), err)
+			}
+			if seen[record.PeerIdentity] {
+				t.Fatalf("duplicated record %q", record.PeerIdentity)
+			}
+			seen[record.PeerIdentity] = true
+		}
+	}
+	if len(seen) != total {
+		t.Fatalf("records preserved=%d, want %d", len(seen), total)
+	}
+}
+
+func TestMTLSAuditFileSinkRotationPrunesToRetentionAndKeepsUnrelatedFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.jsonl")
+	unrelated := filepath.Join(dir, "audit.jsonl.keep")
+	if err := os.WriteFile(unrelated, []byte("keep\n"), 0o600); err != nil {
+		t.Fatalf("write unrelated: %v", err)
+	}
+	sink, err := OpenMTLSAuditFileSinkWithRotation(path, MTLSAuditRotation{MaxBytes: 400, Retention: 2})
+	if err != nil {
+		t.Fatalf("open rotating sink: %v", err)
+	}
+	for i := 0; i < 40; i++ {
+		event := testAuditEvent(PeerOutcomeObserved, PeerReasonAllowed,
+			fmt.Sprintf("peer-%03d", i), time.Now().UTC())
+		if err := sink.Write(event); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read dir: %v", err)
+	}
+	var rotated []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, "audit.jsonl.") {
+			if name == "audit.jsonl.keep" {
+				continue
+			}
+			if mtlsAuditRotatedSuffix.MatchString(strings.TrimPrefix(name, "audit.jsonl.")) {
+				rotated = append(rotated, name)
+			}
+		}
+	}
+	if len(rotated) != 2 {
+		t.Fatalf("rotated files=%v, want exactly retention=2", rotated)
+	}
+	raw, err := os.ReadFile(unrelated)
+	if err != nil || string(raw) != "keep\n" {
+		t.Fatalf("unrelated file changed: raw=%q err=%v", string(raw), err)
+	}
+}
+
+func TestMTLSAuditFileSinkRotationFailureFailsClosed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("removing an open file is not supported on Windows")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.jsonl")
+	sink, err := OpenMTLSAuditFileSinkWithRotation(path, MTLSAuditRotation{MaxBytes: 100, Retention: 2})
+	if err != nil {
+		t.Fatalf("open rotating sink: %v", err)
+	}
+	defer sink.Close()
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("remove spool path: %v", err)
+	}
+	event := testAuditEvent(PeerOutcomeObserved, PeerReasonNotAllowed, clientID, time.Now().UTC())
+	if err := sink.Write(event); err != nil {
+		t.Fatalf("first write (before rotation) should succeed: %v", err)
+	}
+	if err := sink.Write(event); !errors.Is(err, ErrMTLSAudit) {
+		t.Fatalf("rotation failure err=%v, want ErrMTLSAudit", err)
+	}
+	if err := sink.Write(event); !errors.Is(err, ErrMTLSAudit) {
+		t.Fatalf("write after rotation failure err=%v, want ErrMTLSAudit", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed rotation must not create a successor spool: stat err=%v", err)
+	}
+}
+
+func TestMTLSAuditRotationEnvValidation(t *testing.T) {
+	dir := t.TempDir()
+	base := map[string]string{
+		MTLSEnvMode:      string(MTLSModeAuditOnly),
+		MTLSEnvAuditFile: filepath.Join(dir, "audit.jsonl"),
+	}
+	invalid := []map[string]string{
+		{MTLSEnvAuditMaxBytes: "0"},
+		{MTLSEnvAuditMaxBytes: "-1"},
+		{MTLSEnvAuditMaxBytes: "abc"},
+		{MTLSEnvAuditRetention: "0"},
+		{MTLSEnvAuditRetention: "1.5"},
+		{MTLSEnvAuditMaxBytes: "1024", MTLSEnvAuditRetention: "0"},
+	}
+	for _, extra := range invalid {
+		values := map[string]string{}
+		for k, v := range base {
+			values[k] = v
+		}
+		for k, v := range extra {
+			values[k] = v
+		}
+		if _, _, err := OpenMTLSAuditFromEnv(envMap(values), nil); !errors.Is(err, ErrMTLSAudit) {
+			t.Fatalf("invalid rotation env %v err=%v, want ErrMTLSAudit", extra, err)
+		}
+	}
+	orphan := map[string]string{
+		MTLSEnvMode:          string(MTLSModeAuditOnly),
+		MTLSEnvAuditMaxBytes: "1024",
+	}
+	if _, _, err := OpenMTLSAuditFromEnv(envMap(orphan), nil); !errors.Is(err, ErrMTLSAudit) {
+		t.Fatalf("rotation override without audit file err=%v, want ErrMTLSAudit", err)
+	}
+	values := map[string]string{}
+	for k, v := range base {
+		values[k] = v
+	}
+	values[MTLSEnvAuditMaxBytes] = "400"
+	values[MTLSEnvAuditRetention] = "1"
+	hook, closeFn, err := OpenMTLSAuditFromEnv(envMap(values), nil)
+	if err != nil {
+		t.Fatalf("valid rotation env: %v", err)
+	}
+	event := testAuditEvent(PeerOutcomeObserved, PeerReasonAllowed, clientID, time.Now().UTC())
+	for i := 0; i < 8; i++ {
+		if err := hook(event); err != nil {
+			t.Fatalf("hook write %d: %v", i, err)
+		}
+	}
+	if err := closeFn(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	matches, err := filepath.Glob(filepath.Join(dir, "audit.jsonl.*"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("rotated files=%v err=%v, want exactly retention=1", matches, err)
 	}
 }

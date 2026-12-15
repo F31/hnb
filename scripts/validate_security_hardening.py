@@ -442,9 +442,19 @@ def evaluate(root: Path) -> dict[str, Any]:
         audit_guards = [
             "MTLSAuditSchemaVersion = \"hnb.mtls-audit/v1\"",
             "MTLSEnvAuditFile = \"HNB_MTLS_AUDIT_FILE\"",
-            "func OpenMTLSAuditFileSink",
+            "MTLSEnvAuditMaxBytes = \"HNB_MTLS_AUDIT_MAX_BYTES\"",
+            "MTLSEnvAuditRetention = \"HNB_MTLS_AUDIT_RETENTION\"",
+            "MTLSAuditDefaultMaxBytes int64 = 64 << 20",
+            "MTLSAuditDefaultRetention = 8",
+            "func OpenMTLSAuditFileSinkWithRotation",
             "os.O_APPEND",
+            "os.O_EXCL",
             "s.file.Sync()",
+            "os.Rename(s.path, target)",
+            "func (s *MTLSAuditFileSink) pruneLocked",
+            "mtlsAuditRotatedSuffix = regexp.MustCompile",
+            "syncMTLSAuditDir(filepath.Dir(s.path))",
+            "s.failed = err",
             "os.ModeSymlink",
             "func OpenMTLSAuditFromEnv",
             "%s is required in enforce mode",
@@ -466,6 +476,10 @@ def evaluate(root: Path) -> dict[str, Any]:
             "TestOpenMTLSAuditFromEnvWritesFileAndLogs",
             "TestOpenMTLSAuditFromEnvRejectsAuditFileWithoutIdentityConfig",
             "TestOpenMTLSAuditFromEnvFailsClosedOnBadAuditPath",
+            "TestMTLSAuditFileSinkRotationPreservesEveryRecord",
+            "TestMTLSAuditFileSinkRotationPrunesToRetentionAndKeepsUnrelatedFiles",
+            "TestMTLSAuditFileSinkRotationFailureFailsClosed",
+            "TestMTLSAuditRotationEnvValidation",
         ]
         mtls_audit_test = read(root, MTLS_AUDIT_GO_TEST)
         missing_audit_tests = [t for t in audit_test_names if t not in mtls_audit_test]
@@ -505,6 +519,7 @@ def evaluate(root: Path) -> dict[str, Any]:
         rollout = sp.get("rolloutSlice") or {}
         chart_wiring = rollout.get("chartWiring") or {}
         audit_sink = rollout.get("auditSink") or {}
+        audit_rotation = audit_sink.get("rotation") or {}
         chart_tpl_paths = [f"deploy/charts/hnb/charts/{c}/templates/_mtls.tpl"
                            for c in MTLS_CHART_DIRS]
         check("MTLS_ROLLOUT_SLICE_BOUND",
@@ -522,6 +537,15 @@ def evaluate(root: Path) -> dict[str, Any]:
               and audit_sink.get("failClosedOnWriteError") is True
               and audit_sink.get("requiredInEnforce") is True
               and audit_sink.get("enabledInCluster") is False
+              and audit_rotation.get("status") == "implemented-opt-in-not-cluster-wired"
+              and audit_rotation.get("defaultMaxBytes") == 67108864
+              and audit_rotation.get("defaultRetention") == 8
+              and audit_rotation.get("maxBytesEnv") == "HNB_MTLS_AUDIT_MAX_BYTES"
+              and audit_rotation.get("retentionEnv") == "HNB_MTLS_AUDIT_RETENTION"
+              and audit_rotation.get("atomicRename") is True
+              and audit_rotation.get("pruneBeyondRetention") is True
+              and audit_rotation.get("failClosedOnRotationError") is True
+              and audit_rotation.get("envOverridesValidated") is True
               and rollout.get("serverEntryPoints") == [PROVIDER_HTTP, PLATFORM_API_MAIN]
               and rollout.get("clientEntryPoints") == [APISERVER_PLATFORM_CLIENT, OPERATION_WORKER_HTTP]
               and chart_wiring.get("charts") == list(MTLS_CHART_DIRS)
@@ -529,6 +553,8 @@ def evaluate(root: Path) -> dict[str, Any]:
               and chart_wiring.get("secretMountPath") == "/var/run/hnb-mtls"
               and chart_wiring.get("auditVolumeMountPath") == "/var/run/hnb-mtls-audit"
               and chart_wiring.get("auditFileEnv") == "HNB_MTLS_AUDIT_FILE"
+              and chart_wiring.get("auditMaxBytesEnv") == "HNB_MTLS_AUDIT_MAX_BYTES"
+              and chart_wiring.get("auditRetentionEnv") == "HNB_MTLS_AUDIT_RETENTION"
               and chart_wiring.get("auditDefaultEnabled") is False
               and chart_wiring.get("auditRequiresClaimInEnforce") is True
               and chart_wiring.get("templates") == chart_tpl_paths
@@ -551,7 +577,12 @@ def evaluate(root: Path) -> dict[str, Any]:
             "mountPath: /var/run/hnb-mtls",
             "defaultMode: 0440",
             "HNB_MTLS_AUDIT_FILE",
+            "HNB_MTLS_AUDIT_MAX_BYTES",
+            "HNB_MTLS_AUDIT_RETENTION",
             "mtls.audit.enabled requires mtls.enabled",
+            "mtls.audit.maxBytes/retention require mtls.audit.enabled",
+            "mtls.audit.maxBytes must be a positive integer",
+            "mtls.audit.retention must be a positive integer",
             "mtls.audit.mountPath must be an absolute path",
             "mtls.audit.mountPath must not overlap /var/run/hnb-mtls",
             "mtls.audit.fileName must be a plain file name",
@@ -585,6 +616,8 @@ def evaluate(root: Path) -> dict[str, Any]:
                         "mountPath": "/var/run/hnb-mtls-audit",
                         "fileName": "audit.jsonl",
                         "existingClaim": "",
+                        "maxBytes": "",
+                        "retention": "",
                     }):
                 chart_problems.append(f"{chart}:values")
             if not (f'include "hnb.mtlsEnv" (dict "root" $ "role" "{role}")' in deployment
