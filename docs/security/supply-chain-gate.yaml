@@ -1,0 +1,90 @@
+# Offline supply-chain gate verifier for HARD-004 / task 4.6.
+#
+# OFFLINE VERIFIER ONLY. The Go package verifies evidence a caller already
+# collected (cosign-style key-based signature, SPDX/CycloneDX SBOM manifest and
+# Trivy JSON report). It does not run cosign, Trivy or Syft, does not contact
+# an OCI registry or Rekor transparency log, and is not wired into deployment
+# admission. No image has been signed or scanned by this task.
+schemaVersion: hnb.supply-chain-gate/v1
+status: offline-verifier-not-integrated
+task: "HARD-004/4.6"
+
+engine:
+  name: stdlib-go-verifier
+  package: pkg/supplychain
+  contractVersion: "1.0.0"
+  liveCosign: false
+  liveTrivy: false
+  registryFetch: false
+  transparencyLog: false
+  keylessOIDC: false
+  wiredIntoDeployment: false
+
+signature:
+  kind: cosign-simple-signing
+  payloadType: cosign container image signature
+  algorithm: ecdsa-p256-sha256
+  publicKeyFormat: pkix-public-key-pem
+  exactSubjectName: true
+  exactSubjectDigest: true
+  acceptedAlgorithms:
+    - ecdsa-p256-sha256
+
+sbom:
+  required: true
+  formats:
+    - spdx-json
+    - cyclonedx-json
+  manifestDigest: sha256
+  requirePackages: true
+  fileBinding: lock-name-convention
+
+trivy:
+  required: true
+  schemaVersion: 2
+  requireResultsArray: true
+  requireArtifactMatch: true
+  blockedSeverities:
+    - CRITICAL
+    - HIGH
+  closedSeveritySet:
+    - CRITICAL
+    - HIGH
+    - MEDIUM
+    - LOW
+  rejectUnknownSeverity: true
+
+gate:
+  requireEveryLockedImage: true
+  rejectExtraEvidence: true
+  failClosed: true
+  reasonCodes:
+    - GATE_PASSED
+    - LOCK_INVALID
+    - POLICY_INVALID
+    - EVIDENCE_MISMATCH
+    - SIGNATURE_MISSING
+    - SIGNATURE_KEY_INVALID
+    - SIGNATURE_ALGORITHM_UNSUPPORTED
+    - SIGNATURE_INVALID
+    - SIGNATURE_SUBJECT_MISMATCH
+    - SBOM_DIGEST_MISMATCH
+    - SBOM_INVALID
+    - SBOM_MISSING
+    - TRIVY_INVALID
+    - TRIVY_MISSING
+    - TRIVY_SUBJECT_MISMATCH
+    - TRIVY_VULNERABILITY_BLOCKED
+
+production:
+  authorized: false
+  evidenceClass: offline-verifier-only
+  liveCosignVerified: false
+  liveTrivyScanned: false
+  deploymentEnforcement: false
+
+bindings:
+  goContract: pkg/supplychain/contract.go
+  goVerifier: pkg/supplychain/verify.go
+  goTest: pkg/supplychain/supplychain_test.go
+  doc: docs/security/supply-chain-gate.md

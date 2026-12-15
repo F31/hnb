@@ -45,6 +45,7 @@ use (
 	pkg/router
 	pkg/storage
 	pkg/storagemetrics
+	pkg/supplychain
 	pkg/tunnel
 	staging/api
 	staging/client-go
