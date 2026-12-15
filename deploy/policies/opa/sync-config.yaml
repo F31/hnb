@@ -1,0 +1,17 @@
+# Gatekeeper inventory sync Config required by the PDB equivalent
+# (HARD-004 / task 4.5). AUTHORED ONLY: no Gatekeeper controller is deployed
+# and this Config is not applied to any cluster. Without it the PDB inventory
+# lookup is empty, so the dryrun policy reports a violation fail-closed.
+apiVersion: config.gatekeeper.sh/v1alpha1
+kind: Config
+metadata:
+  name: hnb-pdb-inventory
+  namespace: gatekeeper-system
+  annotations:
+    hnb.cloud/task: "HARD-004/4.5"
+spec:
+  sync:
+    syncOnly:
+      - group: "policy"
+        version: "v1"
+        kind: "PodDisruptionBudget"

@@ -1,0 +1,35 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: hnb-image-source
+  annotations:
+    policies.kyverno.io/title: HNB image source and digest pinning
+    policies.kyverno.io/category: Supply Chain
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Requires every container image to come from the allowlisted registry and
+      to be pinned by an immutable @sha256: digest. Draft policy in Audit mode;
+      not applied to any cluster.
+    hnb.cloud/task: "HARD-004/4.5"
+spec:
+  validationFailureAction: Audit
+  background: true
+  rules:
+    - name: require-allowlisted-registry-and-digest
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      validate:
+        message: >-
+          Every container image must come from the allowlisted registry
+          registry.hnb.local/ and be pinned by an immutable @sha256: digest.
+        pattern:
+          spec:
+            containers:
+              - image: "registry.hnb.local/*@sha256:*"
+            =(initContainers):
+              - image: "registry.hnb.local/*@sha256:*"
+            =(ephemeralContainers):
+              - image: "registry.hnb.local/*@sha256:*"

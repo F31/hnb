@@ -1,0 +1,54 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: hnb-tenant-namespace
+  annotations:
+    policies.kyverno.io/title: HNB tenant namespace identity and placement
+    policies.kyverno.io/category: Multi-tenancy
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Tenant namespaces follow the t-<tenant>-w-<workspace> convention and must
+      carry non-empty hnb.cloud/tenant-id and hnb.cloud/workspace-id labels.
+      Tenant-labelled workloads may only run in tenant namespaces. Draft policy
+      in Audit mode; not applied to any cluster.
+    hnb.cloud/task: "HARD-004/4.5"
+spec:
+  validationFailureAction: Audit
+  background: true
+  rules:
+    - name: require-tenant-and-workspace-labels
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+              names:
+                - "t-*-w-*"
+      validate:
+        message: >-
+          A tenant namespace (t-<tenant>-w-<workspace>) must carry non-empty
+          hnb.cloud/tenant-id and hnb.cloud/workspace-id labels.
+        pattern:
+          metadata:
+            labels:
+              hnb.cloud/tenant-id: "?*"
+              hnb.cloud/workspace-id: "?*"
+    - name: tenant-workloads-stay-in-tenant-namespaces
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      validate:
+        message: >-
+          A workload labelled hnb.cloud/tenant-id may only run in a tenant
+          namespace matching t-<tenant>-w-<workspace>.
+        deny:
+          conditions:
+            all:
+              - key: '{{ request.object.metadata.labels."hnb.cloud/tenant-id" || "" }}'
+                operator: NotEquals
+                value: ""
+              - key: "{{ request.namespace }}"
+                operator: NotMatches
+                value: "^t-[a-z0-9-]+-w-[a-z0-9-]+$"

@@ -1,0 +1,69 @@
+# OPA Gatekeeper equivalent for HARD-004 / task 4.5 (PDB domain).
+#
+# AUTHORED ONLY. No Gatekeeper controller is deployed, no ConstraintTemplate,
+# Constraint or inventory Config is applied to a cluster and no admission
+# request was exercised. The Constraint uses enforcementAction dryrun, the
+# Gatekeeper equivalent of Audit. PDB lookup reads the synced inventory
+# (sync-config.yaml); without that Config the lookup is undefined and the
+# policy reports a violation, which is fail-closed.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: hnbpdb
+  annotations:
+    hnb.cloud/task: "HARD-004/4.5"
+spec:
+  crd:
+    spec:
+      names:
+        kind: HnbRequirePdb
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            namespace:
+              type: string
+            components:
+              type: array
+              items:
+                type: string
+            minReplicas:
+              type: integer
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package hnbpdb
+
+        violation[{"msg": msg}] {
+          input.review.object.kind == "Deployment"
+          input.review.namespace == input.parameters.namespace
+          name := input.review.object.metadata.name
+          name == input.parameters.components[_]
+          replicas := object.get(input.review.object.spec, "replicas", 1)
+          replicas >= input.parameters.minReplicas
+          not data.inventory.namespace[input.review.namespace]["policy/v1"]["PodDisruptionBudget"][name]
+          msg := sprintf("Deployment %s has %d replicas and requires a same-named PodDisruptionBudget", [name, replicas])
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: HnbRequirePdb
+metadata:
+  name: hnb-require-pdb
+  annotations:
+    hnb.cloud/task: "HARD-004/4.5"
+spec:
+  enforcementAction: dryrun
+  match:
+    kinds:
+      - apiGroups: ["apps"]
+        kinds: ["Deployment"]
+    namespaces: ["hnb-system"]
+  parameters:
+    namespace: hnb-system
+    components:
+      - platform-api
+      - apiserver
+      - operation-worker
+      - tunnel-server
+      - hnb-core-provider
+    minReplicas: 2

@@ -1,0 +1,71 @@
+# OPA Gatekeeper equivalent for HARD-004 / task 4.5 (tenant namespace domain).
+#
+# AUTHORED ONLY. No Gatekeeper controller is deployed, no ConstraintTemplate
+# or Constraint is applied to a cluster and no admission request was exercised.
+# The Constraint uses enforcementAction dryrun, the Gatekeeper equivalent of
+# Audit; promotion to deny is refused by scripts/validate_admission_policies.py.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: hnbtenantnamespace
+  annotations:
+    hnb.cloud/task: "HARD-004/4.5"
+spec:
+  crd:
+    spec:
+      names:
+        kind: HnbTenantNamespace
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            namespacePattern:
+              type: string
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package hnbtenantnamespace
+
+        violation[{"msg": msg}] {
+          input.review.object.kind == "Namespace"
+          regex.match(input.parameters.namespacePattern, input.review.object.metadata.name)
+          labels := object.get(input.review.object.metadata, "labels", {})
+          not nonempty(labels["hnb.cloud/tenant-id"])
+          msg := sprintf("tenant namespace %s must carry a non-empty hnb.cloud/tenant-id label", [input.review.object.metadata.name])
+        }
+
+        violation[{"msg": msg}] {
+          input.review.object.kind == "Namespace"
+          regex.match(input.parameters.namespacePattern, input.review.object.metadata.name)
+          labels := object.get(input.review.object.metadata, "labels", {})
+          not nonempty(labels["hnb.cloud/workspace-id"])
+          msg := sprintf("tenant namespace %s must carry a non-empty hnb.cloud/workspace-id label", [input.review.object.metadata.name])
+        }
+
+        violation[{"msg": msg}] {
+          input.review.object.kind == "Pod"
+          labels := object.get(input.review.object.metadata, "labels", {})
+          nonempty(labels["hnb.cloud/tenant-id"])
+          not regex.match(input.parameters.namespacePattern, input.review.namespace)
+          msg := sprintf("workload %s/%s is tenant-labelled and must run in a tenant namespace", [input.review.namespace, input.review.object.metadata.name])
+        }
+
+        nonempty(value) {
+          is_string(value)
+          trim_space(value) != ""
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: HnbTenantNamespace
+metadata:
+  name: hnb-tenant-namespace
+  annotations:
+    hnb.cloud/task: "HARD-004/4.5"
+spec:
+  enforcementAction: dryrun
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Namespace", "Pod"]
+  parameters:
+    namespacePattern: "^t-[a-z0-9-]+-w-[a-z0-9-]+$"

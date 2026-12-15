@@ -1,0 +1,51 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: hnb-tenant-quota
+  annotations:
+    policies.kyverno.io/title: HNB tenant resource quota
+    policies.kyverno.io/category: Multi-tenancy
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Tenant namespaces must declare an assigned quota profile and ResourceQuota
+      objects must carry core hard limits. Draft policy in Audit mode; not
+      applied to any cluster.
+    hnb.cloud/task: "HARD-004/4.5"
+spec:
+  validationFailureAction: Audit
+  background: true
+  rules:
+    - name: require-core-hard-limits-on-tenant-quota
+      match:
+        any:
+          - resources:
+              kinds:
+                - ResourceQuota
+      validate:
+        message: >-
+          A ResourceQuota must declare hard limits for pods, requests.cpu,
+          requests.memory, limits.cpu and limits.memory.
+        pattern:
+          spec:
+            hard:
+              pods: "?*"
+              requests.cpu: "?*"
+              requests.memory: "?*"
+              limits.cpu: "?*"
+              limits.memory: "?*"
+    - name: require-quota-profile-on-tenant-namespace
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+              names:
+                - "t-*-w-*"
+      validate:
+        message: >-
+          A tenant namespace (t-<tenant>-w-<workspace>) must carry a non-empty
+          hnb.cloud/quota-profile label assigned by the platform.
+        pattern:
+          metadata:
+            labels:
+              hnb.cloud/quota-profile: "?*"

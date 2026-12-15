@@ -1,0 +1,133 @@
+# Admission policy bundle for HARD-004 / task 4.5 (Kyverno primary, OPA
+# Gatekeeper equivalents authored in dryrun mode).
+#
+# AUTHORED ONLY. These policies are checked into the tree and statically
+# gate-locked, but no Kyverno or Gatekeeper controller is deployed, no policy
+# has been applied to a cluster and no admission request has been exercised.
+# Every Kyverno policy uses Audit mode and every Gatekeeper Constraint uses
+# enforcementAction dryrun; promotion requires an observed cluster window and
+# is refused by scripts/validate_admission_policies.py if claimed here alone.
+schemaVersion: hnb.admission-policies/v1
+status: authored-not-applied
+task: "HARD-004/4.5"
+
+engine:
+  name: kyverno
+  apiVersion: kyverno.io/v1
+  kind: ClusterPolicy
+  opaGatekeeperEquivalents: authored-not-applied
+  controllerDeployed: false
+  clusterApplied: false
+  liveAdmissionTested: false
+
+defaults:
+  validationFailureAction: Audit
+  background: true
+  enforcementPromoted: false
+  registryAllowlist:
+    - registry.hnb.local/
+  tenantNamespaceNamePattern: "^t-[a-z0-9-]+-w-[a-z0-9-]+$"
+  requiredTenantLabels:
+    - hnb.cloud/tenant-id
+    - hnb.cloud/workspace-id
+    - hnb.cloud/quota-profile
+  criticalPDBComponents:
+    - platform-api
+    - apiserver
+    - operation-worker
+    - tunnel-server
+    - hnb-core-provider
+  tenantQuotaHardKeys:
+    - pods
+    - requests.cpu
+    - requests.memory
+    - limits.cpu
+    - limits.memory
+
+domains:
+  - id: image-source
+    policyFile: deploy/policies/kyverno/image-source.yaml
+    policyName: hnb-image-source
+    rules:
+      - require-allowlisted-registry-and-digest
+  - id: tenant-namespace
+    policyFile: deploy/policies/kyverno/tenant-namespace.yaml
+    policyName: hnb-tenant-namespace
+    rules:
+      - require-tenant-and-workspace-labels
+      - tenant-workloads-stay-in-tenant-namespaces
+  - id: pdb
+    policyFile: deploy/policies/kyverno/require-pdb.yaml
+    policyName: hnb-require-pdb
+    rules:
+      - require-pdb-for-replicated-critical-deployments
+  - id: quota
+    policyFile: deploy/policies/kyverno/tenant-quota.yaml
+    policyName: hnb-tenant-quota
+    rules:
+      - require-core-hard-limits-on-tenant-quota
+      - require-quota-profile-on-tenant-namespace
+
+# OPA Gatekeeper equivalents for the same four domains. ConstraintTemplates
+# use templates.gatekeeper.sh/v1, Constraints use
+# constraints.gatekeeper.sh/v1beta1 and every Constraint is enforcementAction
+# dryrun (Audit equivalent). The PDB lookup depends on the inventory sync
+# Config below; no controller or Config is deployed.
+opaGatekeeper:
+  status: authored-not-applied
+  templateApiVersion: templates.gatekeeper.sh/v1
+  constraintApiVersion: constraints.gatekeeper.sh/v1beta1
+  target: admission.k8s.gatekeeper.sh
+  enforcementAction: dryrun
+  controllerDeployed: false
+  clusterApplied: false
+  liveAdmissionTested: false
+  syncConfig: deploy/policies/opa/sync-config.yaml
+  domains:
+    - id: image-source
+      policyFile: deploy/policies/opa/image-source.yaml
+      templateName: hnbindimagesource
+      constraintKind: HnbImageSource
+      constraintName: hnb-image-source
+    - id: tenant-namespace
+      policyFile: deploy/policies/opa/tenant-namespace.yaml
+      templateName: hnbtenantnamespace
+      constraintKind: HnbTenantNamespace
+      constraintName: hnb-tenant-namespace
+    - id: pdb
+      policyFile: deploy/policies/opa/require-pdb.yaml
+      templateName: hnbpdb
+      constraintKind: HnbRequirePdb
+      constraintName: hnb-require-pdb
+    - id: quota
+      policyFile: deploy/policies/opa/tenant-quota.yaml
+      templateName: hnbtenantquota
+      constraintKind: HnbTenantQuota
+      constraintName: hnb-tenant-quota
+
+rollout:
+  currentPhase: authored
+  phases:
+    - id: authored
+      action: "Author policies and gate-lock schemas, guards and Audit default."
+      exitCriteria: "Every domain has a policy file, no Enforce action in tree."
+      rollback: "No cluster change; keep policies in repository only."
+    - id: cluster-audit-observe
+      action: "Install Kyverno and apply the bundle in Audit mode; collect policy reports."
+      exitCriteria: "Every Audit violation is explained or fixed; no unexplained policy error."
+      rollback: "Remove the policy bundle; admission behaviour is unchanged because nothing was Enforce."
+    - id: enforce-namespace-quota
+      action: "Promote tenant namespace and quota policies to Enforce after labels are injected."
+      exitCriteria: "Label injection and quota assignment are verified; no legitimate namespace or quota is denied."
+      rollback: "Revert the affected policies to Audit; never disable the controller with Enforce policies loaded."
+    - id: enforce-supply-chain
+      action: "Promote image source and PDB policies to Enforce."
+      exitCriteria: "Registry allowlist matches the installation; every critical replicated component has a PDB."
+      rollback: "Revert to Audit and keep the existing image verification and chart PDB defaults."
+  enforcementPromoted: false
+
+production:
+  authorized: false
+  evidenceClass: authored-not-applied
+  enforcement: false
+  liveDrill: false

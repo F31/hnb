@@ -1,0 +1,475 @@
+#!/usr/bin/env python3
+"""Fail-closed binding of HARD-004 admission policy bundle (task 4.5).
+
+The bundle is Kyverno ClusterPolicies for four domains: image source,
+tenant namespace, PDB and quota. They are AUTHORED ONLY: no Kyverno controller
+is deployed, no policy is applied to a cluster and no admission request has
+been exercised. This gate locks the machine contract to the policy files,
+keeps every policy in Audit mode, and refuses any attempt to promote the
+bundle to enforcement by editing the contract, a policy or the task list.
+
+This is a TEST-LAYER consistency gate (Python); the runtime stays pure Go. It
+does not run Kyverno, evaluate Rego, or talk to a Kubernetes API server.
+
+Run: python3 scripts/validate_admission_policies.py [--root DIR] [--json]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+CONTRACT = "docs/security/admission-policies.yaml"
+DOC = "docs/security/admission-policies.md"
+DOC_INDEX = "docs/README.md"
+REGISTER = "docs/acceptance/production-readiness-register.yaml"
+TASKS = "openspec/changes/production-platform-hardening/tasks.md"
+
+DOMAIN_ORDER = ["image-source", "tenant-namespace", "pdb", "quota"]
+REQUIRED_TENANT_LABELS = [
+    "hnb.cloud/tenant-id",
+    "hnb.cloud/workspace-id",
+    "hnb.cloud/quota-profile",
+]
+CRITICAL_COMPONENTS = [
+    "platform-api", "apiserver", "operation-worker", "tunnel-server", "hnb-core-provider",
+]
+QUOTA_HARD_KEYS = [
+    "pods", "requests.cpu", "requests.memory", "limits.cpu", "limits.memory",
+]
+TASK_MARKER = "HARD-004/4.5"
+
+
+class GateFailure(Exception):
+    pass
+
+
+def read(root: Path, rel: str) -> str:
+    p = root / rel
+    if not p.is_file():
+        raise FileNotFoundError(rel)
+    return p.read_text(encoding="utf-8")
+
+
+def load_yaml(root: Path, rel: str) -> dict[str, Any]:
+    doc = yaml.safe_load(read(root, rel))
+    if not isinstance(doc, dict):
+        raise GateFailure(f"{rel}: expected a YAML mapping")
+    return doc
+
+
+def load_yaml_docs(root: Path, rel: str) -> list[dict[str, Any]]:
+    docs = [d for d in yaml.safe_load_all(read(root, rel)) if isinstance(d, dict)]
+    return docs
+
+
+def rule_names(policy: dict[str, Any]) -> list[str]:
+    return [r.get("name") for r in ((policy.get("spec") or {}).get("rules") or [])
+            if isinstance(r, dict)]
+
+
+def evaluate(root: Path) -> dict[str, Any]:
+    checks: list[dict[str, Any]] = []
+
+    def check(code: str, ok: bool, detail: str) -> None:
+        checks.append({"code": code, "status": "pass" if ok else "fail", "detail": detail})
+
+    try:
+        contract = load_yaml(root, CONTRACT)
+    except (FileNotFoundError, GateFailure, yaml.YAMLError) as exc:
+        check("POLICY_CONTRACT_SCHEMA", False, str(exc))
+        failed = checks
+        return {"coherent": False, "checks": checks, "checkCount": len(checks),
+                "failures": [c["code"] for c in failed]}
+
+    engine = contract.get("engine") or {}
+    defaults = contract.get("defaults") or {}
+    rollout = contract.get("rollout") or {}
+    production = contract.get("production") or {}
+    check("POLICY_CONTRACT_SCHEMA",
+          contract.get("schemaVersion") == "hnb.admission-policies/v1"
+          and contract.get("status") == "authored-not-applied"
+          and contract.get("task") == TASK_MARKER
+          and engine.get("name") == "kyverno"
+          and engine.get("apiVersion") == "kyverno.io/v1"
+          and engine.get("kind") == "ClusterPolicy"
+          and engine.get("opaGatekeeperEquivalents") == "authored-not-applied"
+          and engine.get("controllerDeployed") is False
+          and engine.get("clusterApplied") is False
+          and engine.get("liveAdmissionTested") is False
+          and defaults.get("validationFailureAction") == "Audit"
+          and defaults.get("background") is True
+          and defaults.get("enforcementPromoted") is False
+          and defaults.get("registryAllowlist") == ["registry.hnb.local/"]
+          and defaults.get("tenantNamespaceNamePattern") == "^t-[a-z0-9-]+-w-[a-z0-9-]+$"
+          and defaults.get("requiredTenantLabels") == REQUIRED_TENANT_LABELS
+          and defaults.get("criticalPDBComponents") == CRITICAL_COMPONENTS
+          and defaults.get("tenantQuotaHardKeys") == QUOTA_HARD_KEYS
+          and rollout.get("currentPhase") == "authored"
+          and rollout.get("enforcementPromoted") is False
+          and production.get("authorized") is False
+          and production.get("evidenceClass") == "authored-not-applied"
+          and production.get("enforcement") is False
+          and production.get("liveDrill") is False,
+          "contract pins Audit default, authored-not-applied status and non-production boundary")
+
+    domains = [d for d in (contract.get("domains") or []) if isinstance(d, dict)]
+    domain_ids = [d.get("id") for d in domains]
+    policies: dict[str, dict[str, Any]] = {}
+    domain_problems: list[str] = []
+    if domain_ids != DOMAIN_ORDER:
+        domain_problems.append(f"domains={domain_ids}")
+    for d in domains:
+        rel = d.get("policyFile")
+        try:
+            policy = load_yaml(root, str(rel))
+        except (FileNotFoundError, GateFailure, yaml.YAMLError):
+            domain_problems.append(f"{d.get('id')}:missing-file")
+            continue
+        policies[str(d.get("id"))] = policy
+        meta = policy.get("metadata") or {}
+        annotations = meta.get("annotations") or {}
+        if (meta.get("name") != d.get("policyName")
+                or rule_names(policy) != list(d.get("rules") or [])
+                or not annotations.get("policies.kyverno.io/title")
+                or not annotations.get("policies.kyverno.io/category")
+                or not annotations.get("policies.kyverno.io/severity")
+                or annotations.get("hnb.cloud/task") != TASK_MARKER):
+            domain_problems.append(f"{d.get('id')}:binding")
+    check("POLICY_DOMAINS_BOUND",
+          not domain_problems and len(policies) == len(DOMAIN_ORDER),
+          "four domains bound to Kyverno ClusterPolicies and rule names"
+          if not domain_problems else "; ".join(domain_problems))
+
+    structure_problems: list[str] = []
+    raw_text_compliant = True
+    for dom_id, policy in policies.items():
+        spec = policy.get("spec") or {}
+        if policy.get("apiVersion") != "kyverno.io/v1" or policy.get("kind") != "ClusterPolicy":
+            structure_problems.append(f"{dom_id}:apiVersion-kind")
+        if spec.get("validationFailureAction") != "Audit":
+            structure_problems.append(f"{dom_id}:not-audit")
+        if spec.get("background") is not True:
+            structure_problems.append(f"{dom_id}:background")
+        rules = rule_names(policy)
+        if not rules:
+            structure_problems.append(f"{dom_id}:no-rules")
+        for r in spec.get("rules") or []:
+            if not isinstance(r, dict):
+                structure_problems.append(f"{dom_id}:rule-shape")
+                continue
+            match = r.get("match") or {}
+            resources = ((match.get("any") or [{}])[0] or {}).get("resources") or {}
+            validate = r.get("validate") or {}
+            if not resources.get("kinds") or not validate.get("message"):
+                structure_problems.append(f"{dom_id}:{r.get('name')}:match-message")
+            if not (validate.get("pattern") or validate.get("deny")):
+                structure_problems.append(f"{dom_id}:{r.get('name')}:validate-body")
+    for dom_id, d in zip(domain_ids, domains):
+        rel = d.get("policyFile")
+        if rel and (root / str(rel)).is_file():
+            text = read(root, str(rel))
+            if "validationFailureAction: Enforce" in text or "validationFailureAction: enforce" in text:
+                raw_text_compliant = False
+    check("POLICY_STRUCTURE_FAIL_CLOSED",
+          not structure_problems and raw_text_compliant,
+          "every policy is Audit-only, background-scanned, with match/message/validate"
+          if not structure_problems and raw_text_compliant
+          else f"problems={structure_problems} enforce-text={not raw_text_compliant}")
+
+    # ---- domain-specific guards -------------------------------------------
+    def rule_by_name(policy: dict[str, Any] | None, name: str) -> dict[str, Any]:
+        if not isinstance(policy, dict):
+            return {}
+        for r in (policy.get("spec") or {}).get("rules") or []:
+            if isinstance(r, dict) and r.get("name") == name:
+                return r
+        return {}
+
+    def first_resource(rule: dict[str, Any]) -> dict[str, Any]:
+        match = rule.get("match") or {}
+        any_list = match.get("any") or []
+        return ((any_list[0] if any_list else {}) or {}).get("resources") or {}
+
+    image_rule = rule_by_name(policies.get("image-source"), "require-allowlisted-registry-and-digest")
+    image_pattern = ((image_rule.get("validate") or {}).get("pattern") or {}).get("spec") or {}
+    image_containers = (image_pattern.get("containers") or [{}])[0] or {}
+    image_expected = "registry.hnb.local/*@sha256:*"
+    image_ok = (
+        first_resource(image_rule).get("kinds") == ["Pod"]
+        and image_containers.get("image") == image_expected
+        and ((image_pattern.get("=(initContainers)") or [{}])[0] or {}).get("image") == image_expected
+        and ((image_pattern.get("=(ephemeralContainers)") or [{}])[0] or {}).get("image") == image_expected
+    )
+    check("POLICY_IMAGE_SOURCE_GUARD", image_ok,
+          "image policy requires allowlisted registry and @sha256: digest for all container lists"
+          if image_ok else "image source guard missing or wider than allowlist+digest")
+
+    tn_labels = rule_by_name(policies.get("tenant-namespace"), "require-tenant-and-workspace-labels")
+    tn_labels_pattern = (((tn_labels.get("validate") or {}).get("pattern") or {})
+                         .get("metadata") or {}).get("labels") or {}
+    tn_place = rule_by_name(policies.get("tenant-namespace"), "tenant-workloads-stay-in-tenant-namespaces")
+    tn_conditions = (((tn_place.get("validate") or {}).get("deny") or {}).get("conditions") or {}).get("all") or []
+    tn_cond_ok = (
+        len(tn_conditions) == 2
+        and 'hnb.cloud/tenant-id' in str(tn_conditions[0].get("key"))
+        and tn_conditions[0].get("operator") == "NotEquals"
+        and tn_conditions[1].get("operator") == "NotMatches"
+        and tn_conditions[1].get("value") == "^t-[a-z0-9-]+-w-[a-z0-9-]+$"
+    )
+    tn_ok = (
+        first_resource(tn_labels).get("kinds") == ["Namespace"]
+        and first_resource(tn_labels).get("names") == ["t-*-w-*"]
+        and tn_labels_pattern.get("hnb.cloud/tenant-id") == "?*"
+        and tn_labels_pattern.get("hnb.cloud/workspace-id") == "?*"
+        and first_resource(tn_place).get("kinds") == ["Pod"]
+        and tn_cond_ok
+    )
+    check("POLICY_TENANT_NAMESPACE_GUARD", tn_ok,
+          "tenant namespace policy requires tenant/workspace labels and blocks tenant workloads outside tenant namespaces"
+          if tn_ok else "tenant namespace labels or placement guard missing")
+
+    pdb_rule = rule_by_name(policies.get("pdb"), "require-pdb-for-replicated-critical-deployments")
+    pdb_resource = first_resource(pdb_rule)
+    pdb_pre = (((pdb_rule.get("preconditions") or {}).get("all") or [{}])[0]) or {}
+    pdb_ctx = (pdb_rule.get("context") or [{}])[0] or {}
+    pdb_api = pdb_ctx.get("apiCall") or {}
+    pdb_deny = ((((pdb_rule.get("validate") or {}).get("deny") or {}).get("conditions") or {})
+                .get("all") or [{}])[0] or {}
+    pdb_ok = (
+        pdb_resource.get("kinds") == ["Deployment"]
+        and pdb_resource.get("namespaces") == ["hnb-system"]
+        and pdb_resource.get("names") == CRITICAL_COMPONENTS
+        and pdb_pre.get("operator") == "GreaterThanOrEquals"
+        and pdb_pre.get("value") == 2
+        and "/apis/policy/v1/namespaces/" in str(pdb_api.get("urlPath"))
+        and "poddisruptionbudgets" in str(pdb_api.get("urlPath"))
+        and pdb_api.get("jmesPath") == "items[].metadata.name"
+        and pdb_deny.get("operator") == "AnyNotIn"
+        and "pdbNames" in str(pdb_deny.get("value"))
+    )
+    check("POLICY_PDB_GUARD", pdb_ok,
+          "PDB policy requires a same-named PDB only for replicated critical hnb-system Deployments"
+          if pdb_ok else "PDB precondition, apiCall or deny guard missing")
+
+    quota_limits = rule_by_name(policies.get("quota"), "require-core-hard-limits-on-tenant-quota")
+    quota_hard = ((((quota_limits.get("validate") or {}).get("pattern") or {})
+                   .get("spec") or {}).get("hard") or {})
+    quota_profile = rule_by_name(policies.get("quota"), "require-quota-profile-on-tenant-namespace")
+    quota_profile_labels = ((((quota_profile.get("validate") or {}).get("pattern") or {})
+                             .get("metadata") or {}).get("labels") or {})
+    quota_ok = (
+        first_resource(quota_limits).get("kinds") == ["ResourceQuota"]
+        and all(quota_hard.get(k) == "?*" for k in QUOTA_HARD_KEYS)
+        and first_resource(quota_profile).get("kinds") == ["Namespace"]
+        and first_resource(quota_profile).get("names") == ["t-*-w-*"]
+        and quota_profile_labels.get("hnb.cloud/quota-profile") == "?*"
+    )
+    check("POLICY_QUOTA_GUARD", quota_ok,
+          "quota policy requires core hard limits and a tenant quota profile label"
+          if quota_ok else "quota hard-limit keys or quota-profile guard missing")
+
+    # ---- OPA Gatekeeper equivalents (same four domains, dryrun only) -------
+    opa = contract.get("opaGatekeeper") or {}
+    opa_domains = [d for d in (opa.get("domains") or []) if isinstance(d, dict)]
+    opa_problems: list[str] = []
+    if [d.get("id") for d in opa_domains] != DOMAIN_ORDER:
+        opa_problems.append(f"domains={[d.get('id') for d in opa_domains]}")
+    if (opa.get("status") != "authored-not-applied"
+            or opa.get("templateApiVersion") != "templates.gatekeeper.sh/v1"
+            or opa.get("constraintApiVersion") != "constraints.gatekeeper.sh/v1beta1"
+            or opa.get("target") != "admission.k8s.gatekeeper.sh"
+            or opa.get("enforcementAction") != "dryrun"
+            or opa.get("controllerDeployed") is not False
+            or opa.get("clusterApplied") is not False
+            or opa.get("liveAdmissionTested") is not False):
+        opa_problems.append("engine-boundary")
+    opa_policies: dict[str, tuple[dict[str, Any], dict[str, Any], str]] = {}
+    for d in opa_domains:
+        rel = d.get("policyFile")
+        try:
+            docs = load_yaml_docs(root, str(rel))
+        except (FileNotFoundError, GateFailure, yaml.YAMLError):
+            opa_problems.append(f"{d.get('id')}:missing-file")
+            continue
+        if len(docs) != 2:
+            opa_problems.append(f"{d.get('id')}:expected-template+constraint")
+            continue
+        tpl, con = docs
+        tpl_meta = tpl.get("metadata") or {}
+        con_meta = con.get("metadata") or {}
+        tpl_spec = tpl.get("spec") or {}
+        targets = tpl_spec.get("targets") or [{}]
+        target = (targets[0] or {}) if isinstance(targets[0], dict) else {}
+        rego = str(target.get("rego") or "")
+        names = ((tpl_spec.get("crd") or {}).get("spec") or {}).get("names") or {}
+        con_spec = con.get("spec") or {}
+        if (tpl.get("apiVersion") != "templates.gatekeeper.sh/v1"
+                or tpl.get("kind") != "ConstraintTemplate"
+                or tpl_meta.get("name") != d.get("templateName")
+                or names.get("kind") != d.get("constraintKind")
+                or (tpl_meta.get("annotations") or {}).get("hnb.cloud/task") != TASK_MARKER):
+            opa_problems.append(f"{d.get('id')}:template-binding")
+        if (target.get("target") != "admission.k8s.gatekeeper.sh"
+                or "package " not in rego
+                or 'violation[{"msg": msg}]' not in rego):
+            opa_problems.append(f"{d.get('id')}:target-or-rego")
+        if (con.get("apiVersion") != "constraints.gatekeeper.sh/v1beta1"
+                or con.get("kind") != d.get("constraintKind")
+                or con_meta.get("name") != d.get("constraintName")
+                or (con_meta.get("annotations") or {}).get("hnb.cloud/task") != TASK_MARKER
+                or con_spec.get("enforcementAction") != "dryrun"
+                or not ((con_spec.get("match") or {}).get("kinds"))):
+            opa_problems.append(f"{d.get('id')}:constraint-binding")
+        if d.get("id") == "pdb":
+            sync_docs = []
+            try:
+                sync_docs = load_yaml_docs(root, str(opa.get("syncConfig")))
+            except (FileNotFoundError, GateFailure, yaml.YAMLError):
+                opa_problems.append("sync-config:missing")
+            if len(sync_docs) != 1:
+                opa_problems.append("sync-config:shape")
+            else:
+                cfg = sync_docs[0]
+                entries = (((cfg.get("spec") or {}).get("sync") or {})
+                           .get("syncOnly") or [])
+                if (cfg.get("apiVersion") != "config.gatekeeper.sh/v1alpha1"
+                        or cfg.get("kind") != "Config"
+                        or (cfg.get("metadata") or {}).get("namespace") != "gatekeeper-system"
+                        or (cfg.get("metadata") or {}).get("annotations", {}).get("hnb.cloud/task") != TASK_MARKER
+                        or {"group": "policy", "version": "v1",
+                            "kind": "PodDisruptionBudget"} not in entries):
+                    opa_problems.append("sync-config:content")
+        opa_policies[str(d.get("id"))] = (tpl, con, rego)
+    raw_opa_enforce = []
+    for d in opa_domains:
+        rel = d.get("policyFile")
+        if rel and (root / str(rel)).is_file():
+            text = read(root, str(rel))
+            if "enforcementAction: deny" in text or "enforcementAction: warn" in text:
+                raw_opa_enforce.append(str(d.get("id")))
+    check("POLICY_OPA_EQUIVALENTS_BOUND",
+          not opa_problems and not raw_opa_enforce and len(opa_policies) == len(DOMAIN_ORDER),
+          "four OPA Gatekeeper equivalents bound to ConstraintTemplates and dryrun Constraints"
+          if not opa_problems and not raw_opa_enforce else f"problems={opa_problems} enforce={raw_opa_enforce}")
+
+    opa_guard_problems: list[str] = []
+    def opa_entry(dom: str) -> tuple[dict[str, Any], dict[str, Any], str]:
+        return opa_policies.get(dom, ({}, {}, ""))
+
+    def expect(ok: bool, label: str) -> None:
+        if not ok:
+            opa_guard_problems.append(label)
+
+    _, _img_con, img_rego = opa_entry("image-source")
+    img_params = (_img_con.get("spec") or {}).get("parameters") or {}
+    expect(img_params.get("registryAllowlist") == ["registry.hnb.local/"], "image:registry")
+    expect(img_params.get("digestPattern") == "^.+@sha256:[0-9a-f]{64}$", "image:digest-pattern")
+    expect('["containers", "initContainers", "ephemeralContainers"]' in img_rego, "image:container-lists")
+    expect("startswith(image, prefix)" in img_rego
+           and "regex.match(input.parameters.digestPattern, image)" in img_rego,
+           "image:rego-guards")
+
+    _, _tn_con, tn_rego = opa_entry("tenant-namespace")
+    tn_params = (_tn_con.get("spec") or {}).get("parameters") or {}
+    expect(tn_params.get("namespacePattern") == "^t-[a-z0-9-]+-w-[a-z0-9-]+$", "tenant:pattern")
+    expect('not nonempty(labels["hnb.cloud/tenant-id"])' in tn_rego
+           and 'not nonempty(labels["hnb.cloud/workspace-id"])' in tn_rego,
+           "tenant:labels")
+    expect("not regex.match(input.parameters.namespacePattern, input.review.namespace)" in tn_rego,
+           "tenant:placement")
+
+    _, _pdb_con, pdb_rego = opa_entry("pdb")
+    pdb_params = (_pdb_con.get("spec") or {}).get("parameters") or {}
+    expect(pdb_params.get("namespace") == "hnb-system", "pdb:namespace")
+    expect(pdb_params.get("components") == CRITICAL_COMPONENTS, "pdb:components")
+    expect(pdb_params.get("minReplicas") == 2, "pdb:min-replicas")
+    expect('object.get(input.review.object.spec, "replicas", 1)' in pdb_rego
+           and "replicas >= input.parameters.minReplicas" in pdb_rego,
+           "pdb:rego-threshold")
+    expect('not data.inventory.namespace[input.review.namespace]["policy/v1"]["PodDisruptionBudget"][name]' in pdb_rego,
+           "pdb:rego-inventory")
+
+    _, _q_con, q_rego = opa_entry("quota")
+    q_params = (_q_con.get("spec") or {}).get("parameters") or {}
+    expect(q_params.get("hardKeys") == QUOTA_HARD_KEYS, "quota:hard-keys")
+    expect(q_params.get("namespacePattern") == "^t-[a-z0-9-]+-w-[a-z0-9-]+$", "quota:pattern")
+    expect('input.review.object.kind == "ResourceQuota"' in q_rego
+           and "key := input.parameters.hardKeys[_]" in q_rego
+           and "not nonempty(hard[key])" in q_rego,
+           "quota:rego-hard")
+    expect('not nonempty(labels["hnb.cloud/quota-profile"])' in q_rego,
+           "quota:rego-profile")
+    check("POLICY_OPA_DOMAIN_GUARDS",
+          not opa_guard_problems,
+          "OPA domain guards pin registry+digest, tenant labels/placement, PDB threshold/inventory and quota hard keys/profile"
+          if not opa_guard_problems else "problems=" + ",".join(opa_guard_problems))
+
+    doc = read(root, DOC)
+    doc_index = read(root, DOC_INDEX)
+    doc_markers = ["authored-not-applied", "validationFailureAction: Audit",
+                   "OPA/Gatekeeper", "dryrun",
+                   "## 1. 范围", "## 2. 失败关闭与默认动作", "## 3. 上线前仍需完成",
+                   "## 4. 与生产就绪的关系"]
+    tasks_text = read(root, TASKS)
+    register = load_yaml(root, REGISTER)
+    hard004 = next((g for g in register.get("gates") or []
+                    if isinstance(g, dict) and g.get("id") == "HARD-004"), None)
+    blocker_text = " ".join(hard004.get("blockers") or []) if hard004 else ""
+    missing_doc = [m for m in doc_markers if m not in doc]
+    task_boundary_ok = (
+        register.get("productionAuthorized") is False
+        and hard004 is not None and hard004.get("status") == "blocked"
+        and "- [ ] 4.5 (HARD-004) Add Kyverno/OPA admission policies" in tasks_text
+        and "admission policies authored in Audit mode" in blocker_text
+        and "not applied to any cluster" in blocker_text
+    )
+    check("POLICY_TASK_AND_DOC_BOUNDARY",
+          not missing_doc
+          and "security/admission-policies.md" in doc_index
+          and task_boundary_ok,
+          "docs indexed; task 4.5 open; register keeps HARD-004 blocked and policies unapplied"
+          if not missing_doc and task_boundary_ok
+          else f"missing_doc={missing_doc} boundary={task_boundary_ok}")
+
+    failed = [c for c in checks if c["status"] == "fail"]
+    return {
+        "coherent": not failed,
+        "checks": checks,
+        "checkCount": len(checks),
+        "failures": [c["code"] for c in failed],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--root", type=Path, default=REPO_ROOT)
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+
+    try:
+        result = evaluate(args.root.resolve())
+    except Exception as exc:  # fail closed
+        result = {"coherent": False, "checks": [], "checkCount": 0,
+                  "failures": [f"ERROR:{type(exc).__name__}:{exc}"]}
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        for c in result["checks"]:
+            mark = "PASS" if c["status"] == "pass" else "FAIL"
+            print(f"[{mark}] {c['code']}: {c['detail']}")
+        if result["failures"]:
+            print("FAILED: " + ", ".join(result["failures"]))
+        print(f"coherent={result['coherent']} checks={result['checkCount']}")
+    return 0 if result["coherent"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

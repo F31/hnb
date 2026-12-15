@@ -1,0 +1,64 @@
+# OPA Gatekeeper equivalent for HARD-004 / task 4.5 (image source domain).
+#
+# AUTHORED ONLY. No Gatekeeper controller is deployed, no ConstraintTemplate
+# or Constraint is applied to a cluster and no admission request was exercised.
+# The Constraint uses enforcementAction dryrun, the Gatekeeper equivalent of
+# Audit; promotion to deny is refused by scripts/validate_admission_policies.py
+# unless a live cluster observation window is recorded elsewhere.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: hnbindimagesource
+  annotations:
+    hnb.cloud/task: "HARD-004/4.5"
+spec:
+  crd:
+    spec:
+      names:
+        kind: HnbImageSource
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            registryAllowlist:
+              type: array
+              items:
+                type: string
+            digestPattern:
+              type: string
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package hnbimagesource
+
+        violation[{"msg": msg}] {
+          field := ["containers", "initContainers", "ephemeralContainers"][_]
+          container := input.review.object.spec[field][_]
+          image := container.image
+          not valid_image(image)
+          msg := sprintf("image %q must use the allowlisted registry and an immutable @sha256: digest", [image])
+        }
+
+        valid_image(image) {
+          is_string(image)
+          prefix := input.parameters.registryAllowlist[_]
+          startswith(image, prefix)
+          regex.match(input.parameters.digestPattern, image)
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: HnbImageSource
+metadata:
+  name: hnb-image-source
+  annotations:
+    hnb.cloud/task: "HARD-004/4.5"
+spec:
+  enforcementAction: dryrun
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+  parameters:
+    registryAllowlist:
+      - registry.hnb.local/
+    digestPattern: "^.+@sha256:[0-9a-f]{64}$"

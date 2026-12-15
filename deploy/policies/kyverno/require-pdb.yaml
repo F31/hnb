@@ -1,0 +1,51 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: hnb-require-pdb
+  annotations:
+    policies.kyverno.io/title: HNB PodDisruptionBudget for replicated critical components
+    policies.kyverno.io/category: Availability
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      A replicated critical component in hnb-system must have a
+      PodDisruptionBudget with the same metadata.name. Draft policy in Audit
+      mode; not applied to any cluster.
+    hnb.cloud/task: "HARD-004/4.5"
+spec:
+  validationFailureAction: Audit
+  background: true
+  rules:
+    - name: require-pdb-for-replicated-critical-deployments
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+              namespaces:
+                - hnb-system
+              names:
+                - platform-api
+                - apiserver
+                - operation-worker
+                - tunnel-server
+                - hnb-core-provider
+      preconditions:
+        all:
+          - key: "{{ request.object.spec.replicas || `1` }}"
+            operator: GreaterThanOrEquals
+            value: 2
+      context:
+        - name: pdbNames
+          apiCall:
+            urlPath: "/apis/policy/v1/namespaces/{{ request.namespace }}/poddisruptionbudgets"
+            jmesPath: "items[].metadata.name"
+      validate:
+        message: >-
+          A replicated critical component in hnb-system must have a matching
+          PodDisruptionBudget (same metadata.name) before replicas exceed one.
+        deny:
+          conditions:
+            all:
+              - key: "{{ request.object.metadata.name }}"
+                operator: AnyNotIn
+                value: "{{ pdbNames }}"

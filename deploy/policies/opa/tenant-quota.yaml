@@ -1,0 +1,73 @@
+# OPA Gatekeeper equivalent for HARD-004 / task 4.5 (quota domain).
+#
+# AUTHORED ONLY. No Gatekeeper controller is deployed, no ConstraintTemplate
+# or Constraint is applied to a cluster and no admission request was exercised.
+# The Constraint uses enforcementAction dryrun, the Gatekeeper equivalent of
+# Audit; promotion to deny is refused by scripts/validate_admission_policies.py.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: hnbtenantquota
+  annotations:
+    hnb.cloud/task: "HARD-004/4.5"
+spec:
+  crd:
+    spec:
+      names:
+        kind: HnbTenantQuota
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            hardKeys:
+              type: array
+              items:
+                type: string
+            namespacePattern:
+              type: string
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package hnbtenantquota
+
+        violation[{"msg": msg}] {
+          input.review.object.kind == "ResourceQuota"
+          hard := object.get(input.review.object.spec, "hard", {})
+          key := input.parameters.hardKeys[_]
+          not nonempty(hard[key])
+          msg := sprintf("ResourceQuota %s must declare a non-empty hard limit for %s", [input.review.object.metadata.name, key])
+        }
+
+        violation[{"msg": msg}] {
+          input.review.object.kind == "Namespace"
+          regex.match(input.parameters.namespacePattern, input.review.object.metadata.name)
+          labels := object.get(input.review.object.metadata, "labels", {})
+          not nonempty(labels["hnb.cloud/quota-profile"])
+          msg := sprintf("tenant namespace %s must carry a non-empty hnb.cloud/quota-profile label", [input.review.object.metadata.name])
+        }
+
+        nonempty(value) {
+          is_string(value)
+          trim_space(value) != ""
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: HnbTenantQuota
+metadata:
+  name: hnb-tenant-quota
+  annotations:
+    hnb.cloud/task: "HARD-004/4.5"
+spec:
+  enforcementAction: dryrun
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Namespace", "ResourceQuota"]
+  parameters:
+    hardKeys:
+      - pods
+      - requests.cpu
+      - requests.memory
+      - limits.cpu
+      - limits.memory
+    namespacePattern: "^t-[a-z0-9-]+-w-[a-z0-9-]+$"
