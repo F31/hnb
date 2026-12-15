@@ -23,6 +23,8 @@ FILES = [
     "pkg/iam/external_identity_test.go",
     "pkg/iam/external_session.go",
     "pkg/iam/external_session_test.go",
+    "pkg/iam/oidc_client.go",
+    "pkg/iam/oidc_client_test.go",
     "deploy/rbac/external-idp-contract.yaml",
     "deploy/rbac/oidc-config-reference.yaml",
     "docs/deployment/external-identity.md",
@@ -64,7 +66,7 @@ class ExternalIdentityGateTests(unittest.TestCase):
     def test_coherent_tree_passes(self) -> None:
         result = evaluate(self.root)
         self.assertTrue(result["coherent"], f"coherent tree failed: {result['failures']}")
-        self.assertEqual(result["checkCount"], 41)
+        self.assertEqual(result["checkCount"], 46)
 
     # ---- closed sets ------------------------------------------------------
     def test_kind_removed_rejected(self) -> None:
@@ -211,6 +213,57 @@ class ExternalIdentityGateTests(unittest.TestCase):
     def test_doc_session_lifecycle_removed_rejected(self) -> None:
         self._edit(DOC, "MaxExternalSessionLifetime", "UnboundedWindow")
         self._assert_fails("DOC_SESSION_LIFECYCLE")
+
+    # ---- 4.2: OIDC relying-party client slice ----------------------------
+    def test_oidc_client_external_dependency_rejected(self) -> None:
+        self._edit("pkg/iam/oidc_client.go", '\t"time"\n)', '\t"time"\n\t"github.com/x/y"\n)')
+        self._assert_fails("OIDC_CLIENT_STDLIB_ONLY")
+
+    def test_oidc_client_alg_guard_removed_rejected(self) -> None:
+        self._edit("pkg/iam/oidc_client.go", 'if header.Alg != "RS256" {', "if false {")
+        self._assert_fails("OIDC_CLIENT_GUARDS")
+
+    def test_oidc_client_redirect_guard_removed_rejected(self) -> None:
+        self._edit("pkg/iam/oidc_client.go", "return http.ErrUseLastResponse", "return nil")
+        self._assert_fails("OIDC_CLIENT_GUARDS")
+
+    def test_oidc_client_signature_verify_removed_rejected(self) -> None:
+        self._edit("pkg/iam/oidc_client.go",
+                   "rsa.VerifyPKCS1v15(key, crypto.SHA256, digest[:], signature)",
+                   "error(nil)")
+        self._assert_fails("OIDC_CLIENT_GUARDS")
+
+    def test_oidc_client_expiry_guard_removed_rejected(self) -> None:
+        self._edit("pkg/iam/oidc_client.go", "if !now.Before(expiresAt) {", "if false {")
+        self._assert_fails("OIDC_CLIENT_GUARDS")
+
+    def test_oidc_client_pkce_method_flip_rejected(self) -> None:
+        self._edit("pkg/iam/oidc_client.go", 'query.Set("code_challenge_method", "S256")',
+                   'query.Set("code_challenge_method", "plain")')
+        self._assert_fails("OIDC_CLIENT_GUARDS")
+
+    def test_oidc_client_named_test_removed_rejected(self) -> None:
+        self._edit("pkg/iam/oidc_client_test.go",
+                   "func TestOIDCClientRejectsInvalidIDTokens(",
+                   "func TestIDTokens(")
+        self._assert_fails("OIDC_CLIENT_TESTS_BOUND")
+
+    def test_oidc_client_config_pkce_flip_rejected(self) -> None:
+        self._edit(CONFIG, "pkceMethod: S256", "pkceMethod: plain")
+        self._assert_fails("CONFIG_OIDC_CLIENT_PARITY")
+
+    def test_oidc_client_config_live_idp_claim_rejected(self) -> None:
+        self._edit(CONFIG, "liveIdPTested: false", "liveIdPTested: true")
+        self._assert_fails("CONFIG_OIDC_CLIENT_PARITY")
+
+    def test_oidc_client_config_production_claim_rejected(self) -> None:
+        self._edit(CONFIG, "  liveIdPTested: false\n  productionAuthorized: false",
+                   "  liveIdPTested: false\n  productionAuthorized: true")
+        self._assert_fails("CONFIG_OIDC_CLIENT_PARITY")
+
+    def test_doc_oidc_client_boundary_removed_rejected(self) -> None:
+        self._edit(DOC, "liveIdPTested: false", "liveIdPTested: unknown")
+        self._assert_fails("DOC_OIDC_CLIENT")
 
 
 if __name__ == "__main__":

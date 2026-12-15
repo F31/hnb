@@ -33,6 +33,8 @@ CONTRACT = "pkg/iam/external_identity.go"
 CONTRACT_TEST = "pkg/iam/external_identity_test.go"
 SESSION = "pkg/iam/external_session.go"
 SESSION_TEST = "pkg/iam/external_session_test.go"
+OIDC_CLIENT = "pkg/iam/oidc_client.go"
+OIDC_CLIENT_TEST = "pkg/iam/oidc_client_test.go"
 CONFIG = "deploy/rbac/external-idp-contract.yaml"
 DOC = "docs/deployment/external-identity.md"
 DOC_INDEX = "docs/README.md"
@@ -326,6 +328,95 @@ def evaluate(root: Path) -> dict[str, Any]:
                                  "EvaluateLogout", "EnforceTenantIsolation",
                                  "MaxExternalSessionLifetime", "no live authorization-code")),
           "operator doc describes the 4.2 decision contract and its live-handshake boundary")
+
+    # ---- 4.2: OIDC relying-party client slice (local fake IdP only) -------
+    oidc_src = read(root, OIDC_CLIENT)
+    oidc_test = read(root, OIDC_CLIENT_TEST)
+    oidc_import_block = re.search(r"import\s*\((.*?)\)\s*\n", oidc_src, re.S)
+    oidc_imports = set(GO_IMPORT_RE.findall(oidc_import_block.group(1))) if oidc_import_block else set()
+    oidc_stdlib = {
+        "context", "crypto", "crypto/rand", "crypto/rsa", "crypto/sha256",
+        "crypto/subtle", "encoding/base64", "encoding/json", "errors", "fmt",
+        "io", "math/big", "mime", "net/http", "net/url", "strings", "sync",
+        "time",
+    }
+    oidc_external = sorted(oidc_imports - oidc_stdlib)
+    check("OIDC_CLIENT_STDLIB_ONLY", not oidc_external,
+          f"OIDC client imports only stdlib (external/unknown: {oidc_external})"
+          if oidc_external else "OIDC client has no external dependency")
+
+    oidc_guards = [
+        "OIDCDefaultHTTPTimeout = 10 * time.Second",
+        "OIDCJWKSCacheTTL = 5 * time.Minute",
+        "OIDCMaxResponseBytes int64 = 1 << 20",
+        "OIDCMinRSAModulusBits = 2048",
+        'if header.Alg != "RS256" {',
+        "if meta.Issuer != c.cfg.IssuerURL {",
+        'u.Scheme != "https" || u.Host == "" || u.User != nil',
+        "return http.ErrUseLastResponse",
+        "if resp.StatusCode != http.StatusOK {",
+        "if int64(len(data)) > OIDCMaxResponseBytes {",
+        "rsa.VerifyPKCS1v15(key, crypto.SHA256, digest[:], signature)",
+        "if !now.Before(expiresAt) {",
+        "if nbfUnix != 0 && now.Before(time.Unix(nbfUnix, 0)) {",
+        "if issuedAt.After(now.Add(oidcClockSkewAllowance)) {",
+        "subtle.ConstantTimeCompare([]byte(nonce), []byte(expectedNonce))",
+        "if !containsString(audience, c.cfg.ClientID) {",
+        "if !ok || azpStr != c.cfg.ClientID {",
+        "if n.BitLen() < OIDCMinRSAModulusBits {",
+        "if len(keys) == 0 {",
+        "if e < 3 || e%2 == 0",
+        'query.Set("code_challenge_method", "S256")',
+        'form.Set("code_verifier", codeVerifier)',
+        'if !strings.EqualFold(token.TokenType, "Bearer") {',
+        'if cb.ExpectedState == "" || cb.State == "" ||',
+        "if errors.Is(err, ErrOIDCExchange) {",
+    ]
+    missing_oidc_guards = [g for g in oidc_guards if g not in oidc_src]
+    check("OIDC_CLIENT_GUARDS", not missing_oidc_guards,
+          "OIDC client fails closed on algorithm/discovery/issuer/redirect/signature/claims/PKCE"
+          if not missing_oidc_guards
+          else "missing: " + ",".join(missing_oidc_guards))
+
+    oidc_named = [
+        "TestOIDCClientDiscoveryAndAuthorizationURLPKCE",
+        "TestOIDCClientCompleteLoginWithFakeIdP",
+        "TestOIDCClientRejectsInvalidIDTokens",
+        "TestOIDCClientRejectsInvalidDiscoveryAndState",
+        "TestOIDCClientJWKSRotationAndUnknownKid",
+        "TestOIDCClientRejectsWeakRSAKey",
+        "TestOIDCClientRefreshAndTenantIsolation",
+        "TestOIDCClientOptionsFailClosed",
+    ]
+    missing_oidc_tests = [t for t in oidc_named if f"func {t}(" not in oidc_test]
+    check("OIDC_CLIENT_TESTS_BOUND", not missing_oidc_tests,
+          f"{len(oidc_named) - len(missing_oidc_tests)}/{len(oidc_named)} OIDC client tests present"
+          if not missing_oidc_tests else "missing: " + ",".join(missing_oidc_tests))
+
+    oidc_cfg = cfg.get("oidcClient") or {}
+    oidc_cfg_ok = (
+        oidc_cfg.get("status") == "local-fake-idp-only"
+        and oidc_cfg.get("contract") == OIDC_CLIENT
+        and oidc_cfg.get("contractTests") == OIDC_CLIENT_TEST
+        and oidc_cfg.get("stdlibOnly") is True
+        and oidc_cfg.get("discoveryCached") is True
+        and oidc_cfg.get("jwksCacheSeconds") == 300
+        and oidc_cfg.get("httpTimeoutSeconds") == 10
+        and oidc_cfg.get("maxResponseBytes") == 1048576
+        and oidc_cfg.get("minRSAModulusBits") == 2048
+        and oidc_cfg.get("allowedAlgorithms") == ["RS256"]
+        and oidc_cfg.get("pkceMethod") == "S256"
+        and oidc_cfg.get("stateNonceRequired") is True
+        and oidc_cfg.get("redirectsRejected") is True
+        and oidc_cfg.get("liveIdPTested") is False
+        and oidc_cfg.get("productionAuthorized") is False
+    )
+    check("CONFIG_OIDC_CLIENT_PARITY", oidc_cfg_ok,
+          "config oidcClient mirrors the Go constants and fake-IdP-only boundary")
+    check("DOC_OIDC_CLIENT",
+          all(x in doc for x in ("oidc_client.go", "RS256", "S256", "httptest",
+                                 "local TLS fake IdP", "liveIdPTested: false")),
+          "operator doc describes the OIDC client slice and fake-IdP-only boundary")
 
     failed = [c for c in checks if c["status"] == "fail"]
     return {

@@ -93,3 +93,23 @@ sessionLifecycle:
   # Cross-tenant, wildcard and subject-drift access are all denied.
   tenantIsolationEnforced: true
   contractTests: pkg/iam/external_session_test.go
+
+# OIDC relying-party client slice (task 4.2, pkg/iam/oidc_client.go).
+# Standard-library client verified only against a local TLS fake IdP
+# (httptest); no real IdP was contacted, no keyless flow, no production wiring.
+oidcClient:
+  status: local-fake-idp-only
+  contract: pkg/iam/oidc_client.go
+  contractTests: pkg/iam/oidc_client_test.go
+  stdlibOnly: true
+  discoveryCached: true
+  jwksCacheSeconds: 300
+  httpTimeoutSeconds: 10
+  maxResponseBytes: 1048576
+  minRSAModulusBits: 2048
+  allowedAlgorithms: ["RS256"]
+  pkceMethod: S256
+  stateNonceRequired: true
+  redirectsRejected: true
+  liveIdPTested: false
+  productionAuthorized: false

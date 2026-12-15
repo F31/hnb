@@ -81,11 +81,41 @@ live handshake MUST enforce -- they are not a claim that a handshake ran.
   must match the session binding exactly; empty/wildcard tenant, cross-tenant
   access, subject drift and non-active sessions are all denied.
 
+## OIDC relying-party client slice (task 4.2)
+
+`pkg/iam/oidc_client.go` (stdlib-only) adds the client half behind the
+decision contract: discovery document fetch + cache, JWKS fetch + cache,
+RS256 ID-token verification, PKCE S256, state/nonce generation, code exchange,
+refresh-token exchange and end-session URL construction. `pkg/iam/oidc_client_test.go`
+runs it against a local TLS fake IdP built with `httptest` -- not a real IdP.
+
+- **Discovery and endpoints**: `Metadata` requires the discovered issuer to
+  equal the configured issuer and all endpoints (authorization, token, JWKS,
+  optional end-session) to be absolute `https` URLs with no userinfo/fragment;
+  HTTP redirects are never followed.
+- **Tokens**: only `alg: RS256` is allowed (`none`/HMAC rejected before key
+  lookup), keys come from JWKS with `kid` matching, RSA modulus >= 2048 bits,
+  signature is `rsa.VerifyPKCS1v15` over SHA-256; `iss`, `aud` (must contain
+  `client_id` and the configured audience), `azp`, `exp`, `nbf`, `iat` and
+  callback `nonce` are all checked fail-closed.
+- **Flow**: `AuthorizationURL` carries `response_type=code`, PKCE `S256`, state
+  and nonce; `CompleteLogin` checks the callback state against the server-side
+  expected state, redeems the code with `code_verifier`, verifies the ID token
+  and delegates to `EvaluateLogin`; `CompleteRefresh` exchanges a refresh token
+  and delegates to `EvaluateRefresh` + `CompleteRefresh` so tenant/subject drift
+  is denied; `LogoutURL` only builds the RP-initiated end-session URL.
+- **Boundary**: no real Dex/Keycloak server was contacted, no real
+  authorization-code/JWKS exchange was tested against an IdP, no keyless flow
+  and no production handler wiring exists. `deploy/rbac/external-idp-contract.yaml`
+  pins `oidcClient.liveIdPTested: false` and `productionAuthorized: false`.
+
 ## Boundary
 
 - No network call, token signature verification, or session issuance here.
 - No real Dex/Keycloak/LDAP server was contacted to produce this contract, and
-  no live authorization-code / JWKS / end-session exchange was tested.
-- These are fail-closed **decision unit tests**, not a live conformance run and
-  not production evidence: HARD-004 stays `blocked` and the platform remains
-  `productionAuthorized=false`.
+  no live authorization-code / JWKS / end-session exchange was tested against
+  a real IdP; the client slice is only exercised against a local `httptest`
+  fake IdP.
+- These are fail-closed **decision + local fake-IdP tests**, not a live
+  conformance run and not production evidence: HARD-004 stays `blocked` and
+  the platform remains `productionAuthorized=false`.
