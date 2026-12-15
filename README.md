@@ -172,7 +172,7 @@ hnb/
 └── .github/workflows/ci.yml      # GitHub Actions CI
 ```
 
-The Go workspace spans <!-- repo-facts:workspace_modules -->49<!-- /repo-facts:workspace_modules -->
+The Go workspace spans <!-- repo-facts:workspace_modules -->50<!-- /repo-facts:workspace_modules -->
 modules across `cmd/`, `pkg/` and `staging/`; CI and `make` iterate that tree
 instead of a fixed list.
 

@@ -56,7 +56,9 @@ OPA/Gatekeeper 等价策略已编写在 `deploy/policies/opa/`，对应同样的
 - 静态门禁 `scripts/validate_admission_policies.py` 拒绝：任何 Kyverno 策略改成
   `Enforce` 或任何 OPA Constraint 改成 `deny`/`warn`、契约宣称
   `clusterApplied/controllerDeployed/liveAdmissionTested=true`、删除任一域/规则/
-  关键守卫、篡改 OPA 参数/守卫/同步 Config、把 4.5 勾选或把 HARD-004 写成已认证。
+  关键守卫、篡改 OPA 参数/守卫/同步 Config、删除租户标签注入契约/接线/测试或
+  宣称 `clusterVerified/quotaProfileAssigned=true`、把 4.5 勾选或把 HARD-004
+  写成已认证。
 
 ## 3. 上线前仍需完成
 
@@ -65,9 +67,15 @@ OPA/Gatekeeper 等价策略已编写在 `deploy/policies/opa/`，对应同样的
 - 安装 OPA Gatekeeper 并 apply `deploy/policies/opa/` 的 ConstraintTemplate、
   Constraint 与 `sync-config.yaml`（全部保持 dryrun），收集违规事件；未 apply
   同步 Config 时 PDB 策略会按 fail-closed 持续报违规，不能据此声称策略失效。
-- 平台创建租户命名空间时注入 `hnb.cloud/tenant-id`、`hnb.cloud/workspace-id`、
-  `hnb.cloud/quota-profile` 标签；**当前代码路径尚未注入这三个标签**，直接
-  Enforce `tenant-namespace` / `quota` 会拒绝现有创建流程。
+- 租户标签注入分两层落地（`pkg/tenantlabels` 为唯一标签契约，不依赖
+  Kyverno/OPA 控制器）：`cmd/kubernetes-provider` 只对匹配租户命名空间模式
+  `t-<tenant>-w-<workspace>` 的工作负载注入 `hnb.cloud/tenant-id`（写进
+  Deployment labels 与 Pod template labels，不改不可变 selector，平台命名空间
+  不受影响）；`pkg/network` 的 Kube-OVN/Cilium/Calico 租户隔离在命名空间上合并
+  `hnb.cloud/tenant-id` 与 `hnb.cloud/workspace-id`，已有冲突标签或命名空间
+  缺失一律 fail-closed。`hnb.cloud/quota-profile` 仍**没有**平台配额档位模型去
+  分配，代码也未注入；因此 `tenant-namespace` / `quota` 仍不可直接切 Enforce，
+  且注入路径尚未在任何集群验证。
 - 将镜像白名单从占位 `registry.hnb.local/` 改为实际安装 registry。
 - 记录 Audit→Enforce 的分阶段变更记录与回滚演练；在此之前 4.5 复选框保持未勾。
 

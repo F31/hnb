@@ -33,6 +33,14 @@ FILES = [
     "docs/README.md",
     "docs/acceptance/production-readiness-register.yaml",
     "openspec/changes/production-platform-hardening/tasks.md",
+    "pkg/tenantlabels/labels.go",
+    "pkg/tenantlabels/labels_test.go",
+    "cmd/kubernetes-provider/internal/provider/provider.go",
+    "cmd/kubernetes-provider/internal/provider/tenant_labels_test.go",
+    "pkg/network/tenant_namespace_labels.go",
+    "pkg/network/kubeovn_tenant.go",
+    "pkg/network/cilium_tenant.go",
+    "pkg/network/calico_tenant.go",
 ]
 
 
@@ -74,7 +82,7 @@ class AdmissionPolicyGateTests(unittest.TestCase):
         self._fresh()
         result = evaluate(self.root)
         self.assertTrue(result["coherent"], f"coherent tree failed: {result['failures']}")
-        self.assertEqual(result["checkCount"], 10)
+        self.assertEqual(result["checkCount"], 11)
 
     # ---- contract / non-application boundary -----------------------------
     def test_policy_enforce_promotion_rejected(self) -> None:
@@ -212,6 +220,46 @@ class AdmissionPolicyGateTests(unittest.TestCase):
         self._edit("deploy/policies/opa/sync-config.yaml",
                    'kind: "PodDisruptionBudget"', 'kind: "ConfigMap"')
         self._assert_fails("POLICY_OPA_EQUIVALENTS_BOUND")
+
+    # ---- tenant label injection wiring -----------------------------------
+    def test_label_injection_cluster_claim_rejected(self) -> None:
+        self._fresh()
+        self._edit("docs/security/admission-policies.yaml",
+                   "clusterVerified: false", "clusterVerified: true")
+        self._assert_fails("POLICY_LABEL_INJECTION_BOUND")
+
+    def test_quota_profile_assignment_claim_rejected(self) -> None:
+        self._fresh()
+        self._edit("docs/security/admission-policies.yaml",
+                   "quotaProfileAssigned: false", "quotaProfileAssigned: true")
+        self._assert_fails("POLICY_LABEL_INJECTION_BOUND")
+
+    def test_tenant_label_constant_drift_rejected(self) -> None:
+        self._fresh()
+        self._edit("pkg/tenantlabels/labels.go",
+                   'LabelTenantID = "hnb.cloud/tenant-id"',
+                   'LabelTenantID = "hnb.cloud/tenant"')
+        self._assert_fails("POLICY_LABEL_INJECTION_BOUND")
+
+    def test_provider_label_injection_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("cmd/kubernetes-provider/internal/provider/provider.go",
+                   "if tenantlabels.IsTenantNamespace(namespace) {", "if false {")
+        self._assert_fails("POLICY_LABEL_INJECTION_BOUND")
+
+    def test_network_namespace_label_call_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("pkg/network/cilium_tenant.go",
+                   "if err := ensureTenantNamespaceLabels(ctx, client, k8sNamespace, tenantID, workspaceID); err != nil {",
+                   "if false {")
+        self._assert_fails("POLICY_LABEL_INJECTION_BOUND")
+
+    def test_provider_label_test_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("cmd/kubernetes-provider/internal/provider/tenant_labels_test.go",
+                   "func TestDesiredDeploymentInTenantNamespaceInjectsTenantLabel(",
+                   "func helperTestRemoved(")
+        self._assert_fails("POLICY_LABEL_INJECTION_BOUND")
 
     # ---- bindings / task / docs ------------------------------------------
     def test_policy_name_drift_rejected(self) -> None:

@@ -13,6 +13,7 @@ require (
 
 require (
 	github.com/F31/hnb/pkg/kms v0.0.0
+	github.com/F31/hnb/pkg/tenantlabels v0.0.0
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.2.0 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
@@ -62,3 +63,5 @@ require (
 )
 
 replace github.com/F31/hnb/pkg/kms => ../../pkg/kms
+
+replace github.com/F31/hnb/pkg/tenantlabels => ../../pkg/tenantlabels

@@ -45,6 +45,17 @@ QUOTA_HARD_KEYS = [
 ]
 TASK_MARKER = "HARD-004/4.5"
 
+TENANTLABELS_GO = "pkg/tenantlabels/labels.go"
+TENANTLABELS_TEST = "pkg/tenantlabels/labels_test.go"
+PROVIDER_GO = "cmd/kubernetes-provider/internal/provider/provider.go"
+PROVIDER_TEST = "cmd/kubernetes-provider/internal/provider/tenant_labels_test.go"
+NETWORK_HELPER = "pkg/network/tenant_namespace_labels.go"
+NETWORK_CHECKERS = [
+    "pkg/network/kubeovn_tenant.go",
+    "pkg/network/cilium_tenant.go",
+    "pkg/network/calico_tenant.go",
+]
+
 
 class GateFailure(Exception):
     pass
@@ -411,10 +422,89 @@ def evaluate(root: Path) -> dict[str, Any]:
           "OPA domain guards pin registry+digest, tenant labels/placement, PDB threshold/inventory and quota hard keys/profile"
           if not opa_guard_problems else "problems=" + ",".join(opa_guard_problems))
 
+    # ---- tenant label injection code paths (partial, not cluster-verified) --
+    li = contract.get("labelInjection") or {}
+    label_problems: list[str] = []
+    expected_li = {
+        "status": "partial-code-not-cluster-verified",
+        "package": "pkg/tenantlabels",
+        "namespaceLabels": ["hnb.cloud/tenant-id", "hnb.cloud/workspace-id"],
+        "workloadLabels": ["hnb.cloud/tenant-id"],
+        "quotaProfileLabel": "unassigned-no-platform-quota-profile-model",
+        "wiredPaths": [PROVIDER_GO, NETWORK_HELPER],
+        "clusterVerified": False,
+        "quotaProfileAssigned": False,
+    }
+    for key, want in expected_li.items():
+        if li.get(key) != want:
+            label_problems.append(f"contract:{key}")
+    try:
+        labels_go = read(root, TENANTLABELS_GO)
+        labels_test = read(root, TENANTLABELS_TEST)
+        provider_go = read(root, PROVIDER_GO)
+        provider_test = read(root, PROVIDER_TEST)
+        network_helper = read(root, NETWORK_HELPER)
+        checkers = {p: read(root, p) for p in NETWORK_CHECKERS}
+        label_doc = read(root, DOC)
+    except FileNotFoundError as exc:
+        label_problems.append(f"missing:{exc}")
+    else:
+        for needle in [
+            'LabelTenantID = "hnb.cloud/tenant-id"',
+            'LabelWorkspaceID = "hnb.cloud/workspace-id"',
+            'LabelQuotaProfile = "hnb.cloud/quota-profile"',
+            'regexp.MustCompile(`^t-[a-z0-9-]+-w-[a-z0-9-]+$`)',
+            "func IsTenantNamespace(",
+            "func WithWorkloadLabels(",
+            "func WithNamespaceLabels(",
+            "ErrConflictingLabel",
+        ]:
+            if needle not in labels_go:
+                label_problems.append(f"tenantlabels-go:{needle}")
+        for needle in [
+            "func TestIsTenantNamespaceMatchesPolicyPattern",
+            "func TestWithWorkloadLabelsRejectsConflictingTenant",
+            "func TestWithNamespaceLabelsRequiresTenantAndWorkspace",
+        ]:
+            if needle not in labels_test:
+                label_problems.append(f"tenantlabels-test:{needle}")
+        for needle in [
+            '"github.com/F31/hnb/pkg/tenantlabels"',
+            "tenantlabels.IsTenantNamespace(namespace)",
+            "tenantlabels.WithWorkloadLabels(labels, execution.TenantID)",
+            "tenantlabels.WithWorkloadLabels(templateLabels, execution.TenantID)",
+        ]:
+            if needle not in provider_go:
+                label_problems.append(f"provider:{needle}")
+        for needle in [
+            "TestDesiredDeploymentInTenantNamespaceInjectsTenantLabel",
+            "TestDesiredDeploymentInPlatformNamespaceDoesNotInjectTenantLabel",
+            "TestDesiredDeploymentRejectsInvalidTenantIDInTenantNamespace",
+        ]:
+            if needle not in provider_test:
+                label_problems.append(f"provider-test:{needle}")
+        for needle in [
+            '"github.com/F31/hnb/pkg/tenantlabels"',
+            "tenantlabels.WithNamespaceLabels(labels, tenantID, workspaceID)",
+            "func ensureTenantNamespaceLabels(",
+        ]:
+            if needle not in network_helper:
+                label_problems.append(f"network-helper:{needle}")
+        for path, text in checkers.items():
+            if "ensureTenantNamespaceLabels(ctx, client, k8sNamespace, tenantID, workspaceID)" not in text:
+                label_problems.append(f"network-caller:{Path(path).name}")
+        for needle in ["pkg/tenantlabels", "quota-profile"]:
+            if needle not in label_doc:
+                label_problems.append(f"doc:{needle}")
+    check("POLICY_LABEL_INJECTION_BOUND",
+          not label_problems,
+          "tenant label contract, provider/network wiring and tests bound; quota-profile stays unassigned"
+          if not label_problems else f"problems={label_problems}")
+
     doc = read(root, DOC)
     doc_index = read(root, DOC_INDEX)
     doc_markers = ["authored-not-applied", "validationFailureAction: Audit",
-                   "OPA/Gatekeeper", "dryrun",
+                   "OPA/Gatekeeper", "dryrun", "pkg/tenantlabels",
                    "## 1. 范围", "## 2. 失败关闭与默认动作", "## 3. 上线前仍需完成",
                    "## 4. 与生产就绪的关系"]
     tasks_text = read(root, TASKS)

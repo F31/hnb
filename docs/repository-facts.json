@@ -3,9 +3,9 @@
   "source": "repository tree (no timestamps: the snapshot must be reproducible)",
   "counts": {
     "cmdModules": 25,
-    "pkgModules": 21,
+    "pkgModules": 22,
     "stagingModules": 3,
-    "workspaceModules": 49,
+    "workspaceModules": 50,
     "forwardMigrations": 120,
     "rollbackMigrations": 91,
     "migrationMaxSequence": 121,
@@ -76,6 +76,7 @@
       "storage",
       "storagemetrics",
       "supplychain",
+      "tenantlabels",
       "tunnel"
     ],
     "stagingModules": [

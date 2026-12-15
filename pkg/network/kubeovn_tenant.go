@@ -36,24 +36,8 @@ func (k *KubeOVNTenantIsolation) ApplyTenantIsolation(ctx context.Context, targe
 		return fmt.Errorf("k8s client: %w", err)
 	}
 
-	gvr := schema.GroupVersionResource{
-		Group: "", Version: "v1", Resource: "namespaces",
-	}
-	nsObj, err := client.Resource(gvr).Get(ctx, k8sNamespace, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("get namespace %s: %w", k8sNamespace, err)
-	}
-
-	labels := nsObj.GetLabels()
-	if labels == nil {
-		labels = make(map[string]string)
-	}
-	labels["hnb.io/tenant"] = tenantID
-	labels["hnb.io/workspace"] = workspaceID
-	nsObj.SetLabels(labels)
-	_, err = client.Resource(gvr).Update(ctx, nsObj, metav1.UpdateOptions{})
-	if err != nil {
-		return fmt.Errorf("label namespace %s: %w", k8sNamespace, err)
+	if err := ensureTenantNamespaceLabels(ctx, client, k8sNamespace, tenantID, workspaceID); err != nil {
+		return err
 	}
 
 	netGVR := schema.GroupVersionResource{

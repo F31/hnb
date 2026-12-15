@@ -26,6 +26,9 @@ func (c *CiliumTenantIsolation) ApplyTenantIsolation(ctx context.Context, target
 	if err != nil {
 		return fmt.Errorf("k8s client: %w", err)
 	}
+	if err := ensureTenantNamespaceLabels(ctx, client, k8sNamespace, tenantID, workspaceID); err != nil {
+		return err
+	}
 	gvr := schema.GroupVersionResource{
 		Group: "cilium.io", Version: "v2", Resource: "ciliumnetworkpolicies",
 	}

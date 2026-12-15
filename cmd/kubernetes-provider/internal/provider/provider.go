@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/F31/hnb/pkg/tenantlabels"
 	"github.com/google/uuid"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -351,6 +352,22 @@ func (e *Executor) desiredDeployment(execution ExecutionContext, namespace, name
 	}
 	labels := map[string]string{"app.kubernetes.io/name": name, "app.kubernetes.io/managed-by": managedByValue}
 	selector := map[string]string{"hnb.io/workload": name}
+	templateLabels := map[string]string{"hnb.io/workload": name}
+	if tenantlabels.IsTenantNamespace(namespace) {
+		// 4.5: tenant workloads carry the tenant identity label required by the
+		// admission placement rule. Only tenant namespaces get it; platform
+		// namespaces (hnb-*, hnb-system) are not tenant workloads.
+		withLabel, err := tenantlabels.WithWorkloadLabels(labels, execution.TenantID)
+		if err != nil {
+			return nil, invalid("tenant namespace workload label: %v", err)
+		}
+		labels = withLabel
+		withTemplateLabel, err := tenantlabels.WithWorkloadLabels(templateLabels, execution.TenantID)
+		if err != nil {
+			return nil, invalid("tenant namespace workload label: %v", err)
+		}
+		templateLabels = withTemplateLabel
+	}
 	count := int32(replicas)
 	container := corev1.Container{Name: "workload", Image: image}
 	var volumes []corev1.Volume
@@ -371,7 +388,7 @@ func (e *Executor) desiredDeployment(execution ExecutionContext, namespace, name
 			Replicas: &count,
 			Selector: &metav1.LabelSelector{MatchLabels: selector},
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: selector},
+				ObjectMeta: metav1.ObjectMeta{Labels: templateLabels},
 				Spec:       corev1.PodSpec{Containers: []corev1.Container{container}, Volumes: volumes},
 			},
 		},

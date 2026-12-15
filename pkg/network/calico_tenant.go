@@ -24,6 +24,9 @@ func (c *CalicoTenantIsolation) ApplyTenantIsolation(ctx context.Context, target
 	if err != nil {
 		return fmt.Errorf("k8s client: %w", err)
 	}
+	if err := ensureTenantNamespaceLabels(ctx, client, k8sNamespace, tenantID, workspaceID); err != nil {
+		return err
+	}
 	gvr := schema.GroupVersionResource{
 		Group: "projectcalico.org", Version: "v3", Resource: "networkpolicies",
 	}
@@ -102,7 +105,7 @@ func (c *CalicoTenantIsolation) ApplyCrossTenantDeny(ctx context.Context, target
 				"selector": fmt.Sprintf("hnb.io/tenant == '%s'", tenantID),
 				"ingress": []any{
 					map[string]any{
-						"action":  "Deny",
+						"action": "Deny",
 						"source": map[string]any{
 							"selector": "hnb.io/tenant != ''",
 						},

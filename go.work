@@ -46,6 +46,7 @@ use (
 	pkg/storage
 	pkg/storagemetrics
 	pkg/supplychain
+	pkg/tenantlabels
 	pkg/tunnel
 	staging/api
 	staging/client-go

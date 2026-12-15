@@ -118,10 +118,12 @@
 - [ ] 4.5 (HARD-004) Add Kyverno/OPA admission policies for image source, tenant namespace, PDB and quota.
     - 2026-12-15 policy bundle: `deploy/policies/kyverno/{image-source,tenant-namespace,require-pdb,tenant-quota}.yaml` (four ClusterPolicies, all `validationFailureAction: Audit`, `background: true`) + machine contract `docs/security/admission-policies.yaml` (`status: authored-not-applied`) + doc `docs/security/admission-policies.md`. Images must use the allowlisted registry with an `@sha256:` digest; tenant namespaces `t-<tenant>-w-<workspace>` need `hnb.cloud/tenant-id` and `hnb.cloud/workspace-id` labels and tenant-labelled Pods are confined to them; replicated (>=2) critical Deployments in hnb-system need a same-named PDB via apiCall; ResourceQuota needs core hard limits and tenant namespaces need `hnb.cloud/quota-profile`. `scripts/validate_admission_policies.py` (8 checks) + negative tests lock the Audit default, domain guards and non-application boundary.
     - 2026-12-15 OPA Gatekeeper equivalent slice: `deploy/policies/opa/{image-source,tenant-namespace,require-pdb,tenant-quota}.yaml` add ConstraintTemplates (`templates.gatekeeper.sh/v1`, target `admission.k8s.gatekeeper.sh`) plus Constraints (`constraints.gatekeeper.sh/v1beta1`) for the same four domains, every Constraint pinned to `enforcementAction: dryrun` (Audit equivalent). `deploy/policies/opa/sync-config.yaml` declares the `policy/v1 PodDisruptionBudget` inventory sync required by the PDB lookup; with no synced inventory the lookup is undefined and the policy reports a violation fail-closed. `docs/security/admission-policies.yaml` records `opaGatekeeperEquivalents: authored-not-applied` and the OPA bundle map; doc/README/register updated. `scripts/validate_admission_policies.py` grows from 8 to 10 checks (`POLICY_OPA_EQUIVALENTS_BOUND`, `POLICY_OPA_DOMAIN_GUARDS`) and its negative controls from 19 to 28. Boundary: authoring + static gate only -- no Gatekeeper controller, no apply, no Rego evaluation against live admission.
-    - NOT executed: no Kyverno/OPA controller is deployed, no policy is applied to any cluster, no admission request was exercised, no Rego/admission evaluation was executed, and platform code does not yet inject the required tenant/quota labels. The checkbox stays open until a cluster Audit/dryrun observation window and promotion/rollback evidence exist.
+    - 2026-12-15 label injection slice: new stdlib-only module `pkg/tenantlabels` is the single source for the policy label keys (`hnb.cloud/tenant-id`, `hnb.cloud/workspace-id`, `hnb.cloud/quota-profile`), the `^t-[a-z0-9-]+-w-[a-z0-9-]+$` namespace pattern and fail-closed merge helpers (conflicting existing labels rejected, values validated against the Kubernetes label grammar). Wired into two real code paths: `cmd/kubernetes-provider/internal/provider/provider.go` injects `hnb.cloud/tenant-id` into Deployment and Pod template labels only for namespaces matching the tenant pattern (immutable selector and platform namespaces untouched, invalid tenant id rejected); `pkg/network/tenant_namespace_labels.go` labels the namespace with `hnb.cloud/tenant-id`/`workspace-id` (alongside the legacy `hnb.io/*` labels) for all three isolation providers (Kube-OVN, Cilium, Calico), failing closed on conflict or a missing namespace. `docs/security/admission-policies.yaml` records `labelInjection` (`partial-code-not-cluster-verified`, `quotaProfileAssigned: false`); `scripts/validate_admission_policies.py` grows from 10 to 11 checks and its negative controls from 28 to 34. Boundary: `hnb.cloud/quota-profile` is still not assigned by any code path (no platform quota-profile model exists), nothing is verified in a cluster, and no policy is applied; the checkbox stays open.
+    - NOT executed: no Kyverno/OPA controller is deployed, no policy is applied to any cluster, no admission request was exercised and no Rego/admission evaluation was executed. Tenant/workspace labels are injected only on the paths described above and remain unverified in a cluster; `quota-profile` has no platform assignment model. The checkbox stays open until a cluster Audit/dryrun observation window and promotion/rollback evidence exist.
 - [ ] 4.6 (HARD-004) Add cosign signature verification and Trivy/SBOM gate.
     - 2026-12-15 offline verifier slice: `pkg/supplychain` (Go 1.24.0, stdlib-only) adds `CanonicalSignaturePayload` + `VerifySignature` for a cosign simple-signing payload (`cosign container image signature`) with `ecdsa-p256-sha256` over the exact `docker-reference` + `docker-manifest-digest`, `VerifySBOM` for SPDX/CycloneDX JSON with manifest sha256/file-name/package-count binding, `EvaluateTrivy` for Trivy schema v2 with a closed severity set and non-weakenable CRITICAL/HIGH block, and `EvaluateGate` requiring complete, non-extra, non-duplicate evidence for every locked image. `docs/security/supply-chain-gate.yaml` (`status: offline-verifier-not-integrated`) + `.md`; `scripts/validate_supply_chain_gate.py` (10 checks) + negative tests lock the offline boundary.
-    - NOT executed: no `cosign verify`, no `trivy image`/Syft run, no OCI Registry or Rekor/transparency-log lookup, no keyless OIDC verification, no production signing identity, no SBOM/CVE evidence for a formal release lock, and the verifier is not wired into release/deployment admission. The checkbox stays open until live signature/scan evidence and enforcement wiring exist.
+    - 2026-12-15 CLI preflight slice: `pkg/supplychain/bundle.go` adds strict JSON `hnb.supply-chain-evidence/v1` decoding (unknown fields/trailing content/empty images rejected, 64 MiB cap); `cmd/hnbctl/internal/toolkit/supply_chain.go` maps every locked `PinnedImage.Ref+Digest` and loads the evidence from a regular non-symlink file with size bounds; `hnbctl release verify|register --supply-chain-evidence <file>` now run `EvaluateGate` offline. Default stays `supply-chain=not-evaluated` (closure behavior unchanged); when supplied, any input/signature/SBOM/Trivy failure is fail-closed and register refuses before contacting the platform. 5 new CLI tests (8 fail-closed subtests) + 2 toolkit tests; contract status `offline-verifier-opt-in-cli-preflight`, doc and gate extended (11 checks / 31 negative-control tests).
+    - NOT executed: no `cosign verify`, no `trivy image`/Syft run, no OCI Registry or Rekor/transparency-log lookup, no keyless OIDC verification, no production signing identity, no SBOM/CVE evidence for a formal release lock, and no install/execute or deployment/admission wiring (the CLI flag is optional, not an enforced release gate). The checkbox stays open until live signature/scan evidence and enforcement wiring exist.
 - [x] 4.7 (HARD-004) Add secret/provider token rotation drill and revocation window test.
   - Verified 2026-12-13: rotation/revocation drill + report already exist
     (`docs/acceptance/reports/20261017-agent-session-rotation-revocation.md`) with a
@@ -654,6 +656,8 @@
       no production evidence bundle. The skip and the static gate do **not**
       close 8.5; the checkbox stays open.
 - [ ] 8.6 (HARD-008) Evaluate Temporal/Cadence only if thresholds are exceeded; record decision.
+    - 2026-12-15 decision-record slice: `docs/operations/temporal-cadence-evaluation.yaml` (`hnb.workflow-engine-evaluation/v1`, `decision-recorded-not-triggered`) + `.md` records the evaluation thresholds anchored to existing budgets (submit p95 <500ms / listOperations p95 <200ms / throughput >100 rps, operation step p95 <30s, backlog recovery 300–600s, compensation-complexity review pending) and the explicit outcome `do-not-adopt`: no Temporal/Cadence dependency, no prototype, no engine replacement. Trigger requires PRODUCTION_EVIDENCE measurements; lab/functional/NOT_RUN/Unknown never trigger. Design Open Question 6 now links to this record. `validate_temporal_evaluation.py` (8 checks) + negative controls lock the decision, threshold parity with `capacity_benchmark.BUDGETS` and the blocked boundary.
+    - NOT executed: no measured threshold breach (capacity envelope NOT PUBLISHED, backlog drill unapproved), no Temporal/Cadence prototype or benchmark, no migration plan. The evaluation itself remains untriggered; the checkbox stays open until thresholds are actually exceeded and an evaluation is executed.
 
 ## 9. Fleet and Lightweight Profiles
 
@@ -742,10 +746,23 @@
       unknown/unrecognised reasons, truncation, missing trusted context and query
       error; `go test ./internal/handler ./internal/router ./internal/middleware`
       passes.
-    - NOT executed: no frontend consumes `/fleet/targets` (the existing fleet
-      strip still reads only `/fleet/summary`), no `POST /fleet/policies`, no real
-      tenant data and no cursor pagination. The checkbox stays open because the
-      task also names policies, drift and UI.
+    - 2026-12-15 Fleet UI slice: `web/plugins/resource` adds `FleetTargetsPage.vue`
+      at route `/resource/fleet` (menu `Fleet 目标`, permission `cluster:list`),
+      backed by `api/fleetTargetsApi.ts` reading only `GET /api/v1/fleet/targets`.
+      The page renders stored lifecycle/health/connectivity/freshness verbatim
+      (including `UNKNOWN`/unrecognised values), ready/total nodes, degraded
+      providers, delivery ready/bindings, attention reasons in server order and
+      an explicit truncation banner; `notModeled` is shown in a dedicated notice
+      listing its items (no policies/drift column, never an empty array/0/healthy
+      cell). The API rejects a response missing `notModeled` or required fields,
+      so the page falls into its error state instead of claiming all-modeled.
+      `FleetTargetsPage.test.ts` + `fleetTargetsApi.test.ts` add 7 vitest tests;
+      `pnpm --filter @hnb/plugin-resource typecheck` and the API boundary check
+      pass.
+    - NOT executed: no `POST /fleet/policies`, no policies/drift read model
+      (still declared `notModeled`), no real tenant data, no cursor pagination
+      and no live cluster/e2e run of the Fleet page (vitest/jsdom only). The
+      checkbox stays open because policies and drift remain unmodeled.
 - [ ] 9.5 (HARD-009) Add Karmada/OCM integration compatibility tests.
     - 2026-12-12 slice: the compatibility claim is now machine-checked instead
       of documented. `deploy/compat/fleet-backend-compat.yaml`

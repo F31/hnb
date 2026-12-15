@@ -44,6 +44,21 @@ defaults:
     - limits.cpu
     - limits.memory
 
+labelInjection:
+  status: partial-code-not-cluster-verified
+  package: pkg/tenantlabels
+  namespaceLabels:
+    - hnb.cloud/tenant-id
+    - hnb.cloud/workspace-id
+  workloadLabels:
+    - hnb.cloud/tenant-id
+  quotaProfileLabel: unassigned-no-platform-quota-profile-model
+  wiredPaths:
+    - cmd/kubernetes-provider/internal/provider/provider.go
+    - pkg/network/tenant_namespace_labels.go
+  clusterVerified: false
+  quotaProfileAssigned: false
+
 domains:
   - id: image-source
     policyFile: deploy/policies/kyverno/image-source.yaml
