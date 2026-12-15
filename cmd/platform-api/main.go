@@ -132,6 +132,16 @@ func main() {
 	)
 	apiHandler.ConfigureObserverIngest(ingest)
 
+	mtlsAudit, closeMTLSAudit, err := iam.OpenMTLSAuditFromEnv(os.Getenv, log.Printf)
+	if err != nil {
+		log.Fatalf("mtls audit: %v", err)
+	}
+	defer func() { _ = closeMTLSAudit() }()
+	tlsConfig, mtlsEnabled, err := iam.ServerTLSConfigFromEnv(os.Getenv, mtlsAudit)
+	if err != nil {
+		log.Fatalf("mtls: %v", err)
+	}
+
 	server := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           dbpkg.WithHealth(apiHandler, db),
@@ -140,12 +150,20 @@ func main() {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	if mtlsEnabled {
+		server.TLSConfig = tlsConfig
+	}
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 
 	errCh := make(chan error, 1)
 	go func() {
+		if mtlsEnabled {
+			log.Printf("platform-api listening on %s (mTLS)", cfg.ListenAddr)
+			errCh <- server.ListenAndServeTLS("", "")
+			return
+		}
 		log.Printf("platform-api listening on %s", cfg.ListenAddr)
 		errCh <- server.ListenAndServe()
 	}()

@@ -52,6 +52,7 @@ spec:
           imagePullPolicy: {{ include "hnb.imagePullPolicy" . }}
           env:
             {{ include "hnb.otelEnv" (dict "root" $ "service" "operation-worker") | nindent 12 }}
+            {{- include "hnb.mtlsEnv" (dict "root" $ "role" "client") | nindent 12 }}
             - name: NATS_URL
               value: {{ .Values.nats.url | default $.Values.global.nats.url }}
             - name: NATS_TLS_CERT_FILE
@@ -122,6 +123,7 @@ spec:
             {{- if .Values.serviceTokenFiles }}
 {{- include "operation-worker.stagedProviderTokenMount" . | nindent 12 }}
             {{- end }}
+            {{- include "hnb.mtlsVolumeMount" . | nindent 12 }}
 {{- if .Values.serviceTokenFiles }}
 {{- include "operation-worker.providerTokenRefresher" . | nindent 8 }}
 {{- end }}
@@ -144,3 +146,4 @@ spec:
         {{- if .Values.serviceTokenFiles }}
 {{- include "operation-worker.stagedProviderTokenVolume" . | nindent 8 }}
         {{- end }}
+        {{- include "hnb.mtlsVolume" . | nindent 8 }}

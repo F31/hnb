@@ -40,3 +40,26 @@ resources:
   limits:
     cpu: 400m
     memory: 512Mi
+
+# Opt-in mTLS (HARD-004 / task 4.4). Disabled renders no HNB_MTLS_* variable
+# and keeps the existing plaintext listener. Enabling requires an existing
+# Secret holding this workload's SVID (cert/key) and the trust-domain CA;
+# allowedPeers lists inbound client SPIFFE IDs and must be exact.
+mtls:
+  enabled: false
+  mode: audit-only
+  trustDomain: hnb.local
+  existingSecret: ""
+  certKey: tls.crt
+  keyKey: tls.key
+  caKey: ca.crt
+  allowedPeers: []
+  # Opt-in local audit spool rendered as HNB_MTLS_AUDIT_FILE. Disabled by
+  # default (no volume, no env var). Enforce mode requires it and requires an
+  # existingClaim for durable storage; audit-only may use an ephemeral
+  # emptyDir when existingClaim is empty.
+  audit:
+    enabled: false
+    mountPath: /var/run/hnb-mtls-audit
+    fileName: audit.jsonl
+    existingClaim: ""

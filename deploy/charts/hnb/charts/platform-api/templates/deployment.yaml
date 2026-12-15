@@ -45,6 +45,7 @@ spec:
           imagePullPolicy: {{ include "hnb.imagePullPolicy" . }}
           env:
             {{ include "hnb.otelEnv" (dict "root" $ "service" "platform-api") | nindent 12 }}
+            {{- include "hnb.mtlsEnv" (dict "root" $ "role" "server") | nindent 12 }}
             - name: NATS_URL
               value: {{ .Values.nats.url | default $.Values.global.nats.url }}
             {{- include "platform-api.natsAccountEnv" (dict "root" $ "component" .Values.nats) | nindent 12 }}
@@ -119,6 +120,7 @@ spec:
               mountPath: /var/run/hnb-conformance
               readOnly: true
             {{- end }}
+            {{- include "hnb.mtlsVolumeMount" . | nindent 12 }}
       volumes:
 {{- include "platform-api.natsAccountVolumes" (dict "root" $ "component" .Values.nats) | nindent 8 }}
         - name: identity-public-key
@@ -138,3 +140,4 @@ spec:
               - key: {{ .Values.conformance.trustKey | quote }}
                 path: {{ .Values.conformance.trustKey | quote }}
         {{- end }}
+        {{- include "hnb.mtlsVolume" . | nindent 8 }}

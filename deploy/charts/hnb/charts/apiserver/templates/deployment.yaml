@@ -50,6 +50,7 @@ spec:
           imagePullPolicy: {{ include "hnb.imagePullPolicy" . }}
           env:
             {{ include "hnb.otelEnv" (dict "root" $ "service" "apiserver") | nindent 12 }}
+            {{- include "hnb.mtlsEnv" (dict "root" $ "role" "client") | nindent 12 }}
             - name: PLATFORM_API_URL
               value: {{ required "apiserver.platformAPIURL is required" .Values.platformAPIURL | quote }}
             - name: APP_MARKET_URL
@@ -132,6 +133,7 @@ spec:
             - name: nats-client-tls
               mountPath: /var/run/hnb-nats
               readOnly: true
+            {{- include "hnb.mtlsVolumeMount" . | nindent 12 }}
       volumes:
 {{- include "apiserver.stagedSigningKeyVolume" . | nindent 8 }}
 {{- include "apiserver.natsAccountVolumes" (dict "root" $ "component" .Values.nats) | nindent 8 }}
@@ -150,3 +152,4 @@ spec:
           secret:
             secretName: {{ required "apiserver.nats.existingClientTLSSecret is required" .Values.nats.existingClientTLSSecret }}
             defaultMode: 0440
+        {{- include "hnb.mtlsVolume" . | nindent 8 }}

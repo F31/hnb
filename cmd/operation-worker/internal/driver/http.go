@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
@@ -166,7 +168,21 @@ func NewHTTPRunner(providers map[string]ProviderConfig, client *http.Client) (*H
 		validated[providerID] = provider
 	}
 	if client == nil {
-		client = http.DefaultClient
+		// The runner has no Close lifecycle; the sink fsyncs every record and
+		// stays open for the process lifetime (one file descriptor).
+		mtlsAudit, _, err := iam.OpenMTLSAuditFromEnv(os.Getenv, log.Printf)
+		if err != nil {
+			return nil, fmt.Errorf("mtls audit: %w", err)
+		}
+		tlsConfig, mtlsEnabled, err := iam.ClientTLSConfigFromEnv(os.Getenv, mtlsAudit)
+		if err != nil {
+			return nil, fmt.Errorf("mtls client: %w", err)
+		}
+		if mtlsEnabled {
+			client = &http.Client{Transport: &http.Transport{Proxy: nil, TLSClientConfig: tlsConfig}}
+		} else {
+			client = http.DefaultClient
+		}
 	}
 	return &HTTPRunner{providers: validated, client: client}, nil
 }

@@ -1,0 +1,193 @@
+# mTLS/SPIFFE design contract and service identity migration plan (HARD-004 / 4.3).
+#
+# DESIGN ONLY. This file is the machine-readable plan that task 4.4 must follow.
+# It is not a certificate issuance, not an mTLS rollout, not a live drill and not
+# production authorization. scripts/validate_security_hardening.py binds it to
+# the Go decision contract and refuses any attempt to promote it by editing
+# this document alone.
+schemaVersion: hnb.mtls-spiffe-design/v1
+status: design-only
+
+trustDomain: hnb.local
+identityTemplate: spiffe://{trust_domain}/ns/{namespace}/sa/{service_account}
+
+implementation:
+  status: not-started
+  candidates: [SPIRE, Linkerd]
+  selected: null
+  workloadApi: SPIFFE Workload API
+  certificateSource: external-workload-identity-provider
+
+policy:
+  defaultMode: audit-only
+  modes: [audit-only, enforce]
+  peerMatch: exact
+  noPlaintextFallback: true
+  failClosedOnMissingIdentity: true
+  trustFromHttpHeader: false
+  outcomes: [allow, observed, deny]
+  reasonCodes:
+    - IDENTITY_ALLOWED
+    - IDENTITY_MISSING
+    - IDENTITY_MALFORMED
+    - TRUST_DOMAIN_MISMATCH
+    - PEER_CERT_UNTRUSTED
+    - PEER_NOT_ALLOWED
+    - CONFIG_INVALID
+    - UNKNOWN_POLICY_STATE
+    - PLAINTEXT_FALLBACK_FORBIDDEN
+
+services:
+  - name: apiserver
+    chart: apiserver
+    namespace: hnb-system
+    serviceAccount: apiserver
+    spiffeId: spiffe://hnb.local/ns/hnb-system/sa/apiserver
+    allowedPeers: [platform-api, portal, operation-worker]
+    serviceAccountProvisioning: pending
+  - name: platform-api
+    chart: platform-api
+    namespace: hnb-system
+    serviceAccount: platform-api
+    spiffeId: spiffe://hnb.local/ns/hnb-system/sa/platform-api
+    allowedPeers: [apiserver, portal, operation-worker]
+    serviceAccountProvisioning: pending
+  - name: operation-worker
+    chart: operation-worker
+    namespace: hnb-system
+    serviceAccount: operation-worker
+    spiffeId: spiffe://hnb.local/ns/hnb-system/sa/operation-worker
+    allowedPeers: [platform-api]
+    serviceAccountProvisioning: pending
+  - name: tunnel-server
+    chart: tunnel-server
+    namespace: hnb-system
+    serviceAccount: tunnel-server
+    spiffeId: spiffe://hnb.local/ns/hnb-system/sa/tunnel-server
+    allowedPeers: [apiserver]
+    serviceAccountProvisioning: pending
+  - name: portal
+    chart: portal
+    namespace: hnb-system
+    serviceAccount: portal
+    spiffeId: spiffe://hnb.local/ns/hnb-system/sa/portal
+    allowedPeers: []
+    serviceAccountProvisioning: pending
+  - name: hnb-core-provider
+    chart: hnb-core-provider
+    namespace: hnb-system
+    serviceAccount: hnb-core-provider
+    spiffeId: spiffe://hnb.local/ns/hnb-system/sa/hnb-core-provider
+    allowedPeers: [operation-worker, platform-api]
+    serviceAccountProvisioning: pending
+
+certificate:
+  maxTtlSeconds: 3600
+  rotateBeforeSeconds: 900
+  overlapSeconds: 300
+  revocationPropagationTargetSeconds: 60
+  observed: false
+  notes: >-
+    Short-lived SVIDs only. Rotation keeps an overlap_window; a revoked
+    identity must fail closed on the next verified handshake. These are design
+    targets, not measured propagation results.
+
+migration:
+  currentPhase: inventory
+  enforcementPromoted: false
+  phases:
+    - id: inventory
+      mode: audit-only
+      action: "Inventory in-cluster call paths and publish the closed peer matrix."
+      exitCriteria: "Every service has a chart, namespace and dedicated service account; no wildcard peer."
+      rollback: "No traffic change; keep the existing authorization path."
+    - id: shadow
+      mode: audit-only
+      action: "Sidecar/workload API issues SVIDs; record identity decisions to audit only."
+      exitCriteria: "A full observation window has no unexplained PEER_NOT_ALLOWED or IDENTITY_MISSING events."
+      rollback: "Disable the audit-only sidecar; no plaintext fallback is introduced."
+    - id: enforce-read-path
+      mode: enforce
+      action: "Enforce the exact peer matrix on read-only control-plane calls."
+      exitCriteria: "No authorized read call is denied and revocation propagation is observed."
+      rollback: "Revert the affected call path to audit-only, never to an anonymous bypass."
+    - id: enforce-write-path
+      mode: enforce
+      action: "Enforce on operation/command writes and retire static internal tokens."
+      exitCriteria: "Write-path drill + audit continuity evidence exist and are manually approved."
+      rollback: "Roll back the write path to audit-only and keep static token retirement paused."
+
+bindings:
+  goContract: pkg/iam/spiffe_identity.go
+  goTest: pkg/iam/spiffe_identity_test.go
+  transportSlice: pkg/iam/mtls_transport.go
+  transportTest: pkg/iam/mtls_transport_test.go
+  transportEnv: pkg/iam/mtls_env.go
+  transportEnvTest: pkg/iam/mtls_env_test.go
+  auditSink: pkg/iam/mtls_audit.go
+  auditSinkTest: pkg/iam/mtls_audit_test.go
+  designDoc: docs/security/mtls-spiffe-design.md
+
+# 4.4 slice: server listeners and two outbound callers opt in through
+# HNB_MTLS_* env vars. Unset means the existing plaintext behaviour is
+# unchanged; any partial or invalid set fails closed. No certificate is issued,
+# no ServiceAccount is created and no cluster currently sets these variables.
+rolloutSlice:
+  status: wired-opt-in-no-cluster-rollout
+  envPrefix: HNB_MTLS_
+  defaultEnabled: false
+  enabledInCluster: false
+  serverEntryPoints:
+    - pkg/providerruntime/httpserver.go
+    - cmd/platform-api/main.go
+  clientEntryPoints:
+    - cmd/apiserver/internal/handler/platform_client.go
+    - cmd/operation-worker/internal/driver/http.go
+  outboundCallersWired: partial
+  # No cluster persists mTLS audit yet; the opt-in local spool is bound below.
+  auditPersisted: false
+  # 2026-12-15 audit sink slice: JSONL file selected by HNB_MTLS_AUDIT_FILE,
+  # fsynced per record. Enforce mode refuses to start without the file; any
+  # audit write failure fails the handshake closed. No rotation, no central
+  # shipping, no database row and no cluster volume wiring.
+  auditSink:
+    status: implemented-opt-in-not-cluster-wired
+    schemaVersion: hnb.mtls-audit/v1
+    format: jsonl
+    env: HNB_MTLS_AUDIT_FILE
+    fsyncPerRecord: true
+    failClosedOnWriteError: true
+    requiredInEnforce: true
+    enabledInCluster: false
+  # Chart opt-in: disabled by default, renders no HNB_MTLS_* variable and no
+  # Secret mount until enabled. Enabling fails closed on invalid mode, wildcard
+  # trust domain/peer, duplicate peer or missing Secret. The audit spool volume
+  # is also opt-in (default off); enforce mode requires it and requires an
+  # existing PVC claim, while audit-only may use an ephemeral emptyDir. No
+  # cluster enables either switch.
+  chartWiring:
+    charts: [platform-api, apiserver, operation-worker]
+    defaultEnabled: false
+    secretMountPath: /var/run/hnb-mtls
+    auditVolumeMountPath: /var/run/hnb-mtls-audit
+    auditFileEnv: HNB_MTLS_AUDIT_FILE
+    auditDefaultEnabled: false
+    auditRequiresClaimInEnforce: true
+    templates:
+      - deploy/charts/hnb/charts/platform-api/templates/_mtls.tpl
+      - deploy/charts/hnb/charts/apiserver/templates/_mtls.tpl
+      - deploy/charts/hnb/charts/operation-worker/templates/_mtls.tpl
+  notes: >-
+    Opt-in server and partial client listener/client wiring only, not the full
+    4.4 rollout. HNB_MTLS_CLIENT_PEERS is the outbound expected-server list,
+    separate from the inbound HNB_MTLS_ALLOWED_PEERS list. The audit sink is an
+    opt-in local JSONL spool, not a central audit table or log pipeline. Charts
+    expose the same opt-in with a read-only 0440 Secret mount plus an optional
+    writable spool volume (PVC claim or ephemeral emptyDir); no cluster enables
+    either switch.
+
+production:
+  authorized: false
+  evidenceClass: design-only
+  liveDrill: false
+  productionEnforcement: false

@@ -240,6 +240,20 @@ func main() {
 		routeRegistry.Watch(routesPath)
 	}
 
+	mtlsAudit, closeMTLSAudit, err := iam.OpenMTLSAuditFromEnv(os.Getenv, log.Printf)
+	if err != nil {
+		log.Fatalf("mtls audit: %v", err)
+	}
+	defer func() { _ = closeMTLSAudit() }()
+	internalClientTLS, mtlsClientEnabled, err := iam.ClientTLSConfigFromEnv(os.Getenv, mtlsAudit)
+	if err != nil {
+		log.Fatalf("mtls client: %v", err)
+	}
+	if mtlsClientEnabled {
+		handler.ConfigureInternalMTLS(internalClientTLS)
+		log.Printf("apiserver internal HTTP client mTLS enabled")
+	}
+
 	metrics.Serve(cfg.MetricsAddr)
 
 	httpHandler := router.NewWithCapabilities(db, tunnelServer, authMW, tokenManager, iamStore, auditStore, rbac, routeRegistry, delegationSigner, agentTunnelSigner, serviceIdentityHandler, agentEnrollmentHandler, cfg.PlatformAPIURL, cfg.ClusterProjectionMode, cfg.AppMarketURL, cfg.HarborURL, cfg.HarborUser, cfg.HarborPass, cfg.PublicBaseURL, cfg.AgentImage, capability.FromCSV(cfg.ClusterCapabilities), nc.IsConnected, func(subject string, data []byte, timeout time.Duration) ([]byte, error) {
