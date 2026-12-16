@@ -30,13 +30,13 @@ func NewKubeOVNTenantIsolation() *KubeOVNTenantIsolation {
 	return &KubeOVNTenantIsolation{newClient: newKubeOVNDynamicClient}
 }
 
-func (k *KubeOVNTenantIsolation) ApplyTenantIsolation(ctx context.Context, target *RuntimeTarget, k8sNamespace, tenantID, workspaceID string) error {
+func (k *KubeOVNTenantIsolation) ApplyTenantIsolation(ctx context.Context, target *RuntimeTarget, k8sNamespace, tenantID, workspaceID, quotaProfile string) error {
 	client, err := k.newClient(target)
 	if err != nil {
 		return fmt.Errorf("k8s client: %w", err)
 	}
 
-	if err := ensureTenantNamespaceLabels(ctx, client, k8sNamespace, tenantID, workspaceID); err != nil {
+	if err := ensureTenantNamespaceIsolation(ctx, client, k8sNamespace, tenantID, workspaceID, quotaProfile); err != nil {
 		return err
 	}
 

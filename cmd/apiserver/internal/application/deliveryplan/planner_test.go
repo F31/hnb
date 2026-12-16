@@ -23,11 +23,19 @@ func (f fakeValidator) Snapshot(context.Context, string, string, string) (Snapsh
 	return f.snapshot, f.snapshotErr
 }
 
+func declaredResources() Resources {
+	return Resources{
+		SchemaVersion: "2",
+		Units:         canonicalResourceUnits(),
+		CPU:           2, Memory: 1024, Storage: 1024,
+	}
+}
+
 func validComposition() Composition {
 	return Composition{
 		SchemaVersion: CompositionSchema, Kind: "ApplicationComposition", Namespace: "app", TargetID: "target-a",
 		ReleaseID: "release-1", ReleaseVersion: "1.0.0", SnapshotDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		Resources: Resources{CPU: 2, Memory: 1024, Storage: 1024},
+		Resources: declaredResources(),
 		Components: []Component{
 			{Name: "api", Kind: "Deployment", Image: "registry.example/app@sha256:" + "b" + "000000000000000000000000000000000000000000000000000000000000000", DependsOn: []string{"db"}},
 			{Name: "db", Kind: "StatefulSet", Image: "registry.example/db@sha256:" + "c" + "000000000000000000000000000000000000000000000000000000000000000"},
@@ -77,5 +85,50 @@ func TestBuildRejectsCrossTenantSecretSnapshotQuotaAndCycles(t *testing.T) {
 				t.Fatalf("error = %v, want %s", err, tc.code)
 			}
 		})
+	}
+}
+
+func TestBuildRejectsUndeclaredResourceUnits(t *testing.T) {
+	validator := fakeValidator{quota: Quota{CPU: 4000}, snapshot: Snapshot{StorageClasses: []string{"fast"}, CSIDrivers: []string{"csi"}, GatewayAPIVersion: []string{"v1"}}}
+	cases := []struct {
+		name string
+		edit func(*Resources)
+	}{
+		{"missing version", func(r *Resources) { r.SchemaVersion = "" }},
+		{"unknown version", func(r *Resources) { r.SchemaVersion = "9" }},
+		{"missing units", func(r *Resources) { r.Units = nil }},
+		{"mismatched unit", func(r *Resources) { r.Units["cpu"] = "cores" }},
+		{"negative value", func(r *Resources) { r.CPU = -1 }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			composition := validComposition()
+			tc.edit(&composition.Resources)
+			_, err := Build(context.Background(), "tenant-a", composition, validator)
+			var problem *Problem
+			if !errors.As(err, &problem) || problem.Code != "RESOURCE_UNITS_INVALID" {
+				t.Fatalf("error = %v, want RESOURCE_UNITS_INVALID", err)
+			}
+		})
+	}
+}
+
+func TestBuildConvertsLegacyResourceUnitsForComparison(t *testing.T) {
+	validator := fakeValidator{quota: Quota{CPU: 4000, Memory: 2048, Storage: 2048}, snapshot: Snapshot{StorageClasses: []string{"fast"}, CSIDrivers: []string{"csi"}, GatewayAPIVersion: []string{"v1"}}}
+	composition := validComposition()
+	composition.Resources = Resources{
+		SchemaVersion: "1",
+		Units:         map[string]string{"cpu": "cores", "memory": "Gi", "storage": "Gi"},
+		CPU:           2, Memory: 1, Storage: 1,
+	}
+	plan, err := Build(context.Background(), "tenant-a", composition, validator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Resources.CPU != 2000 || plan.Resources.Memory != 1024 || plan.Resources.Storage != 1024 {
+		t.Fatalf("resources not converted to canonical units: %+v", plan.Resources)
+	}
+	if plan.Resources.SchemaVersion != "2" || plan.Resources.Units["cpu"] != "millicores" {
+		t.Fatalf("plan units are not declared: %+v", plan.Resources)
 	}
 }

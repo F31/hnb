@@ -57,8 +57,9 @@ OPA/Gatekeeper 等价策略已编写在 `deploy/policies/opa/`，对应同样的
   `Enforce` 或任何 OPA Constraint 改成 `deny`/`warn`、契约宣称
   `clusterApplied/controllerDeployed/liveAdmissionTested=true`、删除任一域/规则/
   关键守卫、篡改 OPA 参数/守卫/同步 Config、删除租户标签注入契约/接线/测试或
-  宣称 `clusterVerified/quotaProfileAssigned=true`、把 4.5 勾选或把 HARD-004
-  写成已认证。
+  宣称 `clusterVerified=true` 或 `quotaProfileClusterVerified=true`、删除 quota
+  profile 闭集/合并规则/测试或把 `quotaProfileAssigned` 改成 false、把 4.5
+  勾选或把 HARD-004 写成已认证。
 
 ## 3. 上线前仍需完成
 
@@ -72,10 +73,38 @@ OPA/Gatekeeper 等价策略已编写在 `deploy/policies/opa/`，对应同样的
   `t-<tenant>-w-<workspace>` 的工作负载注入 `hnb.cloud/tenant-id`（写进
   Deployment labels 与 Pod template labels，不改不可变 selector，平台命名空间
   不受影响）；`pkg/network` 的 Kube-OVN/Cilium/Calico 租户隔离在命名空间上合并
-  `hnb.cloud/tenant-id` 与 `hnb.cloud/workspace-id`，已有冲突标签或命名空间
-  缺失一律 fail-closed。`hnb.cloud/quota-profile` 仍**没有**平台配额档位模型去
-  分配，代码也未注入；因此 `tenant-namespace` / `quota` 仍不可直接切 Enforce，
-  且注入路径尚未在任何集群验证。
+  `hnb.cloud/tenant-id`、`hnb.cloud/workspace-id` 与 `hnb.cloud/quota-profile`，
+  已有冲突标签或命名空间缺失一律 fail-closed。
+- `hnb.cloud/quota-profile` 的平台分配模型在 `pkg/tenantlabels/quotaprofile.go`：
+  闭集 `small`/`standard`/`large` 三个档位，每档固定声明 `pods`、`requests.cpu`、
+  `requests.memory`、`limits.cpu`、`limits.memory` 五个 ResourceQuota 硬限额；
+  没有隐式默认档，空值或未知档位一律拒绝（`ErrUnknownQuotaProfile`）；
+  `WithTenantNamespaceLabels` 合并会在标签冲突时失败关闭。隔离路径必须显式传入
+  档位，验证或合并失败时不写入命名空间。
+- `RenderTenantQuota` 把档位渲染成确定性的期望 `ResourceQuota` 对象
+  `hnb-tenant-quota`（五个硬限额 + 租户/工作空间/档位标签，全部为副本）；
+  `pkg/network` 的 `ensureTenantNamespaceIsolation` 先做只读预检
+  （`prepareTenantNamespaceLabels` 解析档位并合并命名空间标签、
+  `prepareTenantQuota` 渲染期望对象并与已有 ResourceQuota 比对），全部通过后
+  才写：先 Update 命名空间标签，再对缺失的配额 Create；已存在的配额只在
+  namespace、labels、hard limits 与渲染结果完全一致时通过，任何不一致（档位
+  不同、硬限额被改、多出 hard key 或多余标签）一律 fail-closed
+  （`ErrConflictingLabel`）且不覆盖，代码中不存在对 resourcequotas 的 Update。
+  因此档位非法、命名空间标签冲突或已有配额冲突都不会产生任何写入（不会留下
+  “标签已改、配额未建”的半写状态）。**边界**：两次写入不是 API Server 级
+  原子操作——若命名空间 Update 成功而配额 Create 失败，重试会重跑完整预检并
+  收敛（补建缺失配额）；渲染与 ensure 只在 fake dynamic client 单测中验证过，没有向任何真实集群 apply 或验证过该 ResourceQuota 对象，
+  也没有在集群验证过准入策略或配额拒绝。**单位对照**：`ResolveQuotaProfileLimits`
+  把档位解析为 `TENANT-011` 声明的显式存储单位（CPU 毫核、内存 MiB），
+  `CheckCoreQuotaWithinProfile` 只按这些显式单位比对档位的 requests 上限
+  （`0` 保持 `TENANT-011` 的「不限额」语义、负值拒绝、空/未知档位 fail-closed
+  为 `ErrUnknownQuotaProfile`、超出返回 `ErrQuotaExceedsProfile`），不做任何
+  隐式换算。**边界**：该对照未接入 apiserver 的命名空间配额路径——迁移 122 已为
+  `core.Quota` 增加 `quota_schema_version` 标记，apiserver 按声明版本解释持久化数据
+  并要求写入携带显式单位（见 `docs/api-quota-system.md`），但档位对照本身仍只是库内
+  模型，未接入命名空间配额写入或任何准入链，也没有集群证据，因此
+  `quotaUnitCheckWired: false`，`quota` 域因此仍不可直接切 Enforce，且注入
+  路径尚未在任何集群验证。
 - 将镜像白名单从占位 `registry.hnb.local/` 改为实际安装 registry。
 - 记录 Audit→Enforce 的分阶段变更记录与回滚演练；在此之前 4.5 复选框保持未勾。
 

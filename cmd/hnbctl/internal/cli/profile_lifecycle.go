@@ -20,7 +20,7 @@ import (
 // profile transition plan (default). With --execute it runs the gated, resumable
 // upgrade executor against the rendered target release.
 func runProfileUpgrade(ctx context.Context, env *Env, args []string) Result {
-	var to, from, configPath, lockPath, format, chartPackage, bindings, migrationsDir, runsDir string
+	var to, from, configPath, lockPath, format, chartPackage, bindings, migrationsDir, runsDir, supplyChainEvidence string
 	var backing, operatorReadyFlag string
 	var controlNodeCount int
 	var allowDowngrade, execute, backupVerified, allowIrreversible, functionalTest, rollback bool
@@ -41,6 +41,7 @@ func runProfileUpgrade(ctx context.Context, env *Env, args []string) Result {
 	fs.Var(&workloads, "workload", "workload to wait for rollout as Kind/name (repeatable; --execute)")
 	fs.StringVar(&migrationsDir, "migrations-dir", "", "prepared migration material root (--execute)")
 	fs.StringVar(&runsDir, "runs-dir", "", "private upgrade history root (--execute)")
+	fs.StringVar(&supplyChainEvidence, "supply-chain-evidence", "", "optional cosign/SBOM/Trivy evidence bundle JSON for the offline supply-chain preflight (--execute)")
 	fs.BoolVar(&backupVerified, "backup-verified", false, "assert a verified backup exists (required when the plan migrates)")
 	fs.BoolVar(&allowIrreversible, "allow-irreversible", false, "acknowledge irreversible migrations")
 	fs.BoolVar(&functionalTest, "functional-test", false, "execute the offline functional-test upgrade route; never production-authorized")
@@ -66,6 +67,9 @@ func runProfileUpgrade(ctx context.Context, env *Env, args []string) Result {
 	}
 	if rollback && !functionalTest {
 		return fail(ReasonInvalidConfig, "--rollback requires --functional-test until production rollback authorization exists")
+	}
+	if supplyChainEvidence != "" && !execute {
+		return fail(ReasonInvalidConfig, "--supply-chain-evidence requires --execute")
 	}
 	if backing != "" && backing != "bundled" && backing != "in-cluster-ha" && backing != "external" {
 		return fail(ReasonInvalidConfig, "--backing must be bundled, in-cluster-ha or external")
@@ -127,6 +131,13 @@ func runProfileUpgrade(ctx context.Context, env *Env, args []string) Result {
 	if functionalTest {
 		evidence = nil
 	}
+	// Opt-in supply-chain preflight: evaluated after the lock is loaded and
+	// before planning/rendering/run creation, so failed evidence never reaches
+	// the upgrade executor. Without the flag the gate stays not-evaluated.
+	supplyChain, _, gateOut := evaluateSupplyChainPreflight(lock, supplyChainEvidence)
+	if gateOut.ExitCode != ExitSuccess {
+		return gateOut
+	}
 	plan, err := toolkit.PlanUpgrade(toolkit.UpgradeInput{
 		From: source, To: target, AllowDowngrade: allowDowngrade,
 		Lock: lock, Evidence: evidence,
@@ -156,14 +167,14 @@ func runProfileUpgrade(ctx context.Context, env *Env, args []string) Result {
 		if !plan.Authorized {
 			return fail(ReasonPlatformNotVerified, "upgrade execution refused: "+strings.Join(plan.Blocked, "; "))
 		}
-		return runProfileUpgradeExecution(ctx, env, plan, configPath, lock, chartPackage, bindings, workloads, migrationsDir, runsDir, backupVerified, allowIrreversible, functionalTest, rollback)
+		return runProfileUpgradeExecution(ctx, env, plan, configPath, lock, chartPackage, bindings, workloads, migrationsDir, runsDir, backupVerified, allowIrreversible, functionalTest, rollback, supplyChain)
 	}
 	return success("")
 }
 
 // runProfileUpgradeExecution renders the target release and drives the gated
 // upgrade executor. It is only reached once PlanUpgrade is authorized.
-func runProfileUpgradeExecution(ctx context.Context, env *Env, plan toolkit.UpgradePlan, configPath string, lock *toolkit.ReleaseLock, chartPackage, bindings string, workloads stringSlice, migrationsDir, runsDir string, backupVerified, allowIrreversible, functionalTest, rollback bool) Result {
+func runProfileUpgradeExecution(ctx context.Context, env *Env, plan toolkit.UpgradePlan, configPath string, lock *toolkit.ReleaseLock, chartPackage, bindings string, workloads stringSlice, migrationsDir, runsDir string, backupVerified, allowIrreversible, functionalTest, rollback bool, supplyChain string) Result {
 	if configPath == "" {
 		return fail(ReasonInvalidConfig, "--execute requires -f to load the target configuration")
 	}
@@ -256,7 +267,7 @@ func runProfileUpgradeExecution(ctx context.Context, env *Env, plan toolkit.Upgr
 		return failf(ReasonPlatformNotVerified, "upgrade failed: %v (run %s)", err, run.RunID)
 	}
 	verdict := readiness.CurrentReadiness(time.Now())
-	fmt.Fprintf(env.Stdout, "upgrade %s -> %s status=%s run=%s applied=%v functionalTest=%v productionAuthorized=%v reasons=%s rollback=%v\n", plan.From, plan.To, result.Status, run.RunID, result.Applied, functionalTest, verdict.ProductionAuthorized, readiness.FormatReasonCodes(verdict.ReasonCodes), rollback)
+	fmt.Fprintf(env.Stdout, "upgrade %s -> %s status=%s run=%s applied=%v functionalTest=%v productionAuthorized=%v reasons=%s rollback=%v supplyChain=%s\n", plan.From, plan.To, result.Status, run.RunID, result.Applied, functionalTest, verdict.ProductionAuthorized, readiness.FormatReasonCodes(verdict.ReasonCodes), rollback, supplyChain)
 	return success("")
 }
 

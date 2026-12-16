@@ -52,8 +52,8 @@ class ReadinessWiringTests(unittest.TestCase):
 
     def test_install_functional_inversion_rejected(self) -> None:
         self._edit("cmd/hnbctl/internal/cli/run.go",
-                   '"productionAuthorized":  verdict.ProductionAuthorized',
-                   '"productionAuthorized":  !opts.functionalTest && executed')
+                   '"productionAuthorized": verdict.ProductionAuthorized',
+                   '"productionAuthorized": !opts.functionalTest && executed')
         self._assert_fails("CLI_INSTALL_NO_FUNCTIONAL_INVERSION")
 
     def test_install_verdict_removal_rejected(self) -> None:
@@ -64,8 +64,8 @@ class ReadinessWiringTests(unittest.TestCase):
 
     def test_upgrade_functional_inversion_rejected(self) -> None:
         self._edit("cmd/hnbctl/internal/cli/profile_lifecycle.go",
-                   "verdict.ProductionAuthorized, readiness.FormatReasonCodes(verdict.ReasonCodes), rollback)",
-                   "!functionalTest, readiness.FormatReasonCodes(verdict.ReasonCodes), rollback)")
+                   "verdict.ProductionAuthorized, readiness.FormatReasonCodes(verdict.ReasonCodes), rollback, supplyChain)",
+                   "!functionalTest, readiness.FormatReasonCodes(verdict.ReasonCodes), rollback, supplyChain)")
         self._assert_fails("CLI_UPGRADE_NO_FUNCTIONAL_INVERSION")
 
     def test_upgrade_verdict_removal_rejected(self) -> None:

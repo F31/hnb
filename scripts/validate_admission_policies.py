@@ -47,9 +47,18 @@ TASK_MARKER = "HARD-004/4.5"
 
 TENANTLABELS_GO = "pkg/tenantlabels/labels.go"
 TENANTLABELS_TEST = "pkg/tenantlabels/labels_test.go"
+TENANTLABELS_PROFILE = "pkg/tenantlabels/quotaprofile.go"
+TENANTLABELS_PROFILE_TEST = "pkg/tenantlabels/quotaprofile_test.go"
 PROVIDER_GO = "cmd/kubernetes-provider/internal/provider/provider.go"
 PROVIDER_TEST = "cmd/kubernetes-provider/internal/provider/tenant_labels_test.go"
 NETWORK_HELPER = "pkg/network/tenant_namespace_labels.go"
+NETWORK_TEST = "pkg/network/tenant_namespace_labels_test.go"
+TENANT_SERVICE = "cmd/apiserver/internal/application/tenant/service.go"
+QUOTA_UNITS_GO = "pkg/core/quota_units.go"
+QUOTA_DECL_GO = "pkg/core/quota_declaration.go"
+QUOTA_APISERVER_GO = "cmd/apiserver/internal/handler/quota_declaration.go"
+QUOTA_MIGRATION_SQL = "database/postgresql/migrations/122_quota_schema_version.sql"
+CI_WORKFLOW = ".github/workflows/ci.yml"
 NETWORK_CHECKERS = [
     "pkg/network/kubeovn_tenant.go",
     "pkg/network/cilium_tenant.go",
@@ -428,12 +437,26 @@ def evaluate(root: Path) -> dict[str, Any]:
     expected_li = {
         "status": "partial-code-not-cluster-verified",
         "package": "pkg/tenantlabels",
-        "namespaceLabels": ["hnb.cloud/tenant-id", "hnb.cloud/workspace-id"],
+        "namespaceLabels": ["hnb.cloud/tenant-id", "hnb.cloud/workspace-id", "hnb.cloud/quota-profile"],
         "workloadLabels": ["hnb.cloud/tenant-id"],
-        "quotaProfileLabel": "unassigned-no-platform-quota-profile-model",
+        "quotaProfileLabel": "assigned-from-closed-catalog",
+        "quotaProfileProfiles": ["small", "standard", "large"],
+        "quotaProfileModel": TENANTLABELS_PROFILE,
         "wiredPaths": [PROVIDER_GO, NETWORK_HELPER],
         "clusterVerified": False,
-        "quotaProfileAssigned": False,
+        "quotaProfileAssigned": True,
+        "quotaProfileClusterVerified": False,
+        "quotaObjectName": "hnb-tenant-quota",
+        "quotaObjectRenderer": "tenantlabels.RenderTenantQuota",
+        "quotaObjectRendered": True,
+        "quotaObjectClusterApplied": False,
+        "quotaObjectClusterVerified": False,
+        "quotaUnitModel": TENANTLABELS_PROFILE,
+        "quotaUnitModelUnits": ["cpu-millicores", "memory-mib"],
+        "quotaUnitCheck": "tenantlabels.CheckCoreQuotaWithinProfile",
+        "quotaUnitCheckAvailable": True,
+        "quotaUnitCheckWired": False,
+        "quotaUnitClusterVerified": False,
     }
     for key, want in expected_li.items():
         if li.get(key) != want:
@@ -441,9 +464,12 @@ def evaluate(root: Path) -> dict[str, Any]:
     try:
         labels_go = read(root, TENANTLABELS_GO)
         labels_test = read(root, TENANTLABELS_TEST)
+        profile_go = read(root, TENANTLABELS_PROFILE)
+        profile_test = read(root, TENANTLABELS_PROFILE_TEST)
         provider_go = read(root, PROVIDER_GO)
         provider_test = read(root, PROVIDER_TEST)
         network_helper = read(root, NETWORK_HELPER)
+        network_test = read(root, NETWORK_TEST)
         checkers = {p: read(root, p) for p in NETWORK_CHECKERS}
         label_doc = read(root, DOC)
     except FileNotFoundError as exc:
@@ -469,6 +495,33 @@ def evaluate(root: Path) -> dict[str, Any]:
             if needle not in labels_test:
                 label_problems.append(f"tenantlabels-test:{needle}")
         for needle in [
+            'QuotaProfileSmall = "small"',
+            'QuotaProfileStandard = "standard"',
+            'QuotaProfileLarge = "large"',
+            'QuotaHardPods           = "pods"',
+            'QuotaHardRequestsCPU    = "requests.cpu"',
+            'QuotaHardRequestsMemory = "requests.memory"',
+            'QuotaHardLimitsCPU      = "limits.cpu"',
+            'QuotaHardLimitsMemory   = "limits.memory"',
+            "ErrUnknownQuotaProfile = errors.New(",
+            "func QuotaProfileNames(",
+            "func ResolveQuotaProfile(",
+            "func WithQuotaProfile(",
+            "func WithTenantNamespaceLabels(",
+            "quotaProfileCatalog = map[string]map[string]string{",
+        ]:
+            if needle not in profile_go:
+                label_problems.append(f"tenantlabels-profile-go:{needle}")
+        for needle in [
+            "func TestQuotaProfileCatalogIsClosedAndSorted",
+            "func TestResolveQuotaProfileRequiresCatalogEntry",
+            "func TestResolveQuotaProfileReturnsCopy",
+            "func TestWithQuotaProfileValidatesAndRejectsConflicts",
+            "func TestWithTenantNamespaceLabelsRequiresAllThreeValues",
+        ]:
+            if needle not in profile_test:
+                label_problems.append(f"tenantlabels-profile-test:{needle}")
+        for needle in [
             '"github.com/F31/hnb/pkg/tenantlabels"',
             "tenantlabels.IsTenantNamespace(namespace)",
             "tenantlabels.WithWorkloadLabels(labels, execution.TenantID)",
@@ -485,21 +538,232 @@ def evaluate(root: Path) -> dict[str, Any]:
                 label_problems.append(f"provider-test:{needle}")
         for needle in [
             '"github.com/F31/hnb/pkg/tenantlabels"',
-            "tenantlabels.WithNamespaceLabels(labels, tenantID, workspaceID)",
-            "func ensureTenantNamespaceLabels(",
+            "func prepareTenantNamespaceLabels(ctx context.Context, client dynamic.Interface, k8sNamespace, tenantID, workspaceID, quotaProfile string) (*unstructured.Unstructured, error) {",
+            "tenantlabels.ResolveQuotaProfile(quotaProfile)",
+            "func ensureTenantNamespaceIsolation(ctx context.Context, client dynamic.Interface, k8sNamespace, tenantID, workspaceID, quotaProfile string) error {",
+            "tenantlabels.WithTenantNamespaceLabels(labels, tenantID, workspaceID, quotaProfile)",
         ]:
             if needle not in network_helper:
                 label_problems.append(f"network-helper:{needle}")
+        for needle in [
+            "TestApplyTenantIsolationLabelsNamespaceWithPolicyIdentity",
+            "TestApplyTenantIsolationRejectsConflictingNamespaceLabel",
+            "TestApplyTenantIsolationFailsClosedWhenNamespaceMissing",
+            "TestApplyTenantIsolationRejectsEmptyQuotaProfileBeforeUpdate",
+            "TestApplyTenantIsolationRejectsUnknownQuotaProfile",
+            "TestApplyTenantIsolationRejectsConflictingQuotaProfile",
+            "TestEnsureTenantNamespaceIsolationRejectsConflictingQuotaWithoutLabelWrite",
+        ]:
+            if needle not in network_test:
+                label_problems.append(f"network-test:{needle}")
         for path, text in checkers.items():
-            if "ensureTenantNamespaceLabels(ctx, client, k8sNamespace, tenantID, workspaceID)" not in text:
+            if "ensureTenantNamespaceIsolation(ctx, client, k8sNamespace, tenantID, workspaceID, quotaProfile)" not in text:
                 label_problems.append(f"network-caller:{Path(path).name}")
-        for needle in ["pkg/tenantlabels", "quota-profile"]:
+            if "k8sNamespace, tenantID, workspaceID, quotaProfile string) error" not in text:
+                label_problems.append(f"network-checker-signature:{Path(path).name}")
+        for needle in ["pkg/tenantlabels", "quota-profile", "small", "standard", "large",
+                       "没有隐式默认档", "只在 fake dynamic client 单测中验证过，没有向任何真实集群 apply 或验证过该"]:
             if needle not in label_doc:
                 label_problems.append(f"doc:{needle}")
     check("POLICY_LABEL_INJECTION_BOUND",
           not label_problems,
-          "tenant label contract, provider/network wiring and tests bound; quota-profile stays unassigned"
+          "tenant label contract, provider/network wiring and tests bound; quota-profile model assigned but cluster-unverified"
           if not label_problems else f"problems={label_problems}")
+
+    # ---- quota-profile closed catalog and assignment path -------------------
+    profile_problems: list[str] = []
+    try:
+        profile_go = read(root, TENANTLABELS_PROFILE)
+        profile_test = read(root, TENANTLABELS_PROFILE_TEST)
+        network_helper = read(root, NETWORK_HELPER)
+        network_test = read(root, NETWORK_TEST)
+        checkers = {p: read(root, p) for p in NETWORK_CHECKERS}
+        profile_doc = read(root, DOC)
+        profile_contract = load_yaml(root, CONTRACT)
+    except (FileNotFoundError, GateFailure, yaml.YAMLError) as exc:
+        profile_problems.append(f"missing:{exc}")
+    else:
+        li2 = profile_contract.get("labelInjection") or {}
+        expected_catalog = {
+            "quotaProfileLabel": "assigned-from-closed-catalog",
+            "quotaProfileProfiles": ["small", "standard", "large"],
+            "quotaProfileModel": TENANTLABELS_PROFILE,
+            "quotaProfileAssigned": True,
+            "quotaProfileClusterVerified": False,
+            "quotaObjectName": "hnb-tenant-quota",
+            "quotaObjectRenderer": "tenantlabels.RenderTenantQuota",
+            "quotaObjectRendered": True,
+            "quotaObjectClusterApplied": False,
+            "quotaObjectClusterVerified": False,
+            "quotaUnitModel": TENANTLABELS_PROFILE,
+            "quotaUnitModelUnits": ["cpu-millicores", "memory-mib"],
+            "quotaUnitCheck": "tenantlabels.CheckCoreQuotaWithinProfile",
+            "quotaUnitCheckAvailable": True,
+            "quotaUnitCheckWired": False,
+            "quotaUnitClusterVerified": False,
+        }
+        for key, want in expected_catalog.items():
+            if li2.get(key) != want:
+                profile_problems.append(f"contract:{key}")
+        # Catalog constants, hard keys and profile table must stay closed-set.
+        for needle in [
+            'QuotaProfileSmall = "small"',
+            'QuotaProfileStandard = "standard"',
+            'QuotaProfileLarge = "large"',
+            "quotaProfileCatalog = map[string]map[string]string{",
+            "func QuotaProfileNames() []string {",
+            "func ResolveQuotaProfile(name string) (QuotaProfile, error) {",
+            'return QuotaProfile{}, fmt.Errorf("%w: %q", ErrUnknownQuotaProfile, name)',
+            "func WithQuotaProfile(base map[string]string, profile string) (map[string]string, error) {",
+            "func WithTenantNamespaceLabels(base map[string]string, tenantID, workspaceID, quotaProfile string) (map[string]string, error) {",
+            "if _, err := ResolveQuotaProfile(profile); err != nil {",
+            "return WithQuotaProfile(withIdentity, quotaProfile)",
+        ]:
+            if needle not in profile_go:
+                profile_problems.append(f"profile-go:{needle}")
+        for key in [k for k in QUOTA_HARD_KEYS]:
+            if f'"{key}"' not in profile_go:
+                profile_problems.append(f"profile-hard-key:{key}")
+        # No implicit default profile: there must be no fallback constant or
+        # default when the caller passes an empty name.
+        for forbidden in [
+            "quotaProfileDefault",
+            'defaultQuotaProfile',
+            'QuotaProfileDefault',
+            'if profile == "" {',
+            'if name == "" {',
+            'if name == "" ||',
+        ]:
+            if forbidden in profile_go:
+                profile_problems.append(f"profile-implicit-default:{forbidden}")
+        # Assignment path: both read-only preflights (namespace labels + quota
+        # render/match, the latter also resolving the closed profile) must run
+        # and both writes (namespace Update, quota Create) must come after them.
+        reject_branch = profile_go.count("ErrUnknownQuotaProfile")
+        if reject_branch < 2:
+            profile_problems.append("profile-reject-count")
+        label_prep = network_helper.find("prepareTenantNamespaceLabels(ctx, client, k8sNamespace, tenantID, workspaceID, quotaProfile)")
+        quota_prep = network_helper.find("prepareTenantQuota(ctx, client, k8sNamespace, tenantID, workspaceID, quotaProfile)")
+        ns_update = network_helper.find("client.Resource(namespaceGVR).Update(")
+        quota_create = network_helper.find("client.Resource(resourceQuotaGVR).Namespace(k8sNamespace).Create(")
+        if quota_create >= 0 and "client.Resource(resourceQuotaGVR).Namespace(k8sNamespace).Update(" in network_helper:
+            profile_problems.append("quota-ensure-overwrites-existing")
+        if min(label_prep, quota_prep, ns_update, quota_create) < 0:
+            profile_problems.append("network-preflight-order-missing")
+        elif not (label_prep < quota_prep < ns_update < quota_create):
+            profile_problems.append("network-preflight-order")
+        if "tenantlabels.WithTenantNamespaceLabels(labels, tenantID, workspaceID, quotaProfile)" not in network_helper:
+            profile_problems.append("network-merge-missing")
+        for path, text in checkers.items():
+            if "ensureTenantNamespaceIsolation(ctx, client, k8sNamespace, tenantID, workspaceID, quotaProfile)" not in text:
+                profile_problems.append(f"checker-call:{Path(path).name}")
+            if "ApplyTenantIsolation(ctx context.Context, target *RuntimeTarget, k8sNamespace, tenantID, workspaceID, quotaProfile string) error" not in text:
+                profile_problems.append(f"checker-signature:{Path(path).name}")
+        for needle in [
+            "func TestQuotaProfileCatalogIsClosedAndSorted(",
+            "func TestResolveQuotaProfileRequiresCatalogEntry(",
+            "func TestResolveQuotaProfileReturnsCopy(",
+            "func TestWithQuotaProfileValidatesAndRejectsConflicts(",
+            "func TestWithTenantNamespaceLabelsRequiresAllThreeValues(",
+            "func TestRenderTenantQuotaMatchesClosedProfile(",
+            "func TestRenderTenantQuotaRequiresValidIdentityAndProfile(",
+        ]:
+            if needle not in profile_test:
+                profile_problems.append(f"profile-test:{needle}")
+        for needle in [
+            "TestApplyTenantIsolationRejectsEmptyQuotaProfileBeforeUpdate",
+            "TestApplyTenantIsolationRejectsUnknownQuotaProfile",
+            "TestApplyTenantIsolationRejectsConflictingQuotaProfile",
+            "TestApplyTenantIsolationCreatesTenantQuotaFromProfile",
+            "TestApplyTenantIsolationIsIdempotentForMatchingQuota",
+            "TestApplyTenantIsolationRejectsConflictingExistingQuota",
+            "TestApplyTenantIsolationRejectsQuotaWithMutatedHardLimit",
+            "TestApplyTenantIsolationRejectsQuotaWithExtraHardKey",
+            "TestEnsureTenantNamespaceIsolationRejectsEmptyProfileWithoutWrites",
+            "TestEnsureTenantNamespaceIsolationRejectsConflictingQuotaWithoutLabelWrite",
+            "TestEnsureTenantNamespaceIsolationNoResourceQuotaUpdate",
+        ]:
+            if needle not in network_test:
+                profile_problems.append(f"network-test:{needle}")
+        # Rendered ResourceQuota: deterministic name, renderer and ensure path
+        # must exist, and existing objects must never be overwritten.
+        for needle in [
+            'TenantQuotaName = "hnb-tenant-quota"',
+            "tenantlabels.ResolveQuotaProfile(quotaProfile)",
+            "func RenderTenantQuota(tenantID, workspaceID, quotaProfile string) (TenantQuota, error) {",
+            "HardLimits: profile.HardLimits,",
+            "func prepareTenantQuota(ctx context.Context, client dynamic.Interface, k8sNamespace, tenantID, workspaceID, quotaProfile string) (*unstructured.Unstructured, bool, error) {",
+            "func ensureTenantNamespaceIsolation(ctx context.Context, client dynamic.Interface, k8sNamespace, tenantID, workspaceID, quotaProfile string) error {",
+            '"name":      desired.Name,',
+            '"spec": map[string]any{"hard": hard},',
+            "apierrors.IsNotFound(err)",
+            "client.Resource(resourceQuotaGVR).Namespace(k8sNamespace).Create(ctx, desiredQuota, metav1.CreateOptions{})",
+            "tenantlabels.ErrConflictingLabel)",
+            "func tenantQuotaMatches(existing *unstructured.Unstructured, desired tenantlabels.TenantQuota, k8sNamespace string) bool {",
+            'unstructured.NestedStringMap(existing.Object, "spec", "hard")',
+            "len(existingLabels) != len(desired.Labels)",
+            "len(hard) != len(desired.HardLimits)",
+        ]:
+            if needle not in profile_go and needle not in network_helper:
+                profile_problems.append(f"quota-ensure:{needle}")
+        # Unit-explicit profile limits: the mapping must convert closed-catalog
+        # values into TENANT-011 storage units (CPU millicores, memory MiB) and
+        # the check must stay unit-explicit, fail closed and never treat 0 as
+        # "not allowed" or an unknown profile as unlimited.
+        for needle in [
+            "type QuotaProfileLimits struct {",
+            "CPURequestsMillis int64",
+            "MemoryRequestsMiB int64",
+            'var ErrQuotaExceedsProfile = errors.New("tenantlabels: quota exceeds assigned profile")',
+            "func ResolveQuotaProfileLimits(name string) (QuotaProfileLimits, error) {",
+            "func CheckCoreQuotaWithinProfile(quotaProfile string, cpuMillis, memoryMiB int64) error {",
+            "return cores * 1000, nil",
+            "return gib * 1024, nil",
+            "if cpuMillis > 0 && cpuMillis > limits.CPURequestsMillis {",
+            "if memoryMiB > 0 && memoryMiB > limits.MemoryRequestsMiB {",
+            "if cpuMillis < 0 || memoryMiB < 0 {",
+            "if err != nil || cores <= 0 {",
+            "if err != nil || gib <= 0 {",
+        ]:
+            if needle not in profile_go:
+                profile_problems.append(f"quota-unit:{needle}")
+        if "ErrUnknownQuotaProfile" not in profile_go.split("func CheckCoreQuotaWithinProfile")[0].rsplit("func ResolveQuotaProfileLimits", 1)[-1] \
+                or "profile, err := ResolveQuotaProfile(name)" not in profile_go.split("func CheckCoreQuotaWithinProfile")[0].rsplit("func ResolveQuotaProfileLimits", 1)[-1]:
+            profile_problems.append("quota-unit-profile-not-resolved")
+        # The tenantlabels quota-profile check stays unwired into the network
+        # isolation helper and the apiserver tenant service: it is only a
+        # library model, never an applied admission control. A silent wiring is
+        # rejected even though migration 122 now marks quota schema versions.
+        if "CheckCoreQuotaWithinProfile" in network_helper:
+            profile_problems.append("quota-unit-wired-into-network")
+        try:
+            tenant_service = read(root, TENANT_SERVICE)
+        except FileNotFoundError:
+            profile_problems.append("missing:" + TENANT_SERVICE)
+        else:
+            if "CheckCoreQuotaWithinProfile" in tenant_service or "pkg/tenantlabels" in tenant_service:
+                profile_problems.append("quota-unit-wired-into-apiserver")
+        for needle in [
+            "func TestResolveQuotaProfileLimitsExplicitUnits(",
+            "func TestCheckCoreQuotaWithinProfileFailsClosed(",
+        ]:
+            if needle not in profile_test:
+                profile_problems.append(f"quota-unit-test:{needle}")
+        # Doc must state the unit model and the unwired boundary on one line.
+        if "ResolveQuotaProfileLimits" not in profile_doc:
+            profile_problems.append("doc-quota-unit-model")
+        if "该对照未接入 apiserver 的命名空间配额路径" not in profile_doc:
+            profile_problems.append("doc-quota-unit-unwired")
+        # Honest boundary in doc: object is rendered/ensured in code but never
+        # applied or verified in a cluster.
+        if "只在 fake dynamic client 单测中验证过，没有向任何真实集群 apply 或验证过该" not in profile_doc:
+            profile_problems.append("doc-quota-boundary")
+        if "没有隐式默认档" not in profile_doc:
+            profile_problems.append("doc-quota-no-default")
+    check("POLICY_QUOTA_PROFILE_MODEL_BOUND",
+          not profile_problems,
+          "closed quota-profile catalog, fail-closed namespace assignment and honest unapplied boundary bound"
+          if not profile_problems else f"problems={profile_problems}")
 
     doc = read(root, DOC)
     doc_index = read(root, DOC_INDEX)
@@ -527,6 +791,64 @@ def evaluate(root: Path) -> dict[str, Any]:
           "docs indexed; task 4.5 open; register keeps HARD-004 blocked and policies unapplied"
           if not missing_doc and task_boundary_ok
           else f"missing_doc={missing_doc} boundary={task_boundary_ok}")
+
+    # TENANT-011 schema-versioned quota persistence: the migration marks the
+    # legacy rows, reads interpret by the declared version, and writes require
+    # an explicit unit declaration instead of silently assuming new units.
+    quota_problems: list[str] = []
+    try:
+        units_go = read(root, QUOTA_UNITS_GO)
+        decl_go = read(root, QUOTA_DECL_GO)
+        tenant_service_quota = read(root, TENANT_SERVICE)
+        apiserver_decl = read(root, QUOTA_APISERVER_GO)
+        migration_sql = read(root, QUOTA_MIGRATION_SQL)
+        ci_workflow = read(root, CI_WORKFLOW)
+    except FileNotFoundError as exc:
+        quota_problems.append("missing:" + str(exc))
+    else:
+        for needle in [
+            "func ParseQuotaSchemaVersion(", "func ConvertQuotaToTENANT011(",
+            "func ValidateQuota(", '"millicores"', '"MiB"',
+        ]:
+            if needle not in units_go:
+                quota_problems.append("units:" + needle)
+        for needle in [
+            "func ResolveQuotaDeclaration(", "units are not defaulted",
+            "missing unit declaration", "does not match schema version",
+        ]:
+            if needle not in decl_go:
+                quota_problems.append("declaration:" + needle)
+        for needle in [
+            "quota_schema_version", "func decodeStoredQuota(",
+            "func storedQuotaVersion(", "canonicalQuotaSchemaVersion",
+            "core.ConvertQuotaToTENANT011(", "func marshalCanonicalQuota(",
+            "core.ValidateQuota(core.QuotaSchemaVersionTENANT011, quota)",
+        ]:
+            if needle not in tenant_service_quota:
+                quota_problems.append("repository:" + needle)
+        if "_ = json.Unmarshal(quotaJSON" in tenant_service_quota:
+            quota_problems.append("repository:silent-quota-unmarshal")
+        for needle in [
+            "func decodeQuotaDeclaration(", "core.ResolveQuotaDeclaration(",
+            "response.ValidationFailed(", "core.NewQuotaDeclaration(",
+        ]:
+            if needle not in apiserver_decl:
+                quota_problems.append("boundary:" + needle)
+        for needle in ["quota_schema_version SMALLINT NOT NULL DEFAULT 1", "IN (1, 2)"]:
+            if needle not in migration_sql:
+                quota_problems.append("migration:" + needle)
+        if li.get("quotaSchemaVersionMigration") != QUOTA_MIGRATION_SQL:
+            quota_problems.append("contract:quotaSchemaVersionMigration")
+        if li.get("quotaSchemaVersionReadsVersioned") is not True:
+            quota_problems.append("contract:quotaSchemaVersionReadsVersioned")
+        if li.get("quotaSchemaVersionClusterVerified") is not False:
+            quota_problems.append("contract:quotaSchemaVersionClusterVerified")
+        if "TestPostgresQuotaSchemaVersionReadWrite" not in ci_workflow:
+            quota_problems.append("ci:quota-schema-integration-test")
+    check("POLICY_QUOTA_SCHEMA_VERSION_BOUND",
+          not quota_problems,
+          "schema-versioned quota reads and fail-closed declared-unit writes are bound"
+          if not quota_problems else f"problems={quota_problems}")
 
     failed = [c for c in checks if c["status"] == "fail"]
     return {

@@ -3,7 +3,8 @@
 
 This covers the migrations added in the production-platform-hardening change
 (118 operation policy decisions, 119 provider manifest attestation, 120 backup
-execution schema) and the five projection CRDs. Three bindings are enforced:
+execution schema, 121 physical PITR schema, 122 quota schema version) and the
+five projection CRDs. Three bindings are enforced:
 
 1. Each forward migration has a rollback file, and every object it ADDs
    (column / constraint / index) is DROPped by that rollback -- and the rollback
@@ -41,6 +42,7 @@ PAIRS = {
     "119_provider_manifest_attestation": "manifest_attestation_rollback_test.sql",
     "120_backup_execution_schema": "backup_execution_schema_rollback_test.sql",
     "121_physical_pitr_backup": "physical_pitr_schema_rollback_test.sql",
+    "122_quota_schema_version": "quota_schema_version_rollback_test.sql",
 }
 
 CRD_FILES = [

@@ -20,11 +20,12 @@ engine:
   keylessOIDC: false
   wiredIntoDeployment: false
   cliPreflight:
-    command: hnbctl release verify|register
+    command: hnbctl release verify|register and install|upgrade --execute
     flag: --supply-chain-evidence
     optIn: true
     default: not-evaluated
     requiredForClosure: false
+    enforcedGate: false
     bundleSchema: hnb.supply-chain-evidence/v1
     strictJSON: true
     maxBundleBytes: 67108864
@@ -32,11 +33,17 @@ engine:
     gateModule: pkg/supplychain
     gateFunction: EvaluateGate
     loader: cmd/hnbctl/internal/toolkit/supply_chain.go
+    preflight: cmd/hnbctl/internal/cli/supply_chain_preflight.go
     cli: cmd/hnbctl/internal/cli/release.go
+    executeFiles:
+      - cmd/hnbctl/internal/cli/run.go
+      - cmd/hnbctl/internal/cli/quick_install.go
+      - cmd/hnbctl/internal/cli/profile_lifecycle.go
     tests:
       - pkg/supplychain/supplychain_test.go
       - cmd/hnbctl/internal/toolkit/supply_chain_test.go
       - cmd/hnbctl/internal/cli/release_supply_chain_test.go
+      - cmd/hnbctl/internal/cli/execute_supply_chain_test.go
 
 signature:
   kind: cosign-simple-signing
@@ -101,7 +108,9 @@ production:
   liveTrivyScanned: false
   deploymentEnforcement: false
   liveReleaseEvidence: false
-  installExecuteWired: false
+  installExecutePreflight: opt-in
+  enforcedForInstall: false
+  enforcedForUpgrade: false
 
 bindings:
   goContract: pkg/supplychain/contract.go
@@ -110,6 +119,10 @@ bindings:
   goBundle: pkg/supplychain/bundle.go
   goLoader: cmd/hnbctl/internal/toolkit/supply_chain.go
   goLoaderTest: cmd/hnbctl/internal/toolkit/supply_chain_test.go
+  goPreflight: cmd/hnbctl/internal/cli/supply_chain_preflight.go
   goCLI: cmd/hnbctl/internal/cli/release.go
   goCLITest: cmd/hnbctl/internal/cli/release_supply_chain_test.go
+  goInstallExecute: cmd/hnbctl/internal/cli/run.go
+  goUpgradeExecute: cmd/hnbctl/internal/cli/profile_lifecycle.go
+  goExecuteTest: cmd/hnbctl/internal/cli/execute_supply_chain_test.go
   doc: docs/security/supply-chain-gate.md

@@ -101,6 +101,59 @@ COMMIT;
 """
 SQL_TEST_121 = "BEGIN;\nDO $$\nBEGIN\n    RAISE EXCEPTION 'bad';\nEND\n$$;\nCOMMIT;\n"
 
+FWD_122 = """-- Migration: 122_quota_schema_version
+BEGIN;
+ALTER TABLE tenants
+    ADD COLUMN IF NOT EXISTS quota_schema_version SMALLINT NOT NULL DEFAULT 1;
+ALTER TABLE workspaces
+    ADD COLUMN IF NOT EXISTS quota_schema_version SMALLINT NOT NULL DEFAULT 1;
+ALTER TABLE namespaces
+    ADD COLUMN IF NOT EXISTS quota_schema_version SMALLINT NOT NULL DEFAULT 1;
+ALTER TABLE tenant_cluster_allocations
+    ADD COLUMN IF NOT EXISTS quota_schema_version SMALLINT NOT NULL DEFAULT 1;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tenants_quota_schema_version_check') THEN
+        ALTER TABLE tenants ADD CONSTRAINT tenants_quota_schema_version_check
+            CHECK (quota_schema_version IN (1, 2));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workspaces_quota_schema_version_check') THEN
+        ALTER TABLE workspaces ADD CONSTRAINT workspaces_quota_schema_version_check
+            CHECK (quota_schema_version IN (1, 2));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'namespaces_quota_schema_version_check') THEN
+        ALTER TABLE namespaces ADD CONSTRAINT namespaces_quota_schema_version_check
+            CHECK (quota_schema_version IN (1, 2));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tenant_cluster_allocations_quota_schema_version_check') THEN
+        ALTER TABLE tenant_cluster_allocations ADD CONSTRAINT tenant_cluster_allocations_quota_schema_version_check
+            CHECK (quota_schema_version IN (1, 2));
+    END IF;
+END
+$$;
+COMMIT;
+"""
+RBK_122 = """-- Rollback: 122_quota_schema_version
+BEGIN;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM tenants WHERE quota_schema_version = 2) THEN
+        RAISE EXCEPTION '122 rollback refused: version 2 quota rows exist in tenants';
+    END IF;
+END
+$$;
+ALTER TABLE tenants DROP CONSTRAINT IF EXISTS tenants_quota_schema_version_check;
+ALTER TABLE workspaces DROP CONSTRAINT IF EXISTS workspaces_quota_schema_version_check;
+ALTER TABLE namespaces DROP CONSTRAINT IF EXISTS namespaces_quota_schema_version_check;
+ALTER TABLE tenant_cluster_allocations DROP CONSTRAINT IF EXISTS tenant_cluster_allocations_quota_schema_version_check;
+ALTER TABLE tenants DROP COLUMN IF EXISTS quota_schema_version;
+ALTER TABLE workspaces DROP COLUMN IF EXISTS quota_schema_version;
+ALTER TABLE namespaces DROP COLUMN IF EXISTS quota_schema_version;
+ALTER TABLE tenant_cluster_allocations DROP COLUMN IF EXISTS quota_schema_version;
+COMMIT;
+"""
+SQL_TEST_122 = "BEGIN;\nDO $$\nBEGIN\n    RAISE EXCEPTION 'bad';\nEND\n$$;\nCOMMIT;\n"
+
 TEST_MIGRATIONS = """#!/usr/bin/env bash
 static_checks() {
     [[ -f "$script_dir/../migrations/118_operation_policy_decisions.sql" ]]
@@ -108,11 +161,14 @@ static_checks() {
     [[ -f "$script_dir/manifest_attestation_rollback_test.sql" ]]
     [[ -f "$script_dir/backup_execution_schema_rollback_test.sql" ]]
     [[ -f "$script_dir/physical_pitr_schema_rollback_test.sql" ]]
+    [[ -f "$script_dir/../migrations/122_quota_schema_version.sql" ]]
+    [[ -f "$script_dir/quota_schema_version_rollback_test.sql" ]]
 }
 psql --file "$script_dir/operation_policy_rollback_test.sql" >/dev/null
 psql --file "$script_dir/manifest_attestation_rollback_test.sql" >/dev/null
 psql --file "$script_dir/backup_execution_schema_rollback_test.sql" >/dev/null
 psql --file "$script_dir/physical_pitr_schema_rollback_test.sql" >/dev/null
+psql --file "$script_dir/quota_schema_version_rollback_test.sql" >/dev/null
 """
 
 
@@ -143,6 +199,9 @@ FILES = {
     f"{MIG_DIR}/121_physical_pitr_backup.sql": FWD_121,
     f"{MIG_DIR}/121_physical_pitr_backup.rollback.sql": RBK_121,
     f"{SCRIPTS}/physical_pitr_schema_rollback_test.sql": SQL_TEST_121,
+    f"{MIG_DIR}/122_quota_schema_version.sql": FWD_122,
+    f"{MIG_DIR}/122_quota_schema_version.rollback.sql": RBK_122,
+    f"{SCRIPTS}/quota_schema_version_rollback_test.sql": SQL_TEST_122,
     f"{SCRIPTS}/test-migrations.sh": TEST_MIGRATIONS,
     f"{CRD_DIR}/crd-runtime-target.yaml": crd("runtimetargets"),
     f"{CRD_DIR}/crd-hnb-operation.yaml": crd("hnboperations"),
@@ -216,6 +275,26 @@ class MigrationRollbackGateTests(unittest.TestCase):
         self.replace(f"{MIG_DIR}/120_backup_execution_schema.rollback.sql",
                      "ALTER TABLE backup_tasks DROP COLUMN IF EXISTS engine;\n", "")
         self.assert_has_error("no DROP for added column engine")
+
+    def test_quota_schema_version_pair_is_registered(self) -> None:
+        # TENANT-011: the 122 pair must be gated, not merely present on disk.
+        # Object matching is set-based (the four tables share the column name),
+        # so removing one DROP line is not enough: remove them all. Each half is
+        # mutated on a fresh fixture so the rollback keeps some recognisable DDL.
+        rbk_columns = f"{MIG_DIR}/122_quota_schema_version.rollback.sql"
+        for table in ("tenants", "workspaces", "namespaces", "tenant_cluster_allocations"):
+            self.replace(rbk_columns, f"ALTER TABLE {table} DROP COLUMN IF EXISTS quota_schema_version;\n", "")
+        self.assert_has_error("no DROP for added column quota_schema_version")
+        self.tearDown()
+        self.setUp()
+        rbk_constraints = f"{MIG_DIR}/122_quota_schema_version.rollback.sql"
+        for table in ("tenants", "workspaces", "namespaces", "tenant_cluster_allocations"):
+            self.replace(
+                rbk_constraints,
+                f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {table}_quota_schema_version_check;\n",
+                "",
+            )
+        self.assert_has_error("no DROP for added constraint tenants_quota_schema_version_check")
 
     def test_sql_test_not_invoked_is_caught(self) -> None:
         self.replace(f"{SCRIPTS}/test-migrations.sh",

@@ -34,8 +34,13 @@ GO_TEST = "pkg/supplychain/supplychain_test.go"
 GO_BUNDLE = "pkg/supplychain/bundle.go"
 GO_LOADER = "cmd/hnbctl/internal/toolkit/supply_chain.go"
 GO_LOADER_TEST = "cmd/hnbctl/internal/toolkit/supply_chain_test.go"
+GO_PREFLIGHT = "cmd/hnbctl/internal/cli/supply_chain_preflight.go"
 GO_CLI = "cmd/hnbctl/internal/cli/release.go"
 GO_CLI_TEST = "cmd/hnbctl/internal/cli/release_supply_chain_test.go"
+GO_INSTALL_EXECUTE = "cmd/hnbctl/internal/cli/run.go"
+GO_BOOTSTRAP_EXECUTE = "cmd/hnbctl/internal/cli/quick_install.go"
+GO_UPGRADE_EXECUTE = "cmd/hnbctl/internal/cli/profile_lifecycle.go"
+GO_EXECUTE_TEST = "cmd/hnbctl/internal/cli/execute_supply_chain_test.go"
 
 TASK_LINE = "- [ ] 4.6 (HARD-004) Add cosign signature verification and Trivy/SBOM gate."
 
@@ -70,11 +75,12 @@ EXPECTED_SECTIONS: dict[str, Any] = {
         "keylessOIDC": False,
         "wiredIntoDeployment": False,
         "cliPreflight": {
-            "command": "hnbctl release verify|register",
+            "command": "hnbctl release verify|register and install|upgrade --execute",
             "flag": "--supply-chain-evidence",
             "optIn": True,
             "default": "not-evaluated",
             "requiredForClosure": False,
+            "enforcedGate": False,
             "bundleSchema": "hnb.supply-chain-evidence/v1",
             "strictJSON": True,
             "maxBundleBytes": 67108864,
@@ -82,8 +88,10 @@ EXPECTED_SECTIONS: dict[str, Any] = {
             "gateModule": "pkg/supplychain",
             "gateFunction": "EvaluateGate",
             "loader": GO_LOADER,
+            "preflight": GO_PREFLIGHT,
             "cli": GO_CLI,
-            "tests": [GO_TEST, GO_LOADER_TEST, GO_CLI_TEST],
+            "executeFiles": [GO_INSTALL_EXECUTE, GO_BOOTSTRAP_EXECUTE, GO_UPGRADE_EXECUTE],
+            "tests": [GO_TEST, GO_LOADER_TEST, GO_CLI_TEST, GO_EXECUTE_TEST],
         },
     },
     "signature": {
@@ -124,7 +132,9 @@ EXPECTED_SECTIONS: dict[str, Any] = {
         "liveTrivyScanned": False,
         "deploymentEnforcement": False,
         "liveReleaseEvidence": False,
-        "installExecuteWired": False,
+        "installExecutePreflight": "opt-in",
+        "enforcedForInstall": False,
+        "enforcedForUpgrade": False,
     },
 }
 
@@ -135,8 +145,12 @@ EXPECTED_BINDINGS = {
     "goBundle": GO_BUNDLE,
     "goLoader": GO_LOADER,
     "goLoaderTest": GO_LOADER_TEST,
+    "goPreflight": GO_PREFLIGHT,
     "goCLI": GO_CLI,
     "goCLITest": GO_CLI_TEST,
+    "goInstallExecute": GO_INSTALL_EXECUTE,
+    "goUpgradeExecute": GO_UPGRADE_EXECUTE,
+    "goExecuteTest": GO_EXECUTE_TEST,
     "doc": DOC,
 }
 
@@ -163,6 +177,8 @@ DOC_MARKERS = [
     "supply-chain=not-evaluated",
     "hnb.supply-chain-evidence/v1",
     "release register",
+    "install --execute",
+    "upgrade --execute",
     "没有运行 cosign",
     "## 1. 范围与边界",
     "## 2. 签名校验契约",
@@ -225,8 +241,13 @@ def evaluate(root: Path) -> dict[str, Any]:
         go_bundle = read(root, GO_BUNDLE)
         go_loader = read(root, GO_LOADER)
         go_loader_test = read(root, GO_LOADER_TEST)
+        go_preflight = read(root, GO_PREFLIGHT)
         go_cli = read(root, GO_CLI)
         go_cli_test = read(root, GO_CLI_TEST)
+        go_install_execute = read(root, GO_INSTALL_EXECUTE)
+        go_bootstrap_execute = read(root, GO_BOOTSTRAP_EXECUTE)
+        go_upgrade_execute = read(root, GO_UPGRADE_EXECUTE)
+        go_execute_test = read(root, GO_EXECUTE_TEST)
     except FileNotFoundError as exc:
         check("SUPPLY_CHAIN_GO_CONTRACT_BOUND", False, str(exc))
         failed = [c["code"] for c in checks if c["status"] == "fail"]
@@ -352,17 +373,50 @@ def evaluate(root: Path) -> dict[str, Any]:
     missing_loader = [g for g in loader_guards if g not in go_loader]
     cli_guards = [
         '"supply-chain-evidence"',
-        "if f.supplyChainEvidence == \"\" {",
-        'return "not-evaluated", nil, success("")',
-        "toolkit.EvaluateReleaseSupplyChain(lock, f.supplyChainEvidence)",
-        '"supply-chain gate input rejected: "+err.Error()',
-        '"supply-chain gate failed: "+strings.Join(verdict.ReasonCodes, ",")',
-        'return "passed", &verdict, success("")',
+        "f.evaluateSupplyChain(lock)",
         '" closure=ready supply-chain=" + supplyChain',
         '"supplyChainGate": supplyChain,',
     ]
     missing_cli = [g for g in cli_guards if g not in go_cli]
+    preflight_guards = [
+        "func evaluateSupplyChainPreflight(lock *toolkit.ReleaseLock, evidencePath string) (string, *supplychain.GateVerdict, Result)",
+        "if evidencePath == \"\" {",
+        'return "not-evaluated", nil, success("")',
+        "toolkit.EvaluateReleaseSupplyChain(lock, evidencePath)",
+        '"supply-chain gate input rejected: "+err.Error()',
+        '"supply-chain gate failed: "+strings.Join(verdict.ReasonCodes, ",")',
+        'return "passed", &verdict, success("")',
+    ]
+    missing_preflight = [g for g in preflight_guards if g not in go_preflight]
+    install_guards = [
+        "supplyChain, _, gateOut := evaluateSupplyChainPreflight(lock, opts.supplyChainEvidence)",
+        "return runBootstrapExecution(ctx, env, cfg, lock, opts, supplyChain)",
+        '"supplyChainGate":',
+    ]
+    missing_install = [g for g in install_guards if g not in go_install_execute]
+    bootstrap_guards = [
+        '"supply-chain-evidence"',
+        "if o.supplyChainEvidence != \"\" && !o.execute {",
+        "func runBootstrapExecution(ctx context.Context, env *Env, cfg *toolkit.DeploymentConfig, lock *toolkit.ReleaseLock, opts installOptions, supplyChain string) Result {",
+        "supplyChain=%s",
+    ]
+    missing_bootstrap = [g for g in bootstrap_guards if g not in go_bootstrap_execute]
+    upgrade_guards = [
+        '"supply-chain-evidence"',
+        "if supplyChainEvidence != \"\" && !execute {",
+        "supplyChain, _, gateOut := evaluateSupplyChainPreflight(lock, supplyChainEvidence)",
+        "supplyChain=%s",
+    ]
+    missing_upgrade = [g for g in upgrade_guards if g not in go_upgrade_execute]
     register_order = go_cli.find("f.evaluateSupplyChain(lock)") < go_cli.find("newPlatformClient(clusterFlags{baseURL: f.baseURL")
+    execute_order = (
+        go_install_execute.find("evaluateSupplyChainPreflight(lock, opts.supplyChainEvidence)")
+        < go_install_execute.find("runBootstrapExecution(ctx, env, cfg, lock, opts, supplyChain)")
+        and go_install_execute.find("evaluateSupplyChainPreflight(lock, opts.supplyChainEvidence)")
+        < go_install_execute.find("toolkit.CreateHistoryRun(runsDir")
+        and go_upgrade_execute.find("evaluateSupplyChainPreflight(lock, supplyChainEvidence)")
+        < go_upgrade_execute.find("runProfileUpgradeExecution(ctx, env, plan, configPath, lock")
+    )
     cli_tests = [
         "TestReleaseVerifySupplyChainNotEvaluatedByDefault",
         "TestReleaseVerifySupplyChainPassesWithValidEvidence",
@@ -370,20 +424,56 @@ def evaluate(root: Path) -> dict[str, Any]:
         "TestReleaseRegisterRefusesFailedSupplyChainEvidence",
     ]
     missing_cli_tests = [t for t in cli_tests if t not in go_cli_test]
+    execute_tests = [
+        "TestInstallExecuteSupplyChainNotEvaluatedByDefault",
+        "TestInstallExecuteSupplyChainPassesWithValidEvidence",
+        "TestInstallExecuteSupplyChainFailsClosedBeforeRun",
+        "TestInstallExecuteSupplyChainRejectsEvidenceWithoutExecute",
+        "TestInstallBootstrapExecuteSupplyChainFailsClosedBeforeRun",
+        "TestUpgradeExecuteSupplyChainNotEvaluatedByDefault",
+        "TestUpgradeExecuteSupplyChainPassesWithValidEvidence",
+        "TestUpgradeExecuteSupplyChainFailsClosedBeforeRun",
+        "TestUpgradeExecuteSupplyChainRejectsEvidenceWithoutExecute",
+    ]
+    missing_execute_tests = [t for t in execute_tests if t not in go_execute_test]
     loader_tests = [
         "TestLockImageRefsRejectsIncompleteOrDuplicateLocks",
         "TestLoadSupplyChainEvidenceRejectsBadInputs",
     ]
     missing_loader_tests = [t for t in loader_tests if t not in go_loader_test]
     cli_wired = (
-        not missing_bundle and not missing_loader and not missing_cli
+        not missing_bundle and not missing_loader and not missing_preflight and not missing_cli
         and not missing_cli_tests and not missing_loader_tests
         and register_order
-        and '"github.com/F31/hnb/pkg/supplychain"' in go_cli
+        and '"github.com/F31/hnb/pkg/supplychain"' in go_preflight
     )
     check("SUPPLY_CHAIN_CLI_PREFLIGHT_WIRED", cli_wired,
           "opt-in CLI preflight maps every locked image, loads strict bounded evidence and fails closed before registration"
-          if cli_wired else f"bundle={missing_bundle} loader={missing_loader} cli={missing_cli} tests={missing_cli_tests + missing_loader_tests} register_order={register_order}")
+          if cli_wired else f"bundle={missing_bundle} loader={missing_loader} preflight={missing_preflight} cli={missing_cli} tests={missing_cli_tests + missing_loader_tests} register_order={register_order}")
+
+    execute_wired = (
+        not missing_install and not missing_bootstrap and not missing_upgrade
+        and not missing_execute_tests and execute_order
+        and "evaluateSupplyChainPreflight(lock, opts.supplyChainEvidence)"
+            in go_install_execute
+        and "evaluateSupplyChainPreflight(lock, supplyChainEvidence)"
+            in go_upgrade_execute
+    )
+    check("SUPPLY_CHAIN_EXECUTE_PREFLIGHT_WIRED", execute_wired,
+          "install (existing+bootstrap) and upgrade --execute run the shared opt-in preflight before run/render/cluster actions"
+          if execute_wired else f"install={missing_install} bootstrap={missing_bootstrap} upgrade={missing_upgrade} tests={missing_execute_tests} execute_order={execute_order}")
+
+    execute_boundary = (
+        contract.get("production", {}).get("enforcedForInstall") is False
+        and contract.get("production", {}).get("enforcedForUpgrade") is False
+        and contract.get("engine", {}).get("cliPreflight", {}).get("enforcedGate") is False
+        and "不是部署/" in read(root, DOC)
+        and "强制门禁" in read(root, DOC)
+        and "该接入仍是可选的 CLI 执行前预检" in read(root, DOC)
+    )
+    check("SUPPLY_CHAIN_EXECUTE_OPT_IN_BOUNDARY", execute_boundary,
+          "execute preflight stays optional: no enforced gate claim in contract or doc"
+          if execute_boundary else "execute preflight boundary drift (enforced flag or doc wording)")
 
     missing_tests = [t for t in REQUIRED_TESTS if t not in go_test]
     check("SUPPLY_CHAIN_GO_TESTS_BOUND", not missing_tests,
@@ -414,9 +504,10 @@ def evaluate(root: Path) -> dict[str, Any]:
         and TASK_LINE in tasks_text
         and "4.6 supply-chain gate is an offline" in blocker_text
         and "no live cosign/Trivy" in blocker_text
-        and "no deployment/admission wiring" in blocker_text
+        and "no deployment/admission enforced wiring" in blocker_text
         and "opt-in --supply-chain-evidence offline preflight" in blocker_text
-        and "no install/execute wiring" in blocker_text
+        and "no non-optional install/execute gate" in blocker_text
+        and "not a deployment/admission enforced gate" in tasks_text
     )
     check("SUPPLY_CHAIN_TASK_AND_REGISTER_BOUNDARY", boundary_ok,
           "task 4.6 remains open; HARD-004 blocked with offline verifier boundary"

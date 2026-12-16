@@ -487,8 +487,15 @@ func runInstall(ctx context.Context, env *Env, args []string) Result {
 	if err != nil {
 		return failf(ReasonInvalidConfig, "%v", err)
 	}
+	// Opt-in supply-chain preflight: without --supply-chain-evidence the gate
+	// stays not-evaluated; with it, any input/signature/SBOM/Trivy failure
+	// fails closed before a history run, render, applier or bootstrap action.
+	supplyChain, _, gateOut := evaluateSupplyChainPreflight(lock, opts.supplyChainEvidence)
+	if gateOut.ExitCode != ExitSuccess {
+		return gateOut
+	}
 	if opts.execute && cfg.Spec.Mode == toolkit.ModeBootstrap {
-		return runBootstrapExecution(ctx, env, cfg, lock, opts)
+		return runBootstrapExecution(ctx, env, cfg, lock, opts, supplyChain)
 	}
 	var ownership *toolkit.OwnershipManifest
 	var plan any
@@ -645,18 +652,19 @@ func runInstall(ctx context.Context, env *Env, args []string) Result {
 	// gate was blocked. Compute it from the machine-readable gate state instead.
 	verdict := readiness.CurrentReadiness(time.Now().UTC())
 	doc := map[string]any{
-		"schemaVersion":         "install-plan/v1",
-		"installationId":        run.RunID,
-		"run":                   run.RunID,
-		"runDir":                store.Dir,
-		"configPath":            filepath.Join(store.Dir, "deployment.yaml"),
-		"executionAuthorized":   executed,
-		"functionalTest":        opts.functionalTest,
-		"productionAuthorized":  verdict.ProductionAuthorized,
-		"readinessReasonCodes":  verdict.ReasonCodes,
-		"ownership":             ownership,
-		"plan":                  plan,
-		"reasons":               reasons,
+		"schemaVersion":        "install-plan/v1",
+		"installationId":       run.RunID,
+		"run":                  run.RunID,
+		"runDir":               store.Dir,
+		"configPath":           filepath.Join(store.Dir, "deployment.yaml"),
+		"executionAuthorized":  executed,
+		"functionalTest":       opts.functionalTest,
+		"supplyChainGate":      supplyChain,
+		"productionAuthorized": verdict.ProductionAuthorized,
+		"readinessReasonCodes": verdict.ReasonCodes,
+		"ownership":            ownership,
+		"plan":                 plan,
+		"reasons":              reasons,
 	}
 	finalState := toolkit.PhaseBlockedState
 	var completed []toolkit.PhaseName

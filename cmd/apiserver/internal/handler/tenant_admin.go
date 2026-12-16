@@ -131,23 +131,26 @@ func (h *TenantAdminHandler) CreateTenant(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var req struct {
-		Name        string     `json:"name"`
-		DisplayName string     `json:"display_name,omitempty"`
-		Quota       core.Quota `json:"quota,omitempty"`
+		Name        string                 `json:"name"`
+		DisplayName string                 `json:"display_name,omitempty"`
+		Quota       *core.QuotaDeclaration `json:"quota,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.BadRequest(w, "invalid body")
+	if !decodeStrictJSON(w, r, &req) {
 		return
 	}
 	if req.Name == "" {
 		response.BadRequest(w, "name is required")
 		return
 	}
+	quota, ok := resolveOptionalQuota(w, req.Quota)
+	if !ok {
+		return
+	}
 	displayName := req.DisplayName
 	if displayName == "" {
 		displayName = req.Name
 	}
-	tenant, err := h.service.CreateTenant(r.Context(), req.Name, displayName, req.Quota)
+	tenant, err := h.service.CreateTenant(r.Context(), req.Name, displayName, quota)
 	if err != nil {
 		response.InternalError(w, err.Error())
 		return
@@ -258,7 +261,7 @@ func (h *TenantAdminHandler) GetTenantQuota(w http.ResponseWriter, r *http.Reque
 		response.NotFound(w, "tenant not found")
 		return
 	}
-	response.Success(w, quota)
+	response.Success(w, canonicalQuotaDeclaration(*quota))
 }
 
 func (h *TenantAdminHandler) UpdateTenantQuota(w http.ResponseWriter, r *http.Request) {
@@ -267,16 +270,15 @@ func (h *TenantAdminHandler) UpdateTenantQuota(w http.ResponseWriter, r *http.Re
 		response.NotFound(w, "tenant not found")
 		return
 	}
-	var req core.Quota
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.BadRequest(w, "invalid body")
+	quota, declared, ok := decodeQuotaDeclaration(w, r)
+	if !ok {
 		return
 	}
-	if err := h.service.UpdateTenantQuota(r.Context(), id, req); err != nil {
+	if err := h.service.UpdateTenantQuota(r.Context(), id, quota); err != nil {
 		response.InternalError(w, err.Error())
 		return
 	}
-	response.Success(w, req)
+	response.Success(w, declared)
 }
 
 func (h *TenantAdminHandler) ListTenantClusterAllocations(w http.ResponseWriter, r *http.Request) {
@@ -302,7 +304,7 @@ func (h *TenantAdminHandler) ListTenantClusterAllocations(w http.ResponseWriter,
 		total.VRAM += allocation.Quota.VRAM
 		total.GPU += allocation.Quota.GPU
 	}
-	response.Success(w, map[string]any{"items": allocations, "total_quota": total})
+	response.Success(w, map[string]any{"items": allocations, "total_quota": canonicalQuotaDeclaration(total)})
 }
 
 func (h *TenantAdminHandler) tenantOwnsCluster(ctx context.Context, tenantID, clusterID string) bool {
@@ -339,13 +341,16 @@ func (h *TenantAdminHandler) UpsertTenantClusterAllocation(w http.ResponseWriter
 		return
 	}
 	var req struct {
-		Quota            core.Quota `json:"quota"`
-		Status           string     `json:"status,omitempty"`
-		NamespacePrefix  string     `json:"namespace_prefix"`
-		IsolationEnabled bool       `json:"isolation_enabled"`
+		Quota            *core.QuotaDeclaration `json:"quota"`
+		Status           string                 `json:"status,omitempty"`
+		NamespacePrefix  string                 `json:"namespace_prefix"`
+		IsolationEnabled bool                   `json:"isolation_enabled"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.BadRequest(w, "invalid body")
+	if !decodeStrictJSON(w, r, &req) {
+		return
+	}
+	quota, ok := resolveOptionalQuota(w, req.Quota)
+	if !ok {
 		return
 	}
 	if req.NamespacePrefix == "" {
@@ -353,7 +358,7 @@ func (h *TenantAdminHandler) UpsertTenantClusterAllocation(w http.ResponseWriter
 		return
 	}
 	allocation := core.TenantClusterAllocation{
-		TenantID: tenantID, ClusterID: clusterID, Quota: req.Quota, Status: req.Status,
+		TenantID: tenantID, ClusterID: clusterID, Quota: quota, Status: req.Status,
 		NamespacePrefix: req.NamespacePrefix, IsolationEnabled: req.IsolationEnabled,
 	}
 	if err := h.service.UpsertTenantClusterAllocation(r.Context(), allocation); err != nil {
@@ -390,7 +395,7 @@ func (h *TenantAdminHandler) GetWorkspaceQuota(w http.ResponseWriter, r *http.Re
 		response.NotFound(w, "workspace not found")
 		return
 	}
-	response.Success(w, quota)
+	response.Success(w, canonicalQuotaDeclaration(*quota))
 }
 
 func (h *TenantAdminHandler) UpdateWorkspaceQuota(w http.ResponseWriter, r *http.Request) {
@@ -399,16 +404,15 @@ func (h *TenantAdminHandler) UpdateWorkspaceQuota(w http.ResponseWriter, r *http
 		response.NotFound(w, "workspace not found")
 		return
 	}
-	var req core.Quota
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.BadRequest(w, "invalid body")
+	quota, declared, ok := decodeQuotaDeclaration(w, r)
+	if !ok {
 		return
 	}
-	if err := h.service.UpdateWorkspaceQuota(r.Context(), workspaceID, req); err != nil {
+	if err := h.service.UpdateWorkspaceQuota(r.Context(), workspaceID, quota); err != nil {
 		response.Error(w, http.StatusBadRequest, 40000, err.Error())
 		return
 	}
-	response.Success(w, req)
+	response.Success(w, declared)
 }
 
 func (h *TenantAdminHandler) BindWorkspaceCluster(w http.ResponseWriter, r *http.Request) {

@@ -64,19 +64,19 @@
         <div class="ns__quota-grid">
           <QuotaField
             :label="t('container.namespaces.cpuLabel')"
-            unit="Core"
+            unit="m"
             v-model="form.quota.cpu"
             :remaining="remainingQuota.cpu"
           />
           <QuotaField
             :label="t('container.namespaces.memoryLabel')"
-            unit="Gi"
+            unit="MiB"
             v-model="form.quota.memory"
             :remaining="remainingQuota.memory"
           />
           <QuotaField
             :label="t('container.namespaces.storageLabel')"
-            unit="Gi"
+            unit="MiB"
             v-model="form.quota.storage"
             :remaining="remainingQuota.storage"
           />
@@ -88,7 +88,7 @@
           />
           <QuotaField
             :label="t('container.namespaces.vramLabel')"
-            unit="MB"
+            unit="MiB"
             v-model="form.quota.vram"
             :remaining="remainingQuota.vram"
           />
@@ -144,6 +144,7 @@ import {
   updateNamespace,
   deleteNamespace,
   getNamespaceQuotaRemaining,
+  declareContainerQuota,
   listNamespaceMembers,
   addNamespaceMember,
   removeNamespaceMember,
@@ -264,15 +265,15 @@ const columns = computed<HNBTableColumn<ContainerNamespace>[]>(() => [
   },
   {
     key: 'cpu', title: t('container.namespaces.colCPU'), width: '80px',
-    render: (row) => fmt(row.quota?.cpu),
+    render: (row) => fmt(row.quota?.cpu, 'm'),
   },
   {
     key: 'memory', title: t('container.namespaces.colMemory'), width: '80px',
-    render: (row) => fmt(row.quota?.memory, 'Gi'),
+    render: (row) => fmt(row.quota?.memory, 'MiB'),
   },
   {
     key: 'storage', title: t('container.namespaces.colStorage'), width: '80px',
-    render: (row) => fmt(row.quota?.storage, 'Gi'),
+    render: (row) => fmt(row.quota?.storage, 'MiB'),
   },
   {
     key: 'vgpu', title: t('container.namespaces.colVGPU'), width: '80px',
@@ -280,7 +281,7 @@ const columns = computed<HNBTableColumn<ContainerNamespace>[]>(() => [
   },
   {
     key: 'vram', title: t('container.namespaces.colVRAM'), width: '80px',
-    render: (row) => fmt(row.quota?.vram, 'MB'),
+    render: (row) => fmt(row.quota?.vram, 'MiB'),
   },
   {
     key: 'gpu', title: t('container.namespaces.colGPU'), width: '80px',
@@ -443,7 +444,7 @@ async function submitForm(): Promise<void> {
   }
 }
 
-function cleanQuota(q: ContainerNamespaceQuota): ContainerNamespaceQuota | undefined {
+function cleanQuota(q: ContainerNamespaceQuota) {
   const result: ContainerNamespaceQuota = {}
   if (q.cpu != null && q.cpu > 0) result.cpu = q.cpu
   if (q.memory != null && q.memory > 0) result.memory = q.memory
@@ -452,7 +453,7 @@ function cleanQuota(q: ContainerNamespaceQuota): ContainerNamespaceQuota | undef
   if (q.vram != null && q.vram > 0) result.vram = q.vram
   if (q.gpu != null && q.gpu > 0) result.gpu = q.gpu
   if (Object.keys(result).length === 0) return undefined
-  return result
+  return declareContainerQuota(result)
 }
 
 async function confirmDelete(ns: ContainerNamespace): Promise<void> {

@@ -42,6 +42,11 @@ static_checks() {
     [[ -f "$script_dir/../migrations/121_physical_pitr_backup.sql" ]]
     [[ -f "$script_dir/../migrations/121_physical_pitr_backup.rollback.sql" ]]
     [[ -f "$script_dir/physical_pitr_schema_rollback_test.sql" ]]
+    # TENANT-011: persisted quota units need a schema-version marker and a
+    # reversible migration with a fail-closed SQL rehearsal.
+    [[ -f "$script_dir/../migrations/122_quota_schema_version.sql" ]]
+    [[ -f "$script_dir/../migrations/122_quota_schema_version.rollback.sql" ]]
+    [[ -f "$script_dir/quota_schema_version_rollback_test.sql" ]]
     echo "Static migration checks passed; PostgreSQL verification was not run." >&2
 }
 
@@ -350,6 +355,74 @@ BEGIN
         SELECT 1 FROM backup_tasks WHERE id = '12100000-0000-0000-0000-000000000002'
     ) THEN
         RAISE EXCEPTION '120 rollback (after 121) destroyed the historical backup row';
+    END IF;
+END
+$$;
+SQL
+
+# TENANT-011: the quota schema-version marker (122) is rehearsed in its own
+# database. Its rollback must refuse while version 2 rows exist (dropping the
+# marker would silently reinterpret them under legacy units), then remove only
+# the four additive columns/constraints and preserve legacy rows.
+echo "[1e/6] quota schema version forward/rollback pair"
+create_database hnb_quota_schema
+run_forward hnb_quota_schema 001 999
+quota_schema_url="$(database_url hnb_quota_schema)"
+psql -X -v ON_ERROR_STOP=1 "$quota_schema_url" \
+    --file "$script_dir/quota_schema_version_rollback_test.sql" >/dev/null
+rollback=("$script_dir/../migrations/122_"*.rollback.sql)
+if psql -X -v ON_ERROR_STOP=1 "$quota_schema_url" --file "${rollback[0]}" >/dev/null 2>&1; then
+    echo "122 rollback succeeded while version 2 quota rows existed" >&2
+    exit 1
+fi
+psql -X -v ON_ERROR_STOP=1 "$quota_schema_url" >/dev/null <<'SQL'
+DELETE FROM tenant_cluster_allocations
+WHERE tenant_id = 'qsv-v2-tenant';
+DELETE FROM namespaces WHERE id = 'qsv-v2-ns';
+DELETE FROM workspaces WHERE id = '12200000-0000-0000-0000-000000000002';
+DELETE FROM tenants WHERE id = 'qsv-v2-tenant';
+SQL
+psql -X -v ON_ERROR_STOP=1 "$quota_schema_url" --file "${rollback[0]}" >/dev/null
+psql -X -v ON_ERROR_STOP=1 "$quota_schema_url" >/dev/null <<'SQL'
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name IN ('tenants', 'workspaces', 'namespaces', 'tenant_cluster_allocations')
+          AND column_name = 'quota_schema_version'
+    ) THEN
+        RAISE EXCEPTION '122 rollback left quota_schema_version columns behind';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname IN (
+            'tenants_quota_schema_version_check',
+            'workspaces_quota_schema_version_check',
+            'namespaces_quota_schema_version_check',
+            'tenant_cluster_allocations_quota_schema_version_check'
+        )
+    ) THEN
+        RAISE EXCEPTION '122 rollback left quota_schema_version constraints behind';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM tenants WHERE id = 'qsv-legacy-tenant'
+          AND quota = '{"cpu":4,"memory":8,"storage":16,"vgpu":50,"gpu":2}'::jsonb
+    ) THEN
+        RAISE EXCEPTION '122 rollback destroyed or rewrote the legacy tenant quota row';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM workspaces WHERE id = '12200000-0000-0000-0000-000000000001'
+          AND quota = '{"cpu":2,"memory":4,"storage":8,"vgpu":25,"gpu":1}'::jsonb
+    ) OR NOT EXISTS (
+        SELECT 1 FROM namespaces WHERE id = 'qsv-ns'
+          AND quota = '{"cpu":1,"memory":2,"storage":4,"vgpu":10,"gpu":1}'::jsonb
+    ) OR NOT EXISTS (
+        SELECT 1 FROM tenant_cluster_allocations
+        WHERE tenant_id = 'qsv-tenant' AND cluster_id = '12200000-0000-0000-0000-00000000aaaa'
+          AND quota = '{"cpu":6,"memory":12,"storage":24,"vgpu":50,"gpu":3}'::jsonb
+    ) THEN
+        RAISE EXCEPTION '122 rollback destroyed a legacy quota row on workspaces/namespaces/allocations';
     END IF;
 END
 $$;

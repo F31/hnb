@@ -6,9 +6,9 @@
     "pkgModules": 22,
     "stagingModules": 3,
     "workspaceModules": 50,
-    "forwardMigrations": 120,
-    "rollbackMigrations": 91,
-    "migrationMaxSequence": 121,
+    "forwardMigrations": 121,
+    "rollbackMigrations": 92,
+    "migrationMaxSequence": 122,
     "migrationGaps": [
       97
     ],

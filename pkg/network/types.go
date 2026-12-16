@@ -31,7 +31,7 @@ type PolicyTracer interface {
 }
 
 type TenantIsolationManager interface {
-	ApplyTenantIsolation(ctx context.Context, target *RuntimeTarget, k8sNamespace, tenantID, workspaceID string) error
+	ApplyTenantIsolation(ctx context.Context, target *RuntimeTarget, k8sNamespace, tenantID, workspaceID, quotaProfile string) error
 	RemoveTenantIsolation(ctx context.Context, target *RuntimeTarget, k8sNamespace string) error
 	ApplyCrossTenantDeny(ctx context.Context, target *RuntimeTarget, tenantID, workspaceID string) error
 	RemoveCrossTenantDeny(ctx context.Context, target *RuntimeTarget, tenantID, workspaceID string) error

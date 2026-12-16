@@ -18,6 +18,25 @@ export interface ContainerNamespaceQuota {
   gpu?: number
 }
 
+/** TENANT-011 wire shape for quota writes and quota-remaining reads. */
+export interface ContainerQuotaDeclaration extends ContainerNamespaceQuota {
+  schema_version: string
+  units: Record<string, string>
+}
+
+export const CONTAINER_QUOTA_UNITS_V2: Record<string, string> = {
+  cpu: 'millicores',
+  memory: 'MiB',
+  storage: 'MiB',
+  vgpu: 'percent',
+  vram: 'MiB',
+  gpu: 'cards',
+}
+
+export function declareContainerQuota(quota: ContainerNamespaceQuota): ContainerQuotaDeclaration {
+  return { schema_version: '2', units: { ...CONTAINER_QUOTA_UNITS_V2 }, ...quota }
+}
+
 export interface ContainerNamespace {
   id: string
   workspace_id: string
@@ -102,13 +121,13 @@ export interface CreateNamespacePayload {
   name: string
   description?: string
   cluster_id?: string
-  quota?: ContainerNamespaceQuota
+  quota?: ContainerQuotaDeclaration
 }
 
 export interface UpdateNamespacePayload {
   description?: string
   cluster_id?: string
-  quota?: ContainerNamespaceQuota
+  quota?: ContainerQuotaDeclaration
 }
 
 export async function createNamespace(
@@ -138,9 +157,9 @@ export async function deleteNamespace(namespaceId: string, workspaceId?: string)
   await client().delete(`/api/v1/workspaces/${encodeURIComponent(wsId)}/namespaces/${encodeURIComponent(namespaceId)}`)
 }
 
-export async function getNamespaceQuotaRemaining(workspaceId?: string): Promise<ContainerNamespaceQuota> {
+export async function getNamespaceQuotaRemaining(workspaceId?: string): Promise<ContainerQuotaDeclaration> {
   const wsId = workspaceId ?? currentWorkspaceId()
-  return unwrapObject<ContainerNamespaceQuota>(await client().get<unknown>(`/api/v1/workspaces/${encodeURIComponent(wsId)}/namespaces/quota-remaining`))
+  return unwrapObject<ContainerQuotaDeclaration>(await client().get<unknown>(`/api/v1/workspaces/${encodeURIComponent(wsId)}/namespaces/quota-remaining`))
 }
 
 export interface NamespaceMember {

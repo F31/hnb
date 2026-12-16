@@ -103,10 +103,30 @@ export interface TenantRecord {
   updated_at: string
 }
 
+/** TENANT-011 wire shape: every quota field carries an explicit unit. */
+export interface QuotaDeclaration extends Quota {
+  schema_version: string
+  units: Record<string, string>
+}
+
+export const QUOTA_UNITS_V2: Record<string, string> = {
+  cpu: 'millicores',
+  memory: 'MiB',
+  storage: 'MiB',
+  vgpu: 'percent',
+  vram: 'MiB',
+  gpu: 'cards',
+}
+
+/** Wrap canonical values in the schema-versioned declaration the API requires. */
+export function declareQuota(quota: Quota): QuotaDeclaration {
+  return { schema_version: '2', units: { ...QUOTA_UNITS_V2 }, ...quota }
+}
+
 export interface CreateTenantPayload {
   name: string
   display_name?: string
-  quota?: Quota
+  quota?: QuotaDeclaration
 }
 
 export interface UpdateTenantPayload {
@@ -251,19 +271,19 @@ export interface Quota {
   gpu: number
 }
 
-export async function getTenantQuota(tenantId: string): Promise<Quota> {
-  return apiGet<Quota>(`/api/v1/tenants/${tenantId}/quota`)
+export async function getTenantQuota(tenantId: string): Promise<QuotaDeclaration> {
+  return apiGet<QuotaDeclaration>(`/api/v1/tenants/${tenantId}/quota`)
 }
 
-export async function updateTenantQuota(tenantId: string, quota: Quota): Promise<void> {
+export async function updateTenantQuota(tenantId: string, quota: QuotaDeclaration): Promise<void> {
   return apiPut(`/api/v1/tenants/${tenantId}/quota`, quota)
 }
 
-export async function getWorkspaceQuota(workspaceId: string): Promise<Quota> {
-  return apiGet<Quota>(`/api/v1/workspaces/${workspaceId}/quota`)
+export async function getWorkspaceQuota(workspaceId: string): Promise<QuotaDeclaration> {
+  return apiGet<QuotaDeclaration>(`/api/v1/workspaces/${workspaceId}/quota`)
 }
 
-export async function updateWorkspaceQuota(workspaceId: string, quota: Quota): Promise<void> {
+export async function updateWorkspaceQuota(workspaceId: string, quota: QuotaDeclaration): Promise<void> {
   return apiPut(`/api/v1/workspaces/${workspaceId}/quota`, quota)
 }
 

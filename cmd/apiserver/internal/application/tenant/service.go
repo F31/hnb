@@ -385,6 +385,57 @@ type SQLRepository struct{ db *sql.DB }
 
 func NewSQLRepository(db *sql.DB) *SQLRepository { return &SQLRepository{db: db} }
 
+// canonicalQuotaSchemaVersion is written with every quota the apiserver
+// persists: values reaching the repository are already in TENANT-011 units.
+const canonicalQuotaSchemaVersion int16 = int16(core.QuotaSchemaVersionTENANT011)
+
+// storedQuotaVersion interprets the persisted schema-version marker. An
+// unknown marker fails closed: the units of the stored numbers cannot be
+// determined, so no caller may read them as TENANT-011 values.
+func storedQuotaVersion(raw int16) (core.QuotaSchemaVersion, error) {
+	version := core.QuotaSchemaVersion(raw)
+	if err := core.ValidateQuotaSchemaVersion(version); err != nil {
+		return 0, fmt.Errorf("stored quota schema version %d cannot be interpreted: %w", raw, err)
+	}
+	return version, nil
+}
+
+// decodeStoredQuota interprets stored quota JSON by its declared schema
+// version and returns canonical TENANT-011 units. Malformed JSON, an unknown
+// version, or an ambiguous v1 VRAM value are errors, never a silently
+// defaulted zero quota.
+func decodeStoredQuota(raw []byte, versionRaw int16) (core.Quota, error) {
+	version, err := storedQuotaVersion(versionRaw)
+	if err != nil {
+		return core.Quota{}, err
+	}
+	var quota core.Quota
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &quota); err != nil {
+			return core.Quota{}, fmt.Errorf("stored quota is not valid JSON: %w", err)
+		}
+	}
+	return core.ConvertQuotaToTENANT011(version, quota)
+}
+
+// decodeStoredQuotaNull is the nullable-JSON variant used by namespaces.
+func decodeStoredQuotaNull(raw sql.NullString, versionRaw int16) (core.Quota, error) {
+	if raw.Valid {
+		return decodeStoredQuota([]byte(raw.String), versionRaw)
+	}
+	return decodeStoredQuota(nil, versionRaw)
+}
+
+// marshalCanonicalQuota is the last line of defence before a quota write:
+// values reaching the repository must be valid TENANT-011 values. Invalid
+// input never reaches the database, even if a caller bypasses the API boundary.
+func marshalCanonicalQuota(quota core.Quota) ([]byte, error) {
+	if err := core.ValidateQuota(core.QuotaSchemaVersionTENANT011, quota); err != nil {
+		return nil, err
+	}
+	return json.Marshal(quota)
+}
+
 func (r *SQLRepository) CountTenants(ctx context.Context) (int, error) {
 	var count int
 	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tenants`).Scan(&count)
@@ -392,7 +443,7 @@ func (r *SQLRepository) CountTenants(ctx context.Context) (int, error) {
 }
 
 func (r *SQLRepository) ListTenants(ctx context.Context) ([]TenantRecord, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id, name, display_name, status, quota, created_at, updated_at FROM tenants ORDER BY name`)
+	rows, err := r.db.QueryContext(ctx, `SELECT id, name, display_name, status, quota, quota_schema_version, created_at, updated_at FROM tenants ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -401,19 +452,22 @@ func (r *SQLRepository) ListTenants(ctx context.Context) ([]TenantRecord, error)
 	for rows.Next() {
 		var t TenantRecord
 		var quotaJSON []byte
-		if err := rows.Scan(&t.ID, &t.Name, &t.DisplayName, &t.Status, &quotaJSON, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		var quotaVersion int16
+		if err := rows.Scan(&t.ID, &t.Name, &t.DisplayName, &t.Status, &quotaJSON, &quotaVersion, &t.CreatedAt, &t.UpdatedAt); err != nil {
 			return nil, err
 		}
-		if len(quotaJSON) > 0 {
-			_ = json.Unmarshal(quotaJSON, &t.Quota)
+		quota, err := decodeStoredQuota(quotaJSON, quotaVersion)
+		if err != nil {
+			return nil, err
 		}
+		t.Quota = quota
 		tenants = append(tenants, t)
 	}
 	return tenants, rows.Err()
 }
 
 func (r *SQLRepository) CreateTenant(ctx context.Context, tenant TenantRecord) error {
-	quotaJSON, err := json.Marshal(tenant.Quota)
+	quotaJSON, err := marshalCanonicalQuota(tenant.Quota)
 	if err != nil {
 		return err
 	}
@@ -422,15 +476,15 @@ func (r *SQLRepository) CreateTenant(ctx context.Context, tenant TenantRecord) e
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO tenants (id, name, display_name, status, quota, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		tenant.ID, tenant.Name, tenant.DisplayName, tenant.Status, quotaJSON, tenant.CreatedAt, tenant.UpdatedAt); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO tenants (id, name, display_name, status, quota, quota_schema_version, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		tenant.ID, tenant.Name, tenant.DisplayName, tenant.Status, quotaJSON, canonicalQuotaSchemaVersion, tenant.CreatedAt, tenant.UpdatedAt); err != nil {
 		return err
 	}
 	// A tenant without a workspace cannot land in the console. Create the same
 	// default workspace atomically so onboarding never needs a lab SQL seed.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO workspaces (id, tenant_id, name, display_name, labels, is_active, quota, created_at, updated_at)
-		VALUES ($1,$2,'default','Default','{}',true,'{}',$3,$3)`,
-		uuid.NewString(), tenant.ID, tenant.CreatedAt); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO workspaces (id, tenant_id, name, display_name, labels, is_active, quota, quota_schema_version, created_at, updated_at)
+		VALUES ($1,$2,'default','Default','{}',true,'{}',$3,$4,$4)`,
+		uuid.NewString(), tenant.ID, canonicalQuotaSchemaVersion, tenant.CreatedAt); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -439,14 +493,17 @@ func (r *SQLRepository) CreateTenant(ctx context.Context, tenant TenantRecord) e
 func (r *SQLRepository) GetTenant(ctx context.Context, id string) (*TenantRecord, error) {
 	var t TenantRecord
 	var quotaJSON []byte
-	err := r.db.QueryRowContext(ctx, `SELECT id, name, display_name, status, quota, created_at, updated_at FROM tenants WHERE id = $1`, id).
-		Scan(&t.ID, &t.Name, &t.DisplayName, &t.Status, &quotaJSON, &t.CreatedAt, &t.UpdatedAt)
+	var quotaVersion int16
+	err := r.db.QueryRowContext(ctx, `SELECT id, name, display_name, status, quota, quota_schema_version, created_at, updated_at FROM tenants WHERE id = $1`, id).
+		Scan(&t.ID, &t.Name, &t.DisplayName, &t.Status, &quotaJSON, &quotaVersion, &t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
-	if len(quotaJSON) > 0 {
-		_ = json.Unmarshal(quotaJSON, &t.Quota)
+	quota, err := decodeStoredQuota(quotaJSON, quotaVersion)
+	if err != nil {
+		return nil, err
 	}
+	t.Quota = quota
 	return &t, nil
 }
 
@@ -464,22 +521,27 @@ func (r *SQLRepository) DeleteTenant(ctx context.Context, id string) error {
 func (r *SQLRepository) GetWorkspace(ctx context.Context, workspaceID string) (*core.Workspace, error) {
 	var ws core.Workspace
 	var labelsJSON, quotaJSON []byte
-	err := r.db.QueryRowContext(ctx, `SELECT id, name, display_name, tenant_id, labels, quota, is_active, created_at, updated_at FROM workspaces WHERE id = $1`, workspaceID).
-		Scan(&ws.ID, &ws.Name, &ws.DisplayName, &ws.TenantID, &labelsJSON, &quotaJSON, &ws.IsActive, &ws.CreatedAt, &ws.UpdatedAt)
+	var quotaVersion int16
+	err := r.db.QueryRowContext(ctx, `SELECT id, name, display_name, tenant_id, labels, quota, quota_schema_version, is_active, created_at, updated_at FROM workspaces WHERE id = $1`, workspaceID).
+		Scan(&ws.ID, &ws.Name, &ws.DisplayName, &ws.TenantID, &labelsJSON, &quotaJSON, &quotaVersion, &ws.IsActive, &ws.CreatedAt, &ws.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
 	if len(labelsJSON) > 0 {
-		_ = json.Unmarshal(labelsJSON, &ws.Labels)
+		if err := json.Unmarshal(labelsJSON, &ws.Labels); err != nil {
+			return nil, fmt.Errorf("workspace labels are not valid JSON: %w", err)
+		}
 	}
-	if len(quotaJSON) > 0 {
-		_ = json.Unmarshal(quotaJSON, &ws.Quota)
+	quota, err := decodeStoredQuota(quotaJSON, quotaVersion)
+	if err != nil {
+		return nil, err
 	}
+	ws.Quota = quota
 	return &ws, nil
 }
 
 func (r *SQLRepository) ListWorkspaces(ctx context.Context, tenantID string) ([]core.Workspace, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id, name, display_name, tenant_id, labels, quota, is_active, created_at, updated_at FROM workspaces WHERE tenant_id=$1 ORDER BY name`, tenantID)
+	rows, err := r.db.QueryContext(ctx, `SELECT id, name, display_name, tenant_id, labels, quota, quota_schema_version, is_active, created_at, updated_at FROM workspaces WHERE tenant_id=$1 ORDER BY name`, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -488,54 +550,60 @@ func (r *SQLRepository) ListWorkspaces(ctx context.Context, tenantID string) ([]
 	for rows.Next() {
 		var workspace core.Workspace
 		var labelsJSON, quotaJSON []byte
-		if err := rows.Scan(&workspace.ID, &workspace.Name, &workspace.DisplayName, &workspace.TenantID, &labelsJSON, &quotaJSON, &workspace.IsActive, &workspace.CreatedAt, &workspace.UpdatedAt); err != nil {
+		var quotaVersion int16
+		if err := rows.Scan(&workspace.ID, &workspace.Name, &workspace.DisplayName, &workspace.TenantID, &labelsJSON, &quotaJSON, &quotaVersion, &workspace.IsActive, &workspace.CreatedAt, &workspace.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if len(labelsJSON) > 0 {
-			_ = json.Unmarshal(labelsJSON, &workspace.Labels)
+			if err := json.Unmarshal(labelsJSON, &workspace.Labels); err != nil {
+				return nil, fmt.Errorf("workspace labels are not valid JSON: %w", err)
+			}
 		}
-		if len(quotaJSON) > 0 {
-			_ = json.Unmarshal(quotaJSON, &workspace.Quota)
+		quota, err := decodeStoredQuota(quotaJSON, quotaVersion)
+		if err != nil {
+			return nil, err
 		}
+		workspace.Quota = quota
 		workspaces = append(workspaces, workspace)
 	}
 	return workspaces, rows.Err()
 }
 
 func (r *SQLRepository) CreateWorkspace(ctx context.Context, workspace core.Workspace) error {
-	quotaJSON, err := json.Marshal(workspace.Quota)
+	quotaJSON, err := marshalCanonicalQuota(workspace.Quota)
 	if err != nil {
 		return err
 	}
-	_, err = r.db.ExecContext(ctx, `INSERT INTO workspaces (id, name, display_name, tenant_id, is_active, quota, created_at, updated_at) VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8)`,
-		workspace.ID, workspace.Name, workspace.DisplayName, workspace.TenantID, workspace.IsActive, quotaJSON, workspace.CreatedAt, workspace.UpdatedAt)
+	_, err = r.db.ExecContext(ctx, `INSERT INTO workspaces (id, name, display_name, tenant_id, is_active, quota, quota_schema_version, created_at, updated_at) VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9)`,
+		workspace.ID, workspace.Name, workspace.DisplayName, workspace.TenantID, workspace.IsActive, quotaJSON, canonicalQuotaSchemaVersion, workspace.CreatedAt, workspace.UpdatedAt)
 	return err
 }
 
 func (r *SQLRepository) GetTenantQuota(ctx context.Context, id string) (*core.Quota, error) {
 	var quotaJSON []byte
-	err := r.db.QueryRowContext(ctx, `SELECT quota FROM tenants WHERE id = $1`, id).Scan(&quotaJSON)
+	var quotaVersion int16
+	err := r.db.QueryRowContext(ctx, `SELECT quota, quota_schema_version FROM tenants WHERE id = $1`, id).Scan(&quotaJSON, &quotaVersion)
 	if err != nil {
 		return nil, err
 	}
-	var q core.Quota
-	if len(quotaJSON) > 0 {
-		_ = json.Unmarshal(quotaJSON, &q)
+	quota, err := decodeStoredQuota(quotaJSON, quotaVersion)
+	if err != nil {
+		return nil, err
 	}
-	return &q, nil
+	return &quota, nil
 }
 
 func (r *SQLRepository) UpdateTenantQuota(ctx context.Context, id string, quota core.Quota) error {
-	quotaJSON, err := json.Marshal(quota)
+	quotaJSON, err := marshalCanonicalQuota(quota)
 	if err != nil {
 		return err
 	}
-	_, err = r.db.ExecContext(ctx, `UPDATE tenants SET quota = $2, updated_at = NOW() WHERE id = $1`, id, quotaJSON)
+	_, err = r.db.ExecContext(ctx, `UPDATE tenants SET quota = $2, quota_schema_version = $3, updated_at = NOW() WHERE id = $1`, id, quotaJSON, canonicalQuotaSchemaVersion)
 	return err
 }
 
 func (r *SQLRepository) ListTenantClusterAllocations(ctx context.Context, tenantID string) ([]core.TenantClusterAllocation, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id, tenant_id, cluster_id, quota, status, namespace_prefix, isolation_enabled, created_at, updated_at
+	rows, err := r.db.QueryContext(ctx, `SELECT id, tenant_id, cluster_id, quota, quota_schema_version, status, namespace_prefix, isolation_enabled, created_at, updated_at
 		FROM tenant_cluster_allocations WHERE tenant_id=$1 ORDER BY created_at`, tenantID)
 	if err != nil {
 		return nil, err
@@ -545,30 +613,31 @@ func (r *SQLRepository) ListTenantClusterAllocations(ctx context.Context, tenant
 	for rows.Next() {
 		var allocation core.TenantClusterAllocation
 		var quotaJSON []byte
-		if err := rows.Scan(&allocation.ID, &allocation.TenantID, &allocation.ClusterID, &quotaJSON, &allocation.Status, &allocation.NamespacePrefix, &allocation.IsolationEnabled, &allocation.CreatedAt, &allocation.UpdatedAt); err != nil {
+		var quotaVersion int16
+		if err := rows.Scan(&allocation.ID, &allocation.TenantID, &allocation.ClusterID, &quotaJSON, &quotaVersion, &allocation.Status, &allocation.NamespacePrefix, &allocation.IsolationEnabled, &allocation.CreatedAt, &allocation.UpdatedAt); err != nil {
 			return nil, err
 		}
-		if len(quotaJSON) > 0 {
-			if err := json.Unmarshal(quotaJSON, &allocation.Quota); err != nil {
-				return nil, err
-			}
+		quota, err := decodeStoredQuota(quotaJSON, quotaVersion)
+		if err != nil {
+			return nil, err
 		}
+		allocation.Quota = quota
 		allocations = append(allocations, allocation)
 	}
 	return allocations, rows.Err()
 }
 
 func (r *SQLRepository) UpsertTenantClusterAllocation(ctx context.Context, allocation core.TenantClusterAllocation) error {
-	quotaJSON, err := json.Marshal(allocation.Quota)
+	quotaJSON, err := marshalCanonicalQuota(allocation.Quota)
 	if err != nil {
 		return err
 	}
 	_, err = r.db.ExecContext(ctx, `INSERT INTO tenant_cluster_allocations
-		(id, tenant_id, cluster_id, quota, status, namespace_prefix, isolation_enabled)
-		VALUES (COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7)
-		ON CONFLICT (tenant_id, cluster_id) DO UPDATE SET quota=EXCLUDED.quota, status=EXCLUDED.status,
+		(id, tenant_id, cluster_id, quota, quota_schema_version, status, namespace_prefix, isolation_enabled)
+		VALUES (COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8)
+		ON CONFLICT (tenant_id, cluster_id) DO UPDATE SET quota=EXCLUDED.quota, quota_schema_version=EXCLUDED.quota_schema_version, status=EXCLUDED.status,
 		namespace_prefix=EXCLUDED.namespace_prefix, isolation_enabled=EXCLUDED.isolation_enabled, updated_at=now()`,
-		allocation.ID, allocation.TenantID, allocation.ClusterID, quotaJSON, allocation.Status, allocation.NamespacePrefix, allocation.IsolationEnabled)
+		allocation.ID, allocation.TenantID, allocation.ClusterID, quotaJSON, canonicalQuotaSchemaVersion, allocation.Status, allocation.NamespacePrefix, allocation.IsolationEnabled)
 	return err
 }
 
@@ -593,32 +662,36 @@ func (r *SQLRepository) HasActiveTenantClusterAllocation(ctx context.Context, te
 
 func (r *SQLRepository) NamespaceQuotaFitsAllocation(ctx context.Context, tenantID, clusterID, namespaceID string, quota core.Quota) (bool, error) {
 	var allocationJSON []byte
-	if err := r.db.QueryRowContext(ctx, `SELECT quota FROM tenant_cluster_allocations WHERE tenant_id=$1 AND cluster_id=$2 AND status='active'`, tenantID, clusterID).Scan(&allocationJSON); err != nil {
+	var allocationVersion int16
+	if err := r.db.QueryRowContext(ctx, `SELECT quota, quota_schema_version FROM tenant_cluster_allocations WHERE tenant_id=$1 AND cluster_id=$2 AND status='active'`, tenantID, clusterID).Scan(&allocationJSON, &allocationVersion); err != nil {
 		return false, err
 	}
-	var allocation, used core.Quota
-	if err := json.Unmarshal(allocationJSON, &allocation); err != nil {
+	allocation, err := decodeStoredQuota(allocationJSON, allocationVersion)
+	if err != nil {
 		return false, err
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT quota FROM namespaces WHERE tenant_id=$1 AND cluster_id=$2 AND id<>$3`, tenantID, clusterID, namespaceID)
+	var used core.Quota
+	rows, err := r.db.QueryContext(ctx, `SELECT quota, quota_schema_version FROM namespaces WHERE tenant_id=$1 AND cluster_id=$2 AND id<>$3`, tenantID, clusterID, namespaceID)
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
+		var version int16
+		if err := rows.Scan(&raw, &version); err != nil {
 			return false, err
 		}
-		var q core.Quota
-		if len(raw) > 0 && json.Unmarshal(raw, &q) == nil {
-			used.CPU += q.CPU
-			used.Memory += q.Memory
-			used.Storage += q.Storage
-			used.VGPU += q.VGPU
-			used.VRAM += q.VRAM
-			used.GPU += q.GPU
+		q, err := decodeStoredQuota(raw, version)
+		if err != nil {
+			return false, err
 		}
+		used.CPU += q.CPU
+		used.Memory += q.Memory
+		used.Storage += q.Storage
+		used.VGPU += q.VGPU
+		used.VRAM += q.VRAM
+		used.GPU += q.GPU
 	}
 	if err := rows.Err(); err != nil {
 		return false, err
@@ -637,23 +710,24 @@ func (r *SQLRepository) NamespaceQuotaFitsAllocation(ctx context.Context, tenant
 
 func (r *SQLRepository) GetWorkspaceQuota(ctx context.Context, workspaceID string) (*core.Quota, error) {
 	var quotaJSON []byte
-	err := r.db.QueryRowContext(ctx, `SELECT quota FROM workspaces WHERE id = $1`, workspaceID).Scan(&quotaJSON)
+	var quotaVersion int16
+	err := r.db.QueryRowContext(ctx, `SELECT quota, quota_schema_version FROM workspaces WHERE id = $1`, workspaceID).Scan(&quotaJSON, &quotaVersion)
 	if err != nil {
 		return nil, err
 	}
-	var q core.Quota
-	if len(quotaJSON) > 0 {
-		_ = json.Unmarshal(quotaJSON, &q)
+	quota, err := decodeStoredQuota(quotaJSON, quotaVersion)
+	if err != nil {
+		return nil, err
 	}
-	return &q, nil
+	return &quota, nil
 }
 
 func (r *SQLRepository) UpdateWorkspaceQuota(ctx context.Context, workspaceID string, quota core.Quota) error {
-	quotaJSON, err := json.Marshal(quota)
+	quotaJSON, err := marshalCanonicalQuota(quota)
 	if err != nil {
 		return err
 	}
-	_, err = r.db.ExecContext(ctx, `UPDATE workspaces SET quota = $2, updated_at = NOW() WHERE id = $1`, workspaceID, quotaJSON)
+	_, err = r.db.ExecContext(ctx, `UPDATE workspaces SET quota = $2, quota_schema_version = $3, updated_at = NOW() WHERE id = $1`, workspaceID, quotaJSON, canonicalQuotaSchemaVersion)
 	return err
 }
 
@@ -695,7 +769,7 @@ func (r *SQLRepository) ListWorkspaceClusters(ctx context.Context, workspaceID s
 }
 
 func (r *SQLRepository) ListNamespaces(ctx context.Context, tenantID, workspaceID, clusterID string) ([]core.Namespace, error) {
-	query := `SELECT id, workspace_id, cluster_id, name, description, labels, quota, status, created_at, updated_at FROM namespaces WHERE tenant_id=$1`
+	query := `SELECT id, workspace_id, cluster_id, name, description, labels, quota, quota_schema_version, status, created_at, updated_at FROM namespaces WHERE tenant_id=$1`
 	args := []any{tenantID}
 	if workspaceID != "" {
 		query += ` AND workspace_id=$2`
@@ -715,7 +789,8 @@ func (r *SQLRepository) ListNamespaces(ctx context.Context, tenantID, workspaceI
 	for rows.Next() {
 		var ns core.Namespace
 		var labelsJSON, quotaJSON, clusterIDDB, workspaceIDDB sql.NullString
-		if err := rows.Scan(&ns.ID, &workspaceIDDB, &clusterIDDB, &ns.Name, &ns.Description, &labelsJSON, &quotaJSON, &ns.Status, &ns.CreatedAt, &ns.UpdatedAt); err != nil {
+		var quotaVersion int16
+		if err := rows.Scan(&ns.ID, &workspaceIDDB, &clusterIDDB, &ns.Name, &ns.Description, &labelsJSON, &quotaJSON, &quotaVersion, &ns.Status, &ns.CreatedAt, &ns.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if workspaceIDDB.Valid {
@@ -725,11 +800,15 @@ func (r *SQLRepository) ListNamespaces(ctx context.Context, tenantID, workspaceI
 			ns.ClusterID = clusterIDDB.String
 		}
 		if labelsJSON.Valid && labelsJSON.String != "" {
-			_ = json.Unmarshal([]byte(labelsJSON.String), &ns.Labels)
+			if err := json.Unmarshal([]byte(labelsJSON.String), &ns.Labels); err != nil {
+				return nil, fmt.Errorf("namespace labels are not valid JSON: %w", err)
+			}
 		}
-		if quotaJSON.Valid && quotaJSON.String != "" {
-			_ = json.Unmarshal([]byte(quotaJSON.String), &ns.Quota)
+		quota, err := decodeStoredQuotaNull(quotaJSON, quotaVersion)
+		if err != nil {
+			return nil, err
 		}
+		ns.Quota = quota
 		namespaces = append(namespaces, ns)
 	}
 	return namespaces, rows.Err()
@@ -738,10 +817,11 @@ func (r *SQLRepository) ListNamespaces(ctx context.Context, tenantID, workspaceI
 func (r *SQLRepository) GetNamespace(ctx context.Context, tenantID, namespaceID string) (*core.Namespace, error) {
 	var ns core.Namespace
 	var labelsJSON, quotaJSON, clusterIDDB, workspaceIDDB sql.NullString
+	var quotaVersion int16
 	err := r.db.QueryRowContext(ctx,
-		`SELECT id, workspace_id, cluster_id, name, description, labels, quota, status, created_at, updated_at FROM namespaces WHERE id=$1 AND tenant_id=$2`,
+		`SELECT id, workspace_id, cluster_id, name, description, labels, quota, quota_schema_version, status, created_at, updated_at FROM namespaces WHERE id=$1 AND tenant_id=$2`,
 		namespaceID, tenantID).
-		Scan(&ns.ID, &workspaceIDDB, &clusterIDDB, &ns.Name, &ns.Description, &labelsJSON, &quotaJSON, &ns.Status, &ns.CreatedAt, &ns.UpdatedAt)
+		Scan(&ns.ID, &workspaceIDDB, &clusterIDDB, &ns.Name, &ns.Description, &labelsJSON, &quotaJSON, &quotaVersion, &ns.Status, &ns.CreatedAt, &ns.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -752,11 +832,15 @@ func (r *SQLRepository) GetNamespace(ctx context.Context, tenantID, namespaceID 
 		ns.WorkspaceID = workspaceIDDB.String
 	}
 	if labelsJSON.Valid && labelsJSON.String != "" {
-		_ = json.Unmarshal([]byte(labelsJSON.String), &ns.Labels)
+		if err := json.Unmarshal([]byte(labelsJSON.String), &ns.Labels); err != nil {
+			return nil, fmt.Errorf("namespace labels are not valid JSON: %w", err)
+		}
 	}
-	if quotaJSON.Valid && quotaJSON.String != "" {
-		_ = json.Unmarshal([]byte(quotaJSON.String), &ns.Quota)
+	quota, err := decodeStoredQuotaNull(quotaJSON, quotaVersion)
+	if err != nil {
+		return nil, err
 	}
+	ns.Quota = quota
 	return &ns, nil
 }
 
@@ -783,20 +867,32 @@ func (r *SQLRepository) CreateNamespace(ctx context.Context, tenantID string, ns
 	if ns.ClusterID != "" {
 		clusterIDArg = ns.ClusterID
 	}
-	labelsJSON, _ := json.Marshal(ns.Labels)
-	quotaJSON, _ := json.Marshal(ns.Quota)
-	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO namespaces (id, workspace_id, tenant_id, cluster_id, name, description, labels, quota, status) VALUES ($1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8, $9)`,
-		ns.ID, ns.WorkspaceID, tenantID, clusterIDArg, ns.Name, ns.Description, labelsJSON, quotaJSON, ns.Status)
+	labelsJSON, err := json.Marshal(ns.Labels)
+	if err != nil {
+		return err
+	}
+	quotaJSON, err := marshalCanonicalQuota(ns.Quota)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.ExecContext(ctx,
+		`INSERT INTO namespaces (id, workspace_id, tenant_id, cluster_id, name, description, labels, quota, quota_schema_version, status) VALUES ($1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		ns.ID, ns.WorkspaceID, tenantID, clusterIDArg, ns.Name, ns.Description, labelsJSON, quotaJSON, canonicalQuotaSchemaVersion, ns.Status)
 	return err
 }
 
 func (r *SQLRepository) UpdateNamespace(ctx context.Context, tenantID string, ns core.Namespace) error {
-	labelsJSON, _ := json.Marshal(ns.Labels)
-	quotaJSON, _ := json.Marshal(ns.Quota)
-	_, err := r.db.ExecContext(ctx,
-		`UPDATE namespaces SET description=$1, cluster_id=$2, labels=$3, quota=$4, updated_at=NOW() WHERE id=$5 AND tenant_id=$6`,
-		ns.Description, nullOr(ns.ClusterID), labelsJSON, quotaJSON, ns.ID, tenantID)
+	labelsJSON, err := json.Marshal(ns.Labels)
+	if err != nil {
+		return err
+	}
+	quotaJSON, err := marshalCanonicalQuota(ns.Quota)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.ExecContext(ctx,
+		`UPDATE namespaces SET description=$1, cluster_id=$2, labels=$3, quota=$4, quota_schema_version=$5, updated_at=NOW() WHERE id=$6 AND tenant_id=$7`,
+		ns.Description, nullOr(ns.ClusterID), labelsJSON, quotaJSON, canonicalQuotaSchemaVersion, ns.ID, tenantID)
 	return err
 }
 

@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { HNBPageShell, HNBToolbar, HNBTable, HNBButton, HNBFormField, HNBSelectInput, HNBPageState, StatusBadge } from '@hnb/ui-kit'
 import type { HNBTableColumn } from '@hnb/ui-kit'
 import * as api from '../systemApi'
-import { apiGet } from '../systemApi'
+import { apiGet, declareQuota } from '../systemApi'
 
 const { t } = useI18n()
 
@@ -67,7 +67,7 @@ const expandedWs = ref<string | null>(null)
 const wsQuotas = ref<Record<string, { cpu: number; memory: number; storage: number; vgpu: number; vram: number; gpu: number }>>({})
 const wsQuotaSaving = ref<Record<string, boolean>>({})
 const wsQuotaMsg = ref<Record<string, string>>({})
-const tenantQuotaData = ref<api.Quota>({ cpu: 0, memory: 0, storage: 0, vgpu: 0, vram: 0, gpu: 0 })
+const tenantQuotaData = ref<api.QuotaDeclaration>(declareQuota({ cpu: 0, memory: 0, storage: 0, vgpu: 0, vram: 0, gpu: 0 }))
 const clusterBindDialog = ref(false)
 const clusterList = ref<{ id: string; name: string }[]>([])
 const selectedCluster = ref('')
@@ -259,7 +259,7 @@ async function saveCreateTenant() {
 
   saving.value = true
   try {
-    await api.createTenant({ name: createForm.value.code, display_name: createForm.value.name, quota: createForm.value.quota })
+    await api.createTenant({ name: createForm.value.code, display_name: createForm.value.name, quota: declareQuota(createForm.value.quota) })
     showCreateForm.value = false
     await loadTenants()
   } catch (e: any) {
@@ -304,7 +304,7 @@ async function openDetail(tenant: api.TenantRecord) {
   try {
     const [wsList, tenantQuota, userList, roleList] = await Promise.all([
       api.listTenantWorkspaces(tenant.id),
-      api.getTenantQuota(tenant.id).catch(() => ({ cpu: 0, memory: 0, storage: 0, vgpu: 0, vram: 0, gpu: 0 })),
+      api.getTenantQuota(tenant.id).catch(() => declareQuota({ cpu: 0, memory: 0, storage: 0, vgpu: 0, vram: 0, gpu: 0 })),
       api.listUsers().catch(() => ({ items: [], total: 0 })),
       api.listRoles().catch(() => []),
     ])
@@ -316,8 +316,8 @@ async function openDetail(tenant: api.TenantRecord) {
     const c: Record<string, api.ClusterRecord[]> = {}
     const m: Record<string, api.RoleBindingRecord[]> = {}
     for (const w of wsList) {
-      const wsQuota = await api.getWorkspaceQuota(w.id).catch(() => ({ cpu: 0, memory: 0, storage: 0, vgpu: 0, vram: 0, gpu: 0 }))
-      q[w.id] = wsQuota
+      const wsQuota = await api.getWorkspaceQuota(w.id).catch(() => declareQuota({ cpu: 0, memory: 0, storage: 0, vgpu: 0, vram: 0, gpu: 0 }))
+      q[w.id] = { cpu: wsQuota.cpu, memory: wsQuota.memory, storage: wsQuota.storage, vgpu: wsQuota.vgpu, vram: wsQuota.vram, gpu: wsQuota.gpu }
       c[w.id] = await api.listWorkspaceClusters(w.id).catch(() => [])
       m[w.id] = []
     }
@@ -356,7 +356,7 @@ async function saveWsQuota(workspaceId: string) {
   wsQuotaSaving.value[workspaceId] = true
   wsQuotaMsg.value[workspaceId] = ''
   try {
-    await api.updateWorkspaceQuota(workspaceId, quota)
+    await api.updateWorkspaceQuota(workspaceId, declareQuota(quota))
     wsQuotaMsg.value[workspaceId] = t('system.tenants.quotaSaved')
   } catch (e: any) {
     wsQuotaMsg.value[workspaceId] = e?.message || t('system.tenants.quotaSaveError')
@@ -457,21 +457,21 @@ onMounted(loadTenants)
                 <label class="tcc__quota-label"><span class="tcc__required">*</span>CPU</label>
                 <div class="tcc__number-input-wrap">
                   <input v-model.number="createForm.quota.cpu" type="number" class="tcc__number-input" min="0" />
-                  <span class="tcc__unit-badge">核</span>
+                  <span class="tcc__unit-badge">毫核</span>
                 </div>
               </div>
               <div class="tcc__quota-field">
                 <label class="tcc__quota-label"><span class="tcc__required">*</span>内存</label>
                 <div class="tcc__number-input-wrap">
                   <input v-model.number="createForm.quota.memory" type="number" class="tcc__number-input" min="0" />
-                  <span class="tcc__unit-badge">Gi</span>
+                  <span class="tcc__unit-badge">MiB</span>
                 </div>
               </div>
               <div class="tcc__quota-field">
                 <label class="tcc__quota-label"><span class="tcc__required">*</span>存储</label>
                 <div class="tcc__number-input-wrap">
                   <input v-model.number="createForm.quota.storage" type="number" class="tcc__number-input" min="0" />
-                  <span class="tcc__unit-badge">Gi</span>
+                  <span class="tcc__unit-badge">MiB</span>
                 </div>
               </div>
               <div class="tcc__quota-field">
@@ -485,7 +485,7 @@ onMounted(loadTenants)
                 <label class="tcc__quota-label"><span class="tcc__required">*</span>虚拟显存</label>
                 <div class="tcc__number-input-wrap">
                   <input v-model.number="createForm.quota.vram" type="number" class="tcc__number-input" min="0" />
-                  <span class="tcc__unit-badge">MB</span>
+                  <span class="tcc__unit-badge">MiB</span>
                 </div>
               </div>
               <div class="tcc__quota-field">
@@ -542,11 +542,11 @@ onMounted(loadTenants)
               <h2 class="tcc__card-title">{{ t('system.tenants.quotaStats') }}</h2>
             </div>
             <div class="tcc__quota-stats">
-              <div class="tcc__stat-item"><span class="tcc__required">*</span>CPU <span class="tcc__stat-value">{{ tenantQuotaData.cpu || 0 }}</span> <span class="tcc__stat-unit">核</span></div>
-              <div class="tcc__stat-item"><span class="tcc__required">*</span>内存 <span class="tcc__stat-value">{{ tenantQuotaData.memory || 0 }}</span> <span class="tcc__stat-unit">Gi</span></div>
-              <div class="tcc__stat-item"><span class="tcc__required">*</span>存储 <span class="tcc__stat-value">{{ tenantQuotaData.storage || 0 }}</span> <span class="tcc__stat-unit">Gi</span></div>
+              <div class="tcc__stat-item"><span class="tcc__required">*</span>CPU <span class="tcc__stat-value">{{ tenantQuotaData.cpu || 0 }}</span> <span class="tcc__stat-unit">毫核</span></div>
+              <div class="tcc__stat-item"><span class="tcc__required">*</span>内存 <span class="tcc__stat-value">{{ tenantQuotaData.memory || 0 }}</span> <span class="tcc__stat-unit">MiB</span></div>
+              <div class="tcc__stat-item"><span class="tcc__required">*</span>存储 <span class="tcc__stat-value">{{ tenantQuotaData.storage || 0 }}</span> <span class="tcc__stat-unit">MiB</span></div>
               <div class="tcc__stat-item"><span class="tcc__required">*</span>虚拟GPU <span class="tcc__stat-value">{{ tenantQuotaData.vgpu || 0 }}</span> <span class="tcc__stat-unit">%</span></div>
-              <div class="tcc__stat-item"><span class="tcc__required">*</span>虚拟显存 <span class="tcc__stat-value">{{ tenantQuotaData.vram || 0 }}</span> <span class="tcc__stat-unit">MB</span></div>
+              <div class="tcc__stat-item"><span class="tcc__required">*</span>虚拟显存 <span class="tcc__stat-value">{{ tenantQuotaData.vram || 0 }}</span> <span class="tcc__stat-unit">MiB</span></div>
               <div class="tcc__stat-item"><span class="tcc__required">*</span>GPU <span class="tcc__stat-value">{{ tenantQuotaData.gpu || 0 }}</span> <span class="tcc__stat-unit">块</span></div>
             </div>
           </section>
@@ -627,21 +627,21 @@ onMounted(loadTenants)
                           <label class="tcc__quota-label">CPU</label>
                           <div class="tcc__number-input-wrap">
                             <input v-model.number="wsQuotas[ws.id].cpu" type="number" class="tcc__number-input" min="0" @input="clearWsQuotaMsg(ws.id)" />
-                            <span class="tcc__unit-badge">核</span>
+                            <span class="tcc__unit-badge">毫核</span>
                           </div>
                         </div>
                         <div class="tcc__quota-field">
                           <label class="tcc__quota-label">内存</label>
                           <div class="tcc__number-input-wrap">
                             <input v-model.number="wsQuotas[ws.id].memory" type="number" class="tcc__number-input" min="0" @input="clearWsQuotaMsg(ws.id)" />
-                            <span class="tcc__unit-badge">Gi</span>
+                            <span class="tcc__unit-badge">MiB</span>
                           </div>
                         </div>
                         <div class="tcc__quota-field">
                           <label class="tcc__quota-label">存储</label>
                           <div class="tcc__number-input-wrap">
                             <input v-model.number="wsQuotas[ws.id].storage" type="number" class="tcc__number-input" min="0" @input="clearWsQuotaMsg(ws.id)" />
-                            <span class="tcc__unit-badge">Gi</span>
+                            <span class="tcc__unit-badge">MiB</span>
                           </div>
                         </div>
                         <div class="tcc__quota-field">
@@ -655,7 +655,7 @@ onMounted(loadTenants)
                           <label class="tcc__quota-label">虚拟显存</label>
                           <div class="tcc__number-input-wrap">
                             <input v-model.number="wsQuotas[ws.id].vram" type="number" class="tcc__number-input" min="0" @input="clearWsQuotaMsg(ws.id)" />
-                            <span class="tcc__unit-badge">MB</span>
+                            <span class="tcc__unit-badge">MiB</span>
                           </div>
                         </div>
                         <div class="tcc__quota-field">

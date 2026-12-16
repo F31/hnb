@@ -30,7 +30,7 @@ type installOptions struct {
 	format                                                                                string
 	plan, yes, execute, functionalTest                                                    bool
 	controlNodeCount                                                                      int
-	chartPackage, bindings                                                                string
+	chartPackage, bindings, supplyChainEvidence                                           string
 	workloads                                                                             stringSlice
 	imageRepository, sandboxImage, cniImageRepository, chartRepository                    string
 	migrationsDir                                                                         string
@@ -74,6 +74,7 @@ func parseInstallOptions(args []string) (installOptions, error) {
 	fs.BoolVar(&o.functionalTest, "functional-test", false, "execute the offline functional-test route with local bundle/internal registry; never production-authorized")
 	fs.StringVar(&o.chartPackage, "chart-package", "", "verified chart package to render for the platform applier (--execute)")
 	fs.StringVar(&o.bindings, "bindings", "", "render bindings file (Secret references) for the platform applier (--execute)")
+	fs.StringVar(&o.supplyChainEvidence, "supply-chain-evidence", "", "optional cosign/SBOM/Trivy evidence bundle JSON for the offline supply-chain preflight (--execute)")
 	fs.Var(&o.workloads, "workload", "workload to wait for rollout as Kind/name (repeatable; --execute)")
 	fs.StringVar(&o.imageRepository, "image-repository", "", "pinned node/kubernetes image repository (bootstrap --execute)")
 	fs.StringVar(&o.sandboxImage, "sandbox-image", "", "pinned sandbox (pause) image reference (bootstrap --execute)")
@@ -107,6 +108,9 @@ func parseInstallOptions(args []string) (installOptions, error) {
 	}
 	if o.functionalTest && !o.execute {
 		return o, fmt.Errorf("--functional-test requires --execute")
+	}
+	if o.supplyChainEvidence != "" && !o.execute {
+		return o, fmt.Errorf("--supply-chain-evidence requires --execute")
 	}
 	if o.quick && ((o.host == "") == (o.kubeconfig == "")) {
 		return o, fmt.Errorf("provide exactly one of --host or --kubeconfig (or use -f)")
@@ -611,7 +615,7 @@ func parseWorkloads(values []string) ([]toolkit.WorkloadRef, error) {
 // runBootstrapExecution is the gated Day-0 path for a blank management node. It
 // owns its run directory (the management adapter creates the run), enforces the
 // delivery evidence gate first, and performs no platform release install.
-func runBootstrapExecution(ctx context.Context, env *Env, cfg *toolkit.DeploymentConfig, lock *toolkit.ReleaseLock, opts installOptions) Result {
+func runBootstrapExecution(ctx context.Context, env *Env, cfg *toolkit.DeploymentConfig, lock *toolkit.ReleaseLock, opts installOptions, supplyChain string) Result {
 	if reasons := toolkit.EvidenceGate(cfg, toolkit.CurrentEvidence); len(reasons) > 0 {
 		return fail(ReasonPlatformNotVerified, "bootstrap execution refused: "+strings.Join(reasons, "; "))
 	}
@@ -644,7 +648,7 @@ func runBootstrapExecution(ctx context.Context, env *Env, cfg *toolkit.Deploymen
 		return failf(ReasonPlatformNotVerified, "%v", err)
 	}
 	if result.KubeconfigFile != "" {
-		fmt.Fprintf(env.Stdout, "management=%s clusterReady=%v managementKubeconfig=%s\n", result.RunID, result.ClusterReady, result.KubeconfigFile)
+		fmt.Fprintf(env.Stdout, "management=%s clusterReady=%v managementKubeconfig=%s supplyChain=%s\n", result.RunID, result.ClusterReady, result.KubeconfigFile, supplyChain)
 	}
 	return success("")
 }

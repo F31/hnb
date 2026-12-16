@@ -91,15 +91,24 @@ func (v *applicationPlanValidator) SecretReferenceOwned(ctx context.Context, ten
 
 func (v *applicationPlanValidator) Quota(ctx context.Context, tenantID, namespace string) (deliveryplan.Quota, error) {
 	var raw []byte
-	if err := v.db.QueryRowContext(ctx, `SELECT COALESCE(quota,'{}') FROM namespaces WHERE tenant_id=$1 AND name=$2`, tenantID, namespace).Scan(&raw); err != nil {
+	var versionRaw int16
+	if err := v.db.QueryRowContext(ctx, `SELECT COALESCE(quota,'{}'), quota_schema_version FROM namespaces WHERE tenant_id=$1 AND name=$2`, tenantID, namespace).Scan(&raw, &versionRaw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return deliveryplan.Quota{}, errors.New("namespace quota is unavailable")
 		}
 		return deliveryplan.Quota{}, fmt.Errorf("quota lookup failed")
 	}
-	var quota core.Quota
-	if err := json.Unmarshal(raw, &quota); err != nil {
+	version := core.QuotaSchemaVersion(versionRaw)
+	if err := core.ValidateQuotaSchemaVersion(version); err != nil {
+		return deliveryplan.Quota{}, fmt.Errorf("namespace quota schema version cannot be interpreted")
+	}
+	var stored core.Quota
+	if err := json.Unmarshal(raw, &stored); err != nil {
 		return deliveryplan.Quota{}, fmt.Errorf("quota is invalid")
+	}
+	quota, err := core.ConvertQuotaToTENANT011(version, stored)
+	if err != nil {
+		return deliveryplan.Quota{}, fmt.Errorf("quota cannot be interpreted: %w", err)
 	}
 	return deliveryplan.Quota{CPU: quota.CPU, Memory: quota.Memory, Storage: quota.Storage}, nil
 }

@@ -108,22 +108,12 @@ func (f *releaseFlags) loadVerifiedRelease() (toolkit.OfflineBundle, *toolkit.Re
 	return bundle, lock, success("")
 }
 
-// supplyChainState labels the CLI result of the optional offline supply-chain
-// gate. Without --supply-chain-evidence the gate is NOT evaluated; an evaluated
-// bundle must pass every locked image or the command fails closed before any
-// registration request is made.
+// evaluateSupplyChain labels the CLI result of the optional offline
+// supply-chain gate. Without --supply-chain-evidence the gate is NOT evaluated;
+// an evaluated bundle must pass every locked image or the command fails closed
+// before any registration request is made.
 func (f *releaseFlags) evaluateSupplyChain(lock *toolkit.ReleaseLock) (string, *supplychain.GateVerdict, Result) {
-	if f.supplyChainEvidence == "" {
-		return "not-evaluated", nil, success("")
-	}
-	verdict, err := toolkit.EvaluateReleaseSupplyChain(lock, f.supplyChainEvidence)
-	if err != nil {
-		return "", nil, fail(ReasonInvalidConfig, "supply-chain gate input rejected: "+err.Error())
-	}
-	if !verdict.Passed {
-		return "", nil, fail(ReasonInvalidConfig, "supply-chain gate failed: "+strings.Join(verdict.ReasonCodes, ","))
-	}
-	return "passed", &verdict, success("")
+	return evaluateSupplyChainPreflight(lock, f.supplyChainEvidence)
 }
 
 // runReleaseRegister verifies the local closure first, then registers the same

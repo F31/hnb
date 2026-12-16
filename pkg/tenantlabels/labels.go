@@ -5,10 +5,11 @@
 // The policy bundles require tenant namespaces (t-<tenant>-w-<workspace>) to
 // carry hnb.cloud/tenant-id and hnb.cloud/workspace-id, tenant-labelled Pods to
 // run only in such a namespace, and tenant namespaces to carry an assigned
-// hnb.cloud/quota-profile. This package implements the label values and
-// fail-closed merge rules for the code paths that label tenant-scoped objects;
-// it does NOT assign quota profiles (the platform has no quota-profile
-// assignment model yet) and does NOT apply or evaluate admission policies.
+// hnb.cloud/quota-profile. This package implements the label values, the
+// closed quota-profile catalog and deterministic ResourceQuota rendering
+// (quotaprofile.go), and fail-closed merge rules for the code paths that
+// label tenant-scoped objects; it does NOT apply any object to a cluster and
+// does NOT apply or evaluate admission policies.
 package tenantlabels
 
 import (
@@ -23,7 +24,8 @@ const (
 	// LabelWorkspaceID marks a tenant namespace with its workspace.
 	LabelWorkspaceID = "hnb.cloud/workspace-id"
 	// LabelQuotaProfile is the platform-assigned quota profile label required
-	// by the admission policies. No runtime code assigns it yet.
+	// by the admission policies. Assigned from the closed catalog in
+	// quotaprofile.go by the tenant namespace labeling path.
 	LabelQuotaProfile = "hnb.cloud/quota-profile"
 )
 

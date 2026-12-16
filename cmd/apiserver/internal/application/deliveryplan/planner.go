@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/F31/hnb/pkg/core"
 )
 
 const CompositionSchema = "application-composition/v1"
@@ -22,10 +24,15 @@ type Composition struct {
 	Components     []Component `json:"components"`
 }
 
+// Resources is the composition-planning subset of a quota. schemaVersion and
+// units are mandatory: the same wire shape as core.QuotaDeclaration restricted
+// to the three fields the planner compares. Units are never inferred.
 type Resources struct {
-	CPU     int64 `json:"cpu,omitempty"`
-	Memory  int64 `json:"memory,omitempty"`
-	Storage int64 `json:"storage,omitempty"`
+	SchemaVersion string            `json:"schemaVersion"`
+	Units         map[string]string `json:"units"`
+	CPU           int64             `json:"cpu,omitempty"`
+	Memory        int64             `json:"memory,omitempty"`
+	Storage       int64             `json:"storage,omitempty"`
 }
 
 type Component struct {
@@ -97,6 +104,50 @@ var allowedKinds = map[string]bool{
 	"PVC": true, "Ingress": true,
 }
 
+var compositionResourceFields = []string{core.QuotaFieldCPU, core.QuotaFieldMemory, core.QuotaFieldStorage}
+
+// resolveResources interprets composition resource numbers by their declared
+// schema version and units and returns canonical TENANT-011 values. A missing
+// version or unit is rejected, never defaulted, and zero stays unlimited.
+func resolveResources(resources Resources) (core.Quota, error) {
+	version, err := core.ParseQuotaSchemaVersion(resources.SchemaVersion)
+	if err != nil {
+		return core.Quota{}, errors.New("resources.schemaVersion is missing or unknown; units are not defaulted")
+	}
+	for _, field := range compositionResourceFields {
+		expected, unitErr := core.QuotaUnit(version, field)
+		if unitErr != nil {
+			return core.Quota{}, unitErr
+		}
+		declared := resources.Units[field]
+		if declared == "" {
+			return core.Quota{}, fmt.Errorf("resources.units.%s is required for schema version %s", field, resources.SchemaVersion)
+		}
+		if declared != expected {
+			return core.Quota{}, fmt.Errorf("resources.units.%s must be %s for schema version %s", field, expected, resources.SchemaVersion)
+		}
+	}
+	if resources.CPU < 0 || resources.Memory < 0 || resources.Storage < 0 {
+		return core.Quota{}, errors.New("resource values must not be negative")
+	}
+	return core.ConvertQuotaToTENANT011(version, core.Quota{
+		CPU: resources.CPU, Memory: resources.Memory, Storage: resources.Storage,
+	})
+}
+
+// canonicalResourceUnits echoes the closed unit table for the canonical version.
+func canonicalResourceUnits() map[string]string {
+	units := make(map[string]string, len(compositionResourceFields))
+	for _, field := range compositionResourceFields {
+		unit, err := core.QuotaUnit(core.QuotaSchemaVersionTENANT011, field)
+		if err != nil {
+			panic(err)
+		}
+		units[field] = unit
+	}
+	return units
+}
+
 // Build validates a composition and returns a deterministic dependency order.
 func Build(ctx context.Context, tenantID string, composition Composition, validator Validator) (Plan, error) {
 	if composition.SchemaVersion != CompositionSchema || composition.Kind != "ApplicationComposition" {
@@ -113,13 +164,17 @@ func Build(ctx context.Context, tenantID string, composition Composition, valida
 	if err := validator.NamespaceOwned(ctx, tenantID, composition.Namespace); err != nil {
 		return Plan{}, reject("NAMESPACE_NOT_OWNED", err.Error())
 	}
+	requested, err := resolveResources(composition.Resources)
+	if err != nil {
+		return Plan{}, reject("RESOURCE_UNITS_INVALID", err.Error())
+	}
 	quota, err := validator.Quota(ctx, tenantID, composition.Namespace)
 	if err != nil {
 		return Plan{}, reject("QUOTA_UNAVAILABLE", err.Error())
 	}
-	if (quota.CPU > 0 && composition.Resources.CPU > quota.CPU) ||
-		(quota.Memory > 0 && composition.Resources.Memory > quota.Memory) ||
-		(quota.Storage > 0 && composition.Resources.Storage > quota.Storage) {
+	if (quota.CPU > 0 && requested.CPU > quota.CPU) ||
+		(quota.Memory > 0 && requested.Memory > quota.Memory) ||
+		(quota.Storage > 0 && requested.Storage > quota.Storage) {
 		return Plan{}, reject("QUOTA_EXCEEDED", "requested resources exceed the namespace quota")
 	}
 
@@ -185,7 +240,12 @@ func Build(ctx context.Context, tenantID string, composition Composition, valida
 	return Plan{
 		SchemaVersion: "application-plan/v1", Namespace: composition.Namespace, TargetID: composition.TargetID,
 		ReleaseID: composition.ReleaseID, ReleaseVersion: composition.ReleaseVersion,
-		SnapshotDigest: composition.SnapshotDigest, Resources: composition.Resources, Steps: steps,
+		SnapshotDigest: composition.SnapshotDigest,
+		Resources: Resources{
+			SchemaVersion: "2", Units: canonicalResourceUnits(),
+			CPU: requested.CPU, Memory: requested.Memory, Storage: requested.Storage,
+		},
+		Steps: steps,
 	}, nil
 }
 

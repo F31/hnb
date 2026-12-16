@@ -200,6 +200,11 @@ jobs:
           DATABASE_URL: postgresql://postgres:test123@127.0.0.1:5432/hnb_test
         run: |
           bash database/postgresql/scripts/migrate.sh
+      - name: Integration tests — apiserver quota schema
+        run: |
+          cd cmd/apiserver
+          HNB_TEST_POSTGRES_DSN="host=127.0.0.1 port=5432 dbname=hnb_test user=postgres password=test123 sslmode=disable" \
+            go test -count=1 -v -run 'TestPostgresQuotaSchemaVersionReadWrite' ./internal/application/tenant/
       - name: Integration tests — platform-api
         run: |
           cd cmd/platform-api

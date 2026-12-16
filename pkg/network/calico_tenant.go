@@ -19,12 +19,12 @@ func NewCalicoTenantIsolation() *CalicoTenantIsolation {
 	return &CalicoTenantIsolation{newClient: newCalicoDynamicClient}
 }
 
-func (c *CalicoTenantIsolation) ApplyTenantIsolation(ctx context.Context, target *RuntimeTarget, k8sNamespace, tenantID, workspaceID string) error {
+func (c *CalicoTenantIsolation) ApplyTenantIsolation(ctx context.Context, target *RuntimeTarget, k8sNamespace, tenantID, workspaceID, quotaProfile string) error {
 	client, err := c.newClient(target)
 	if err != nil {
 		return fmt.Errorf("k8s client: %w", err)
 	}
-	if err := ensureTenantNamespaceLabels(ctx, client, k8sNamespace, tenantID, workspaceID); err != nil {
+	if err := ensureTenantNamespaceIsolation(ctx, client, k8sNamespace, tenantID, workspaceID, quotaProfile); err != nil {
 		return err
 	}
 	gvr := schema.GroupVersionResource{

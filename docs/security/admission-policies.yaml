@@ -50,14 +50,37 @@ labelInjection:
   namespaceLabels:
     - hnb.cloud/tenant-id
     - hnb.cloud/workspace-id
+    - hnb.cloud/quota-profile
   workloadLabels:
     - hnb.cloud/tenant-id
-  quotaProfileLabel: unassigned-no-platform-quota-profile-model
+  quotaProfileLabel: assigned-from-closed-catalog
+  quotaProfileProfiles:
+    - small
+    - standard
+    - large
+  quotaProfileModel: pkg/tenantlabels/quotaprofile.go
+  quotaProfileAssigned: true
+  quotaProfileClusterVerified: false
+  quotaObjectName: hnb-tenant-quota
+  quotaObjectRenderer: tenantlabels.RenderTenantQuota
+  quotaObjectRendered: true
+  quotaObjectClusterApplied: false
+  quotaObjectClusterVerified: false
+  quotaUnitModel: pkg/tenantlabels/quotaprofile.go
+  quotaUnitModelUnits:
+    - cpu-millicores
+    - memory-mib
+  quotaUnitCheck: tenantlabels.CheckCoreQuotaWithinProfile
+  quotaUnitCheckAvailable: true
+  quotaUnitCheckWired: false
+  quotaUnitClusterVerified: false
+  quotaSchemaVersionMigration: database/postgresql/migrations/122_quota_schema_version.sql
+  quotaSchemaVersionReadsVersioned: true
+  quotaSchemaVersionClusterVerified: false
   wiredPaths:
     - cmd/kubernetes-provider/internal/provider/provider.go
     - pkg/network/tenant_namespace_labels.go
   clusterVerified: false
-  quotaProfileAssigned: false
 
 domains:
   - id: image-source
