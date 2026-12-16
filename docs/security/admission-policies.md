@@ -99,12 +99,15 @@ OPA/Gatekeeper 等价策略已编写在 `deploy/policies/opa/`，对应同样的
   `CheckCoreQuotaWithinProfile` 只按这些显式单位比对档位的 requests 上限
   （`0` 保持 `TENANT-011` 的「不限额」语义、负值拒绝、空/未知档位 fail-closed
   为 `ErrUnknownQuotaProfile`、超出返回 `ErrQuotaExceedsProfile`），不做任何
-  隐式换算。**边界**：该对照未接入 apiserver 的命名空间配额路径——迁移 122 已为
-  `core.Quota` 增加 `quota_schema_version` 标记，apiserver 按声明版本解释持久化数据
-  并要求写入携带显式单位（见 `docs/api-quota-system.md`），但档位对照本身仍只是库内
-  模型，未接入命名空间配额写入或任何准入链，也没有集群证据，因此
-  `quotaUnitCheckWired: false`，`quota` 域因此仍不可直接切 Enforce，且注入
-  路径尚未在任何集群验证。
+  隐式换算。**边界**：该对照已接入 apiserver 的命名空间配额写入路径，但只接受显式
+  声明：创建/更新命名空间时提供 `quota` 必须同时提供 `quota_profile`（闭集档位），
+  已有档位标签可复用但不能被静默放大；校验发生在仓储写入之前，失败返回 422 字段级
+  错误，且不创建隐式默认档位、不做隐式换算。迁移 122 已为 `core.Quota` 增加
+  `quota_schema_version` 标记，apiserver 按声明版本解释持久化数据并要求写入携带显式
+  单位（见 `docs/api-quota-system.md`）。该接线只在 handler 层，仓储层与 `pkg/network`
+  隔离路径仍不包含该检查；它不是准入控制器，也未在集群中验证，因此
+  `quotaUnitCheckWired: true` 仅表示代码写入路径已接线，`quotaUnitClusterVerified: false`，
+  `quota` 域仍不可直接切 Enforce，且注入路径尚未在任何集群验证。
 - 将镜像白名单从占位 `registry.hnb.local/` 改为实际安装 registry。
 - 记录 Audit→Enforce 的分阶段变更记录与回滚演练；在此之前 4.5 复选框保持未勾。
 

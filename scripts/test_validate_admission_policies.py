@@ -42,9 +42,13 @@ FILES = [
     "pkg/network/tenant_namespace_labels.go",
     "pkg/network/tenant_namespace_labels_test.go",
     "cmd/apiserver/internal/application/tenant/service.go",
+    "cmd/apiserver/internal/handler/tenant.go",
     "pkg/core/quota_units.go",
     "pkg/core/quota_declaration.go",
     "cmd/apiserver/internal/handler/quota_declaration.go",
+    "cmd/apiserver/internal/handler/quota_declaration_test.go",
+    "web/plugins/container/src/api/containerApi.ts",
+    "web/plugins/container/src/pages/cluster-instance/Namespaces.vue",
     "database/postgresql/migrations/122_quota_schema_version.sql",
     ".github/workflows/ci.yml",
     "pkg/network/kubeovn_tenant.go",
@@ -451,11 +455,37 @@ class AdmissionPolicyGateTests(unittest.TestCase):
                                   .replace("_ = core.Quota{}", "_ = tenantlabels.CheckCoreQuotaWithinProfile", 1), encoding="utf-8")
         self._assert_fails("POLICY_QUOTA_PROFILE_MODEL_BOUND")
 
-    def test_quota_unit_wired_claim_rejected(self) -> None:
+    def test_quota_unit_unwired_claim_rejected(self) -> None:
         self._fresh()
         self._edit("docs/security/admission-policies.yaml",
-                   "quotaUnitCheckWired: false", "quotaUnitCheckWired: true")
+                   "quotaUnitCheckWired: true", "quotaUnitCheckWired: false")
         self._assert_fails("POLICY_LABEL_INJECTION_BOUND")
+
+    def test_quota_unit_handler_wiring_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("cmd/apiserver/internal/handler/quota_declaration.go",
+                   "tenantlabels.CheckCoreQuotaWithinProfile(", "tenantlabels.NoCheck(")
+        self._assert_fails("POLICY_QUOTA_PROFILE_MODEL_BOUND")
+
+    def test_quota_unit_namespace_request_binding_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("cmd/apiserver/internal/handler/tenant.go",
+                   "QuotaProfile string", "IgnoredProfile string", all_occurrences=True)
+        self._assert_fails("POLICY_QUOTA_PROFILE_MODEL_BOUND")
+
+    def test_quota_unit_handler_test_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("cmd/apiserver/internal/handler/quota_declaration_test.go",
+                   "func TestResolveNamespaceQuotaProfileRejectsUndeclaredAndUnknown(",
+                   "func helperTestRemoved(")
+        self._assert_fails("POLICY_QUOTA_PROFILE_MODEL_BOUND")
+
+    def test_quota_unit_ui_profile_field_removed_rejected(self) -> None:
+        self._fresh()
+        self._edit("web/plugins/container/src/api/containerApi.ts",
+                   "quota_profile?: ContainerQuotaProfile",
+                   "ignoredProfile?: ContainerQuotaProfile", all_occurrences=True)
+        self._assert_fails("POLICY_QUOTA_PROFILE_MODEL_BOUND")
 
     def test_quota_unit_cluster_claim_rejected(self) -> None:
         self._fresh()
@@ -463,11 +493,11 @@ class AdmissionPolicyGateTests(unittest.TestCase):
                    "quotaUnitClusterVerified: false", "quotaUnitClusterVerified: true")
         self._assert_fails("POLICY_LABEL_INJECTION_BOUND")
 
-    def test_quota_unit_unwired_doc_boundary_removed_rejected(self) -> None:
+    def test_quota_unit_wired_doc_boundary_removed_rejected(self) -> None:
         self._fresh()
         self._edit("docs/security/admission-policies.md",
-                   "该对照未接入 apiserver 的命名空间配额路径",
-                   "该对照已接入 apiserver 的命名空间配额路径")
+                   "该对照已接入 apiserver 的命名空间配额写入路径",
+                   "该对照未接入 apiserver 的命名空间配额路径")
         self._assert_fails("POLICY_QUOTA_PROFILE_MODEL_BOUND")
 
     # ---- bindings / task / docs ------------------------------------------

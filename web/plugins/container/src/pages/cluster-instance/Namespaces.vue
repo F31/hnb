@@ -61,6 +61,19 @@
 
       <div class="ns__quota-section">
         <h4 class="ns__quota-title">{{ t('container.namespaces.quotaTitle') }}</h4>
+        <HNBFormField
+          :label="t('container.namespaces.quotaProfileLabel')"
+          input-id="ns-quota-profile"
+          :help="lockedQuotaProfile ? t('container.namespaces.quotaProfileImmutable') : undefined"
+        >
+          <HNBSelectInput
+            id="ns-quota-profile"
+            v-model="form.quota_profile"
+            :options="quotaProfileOptions"
+            :placeholder="t('container.namespaces.quotaProfilePlaceholder')"
+            :disabled="!!lockedQuotaProfile"
+          />
+        </HNBFormField>
         <div class="ns__quota-grid">
           <QuotaField
             :label="t('container.namespaces.cpuLabel')"
@@ -145,6 +158,9 @@ import {
   deleteNamespace,
   getNamespaceQuotaRemaining,
   declareContainerQuota,
+  quotaProfileOf,
+  CONTAINER_QUOTA_PROFILES,
+  type ContainerQuotaProfile,
   listNamespaceMembers,
   addNamespaceMember,
   removeNamespaceMember,
@@ -202,13 +218,22 @@ const form = ref<{
   name: string
   description: string
   cluster_id: string
+  quota_profile: ContainerQuotaProfile | ''
   quota: ContainerNamespaceQuota
 }>({
   name: '',
   description: '',
   cluster_id: '',
+  quota_profile: '',
   quota: {},
 })
+
+const quotaProfileOptions: HNBSelectOption[] = CONTAINER_QUOTA_PROFILES.map((profile) => ({ label: profile, value: profile }))
+// A namespace that already carries a quota profile cannot change it: the
+// backend rejects a declared profile that conflicts with the stored label,
+// because the rendered hnb-tenant-quota has no update path. Lock the selector
+// to what was loaded so the form never offers an edit that will always 422.
+const lockedQuotaProfile = ref<ContainerQuotaProfile | ''>('')
 const remainingQuota = ref<ContainerNamespaceQuota>({})
 const members = ref<NamespaceMember[]>([])
 const tenantUsers = ref<TenantUser[]>([])
@@ -262,6 +287,10 @@ const columns = computed<HNBTableColumn<ContainerNamespace>[]>(() => [
   {
     key: 'cluster_id', title: t('container.namespaces.colCluster'), width: '140px',
     render: (row) => (row.cluster_id ? clusterName.value[row.cluster_id] || '-' : '-'),
+  },
+  {
+    key: 'quota_profile', title: t('container.namespaces.colQuotaProfile'), width: '110px',
+    render: (row) => quotaProfileOf(row.labels) || '-',
   },
   {
     key: 'cpu', title: t('container.namespaces.colCPU'), width: '80px',
@@ -370,7 +399,8 @@ async function removeMember(subjectId: string): Promise<void> {
 function openCreate(): void {
   isEditing.value = false
   editingId.value = ''
-  form.value = { name: '', description: '', cluster_id: '', quota: {} }
+  lockedQuotaProfile.value = ''
+  form.value = { name: '', description: '', cluster_id: '', quota_profile: '', quota: {} }
   dialogError.value = ''
   showDialog.value = true
   fetchQuotaRemaining()
@@ -381,17 +411,21 @@ async function openEdit(ns: ContainerNamespace): Promise<void> {
   editingId.value = ns.id
   try {
     const detail = await getNamespace(ns.id)
+    lockedQuotaProfile.value = quotaProfileOf(detail.labels) || ''
     form.value = {
       name: detail.name,
       description: detail.description || '',
       cluster_id: detail.cluster_id || '',
+      quota_profile: lockedQuotaProfile.value,
       quota: { ...(detail.quota || {}) },
     }
   } catch {
+    lockedQuotaProfile.value = quotaProfileOf(ns.labels) || ''
     form.value = {
       name: ns.name,
       description: ns.description || '',
       cluster_id: ns.cluster_id || '',
+      quota_profile: lockedQuotaProfile.value,
       quota: { ...(ns.quota || {}) },
     }
   }
@@ -405,7 +439,8 @@ async function openEdit(ns: ContainerNamespace): Promise<void> {
 
 function resetDialog(): void {
   showDialog.value = false
-  form.value = { name: '', description: '', cluster_id: '', quota: {} }
+  lockedQuotaProfile.value = ''
+  form.value = { name: '', description: '', cluster_id: '', quota_profile: '', quota: {} }
   dialogError.value = ''
 }
 
@@ -420,18 +455,26 @@ async function submitForm(): Promise<void> {
   saving.value = true
   dialogError.value = ''
   try {
+    const quota = cleanQuota(form.value.quota)
+    const quotaProfile = form.value.quota_profile || undefined
+    if (quota && !quotaProfile) {
+      dialogError.value = t('container.namespaces.quotaProfileRequired')
+      return
+    }
     if (isEditing.value) {
       await updateNamespace(editingId.value, {
         description: form.value.description.trim() || undefined,
         cluster_id: form.value.cluster_id || undefined,
-        quota: cleanQuota(form.value.quota),
+        quota,
+        quota_profile: quotaProfile,
       })
     } else {
       await createNamespace({
         name: form.value.name.trim(),
         description: form.value.description.trim() || undefined,
         cluster_id: form.value.cluster_id || undefined,
-        quota: cleanQuota(form.value.quota),
+        quota,
+        quota_profile: quotaProfile,
       })
     }
     showDialog.value = false

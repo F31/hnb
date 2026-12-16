@@ -54,9 +54,13 @@ PROVIDER_TEST = "cmd/kubernetes-provider/internal/provider/tenant_labels_test.go
 NETWORK_HELPER = "pkg/network/tenant_namespace_labels.go"
 NETWORK_TEST = "pkg/network/tenant_namespace_labels_test.go"
 TENANT_SERVICE = "cmd/apiserver/internal/application/tenant/service.go"
+TENANT_HANDLER = "cmd/apiserver/internal/handler/tenant.go"
 QUOTA_UNITS_GO = "pkg/core/quota_units.go"
 QUOTA_DECL_GO = "pkg/core/quota_declaration.go"
 QUOTA_APISERVER_GO = "cmd/apiserver/internal/handler/quota_declaration.go"
+QUOTA_APISERVER_TEST = "cmd/apiserver/internal/handler/quota_declaration_test.go"
+QUOTA_UI_API = "web/plugins/container/src/api/containerApi.ts"
+QUOTA_UI_PAGE = "web/plugins/container/src/pages/cluster-instance/Namespaces.vue"
 QUOTA_MIGRATION_SQL = "database/postgresql/migrations/122_quota_schema_version.sql"
 CI_WORKFLOW = ".github/workflows/ci.yml"
 NETWORK_CHECKERS = [
@@ -455,7 +459,9 @@ def evaluate(root: Path) -> dict[str, Any]:
         "quotaUnitModelUnits": ["cpu-millicores", "memory-mib"],
         "quotaUnitCheck": "tenantlabels.CheckCoreQuotaWithinProfile",
         "quotaUnitCheckAvailable": True,
-        "quotaUnitCheckWired": False,
+        "quotaUnitCheckWired": True,
+        "quotaUnitCheckDeclaredOnly": True,
+        "quotaUnitCheckPath": QUOTA_APISERVER_GO,
         "quotaUnitClusterVerified": False,
     }
     for key, want in expected_li.items():
@@ -599,7 +605,9 @@ def evaluate(root: Path) -> dict[str, Any]:
             "quotaUnitModelUnits": ["cpu-millicores", "memory-mib"],
             "quotaUnitCheck": "tenantlabels.CheckCoreQuotaWithinProfile",
             "quotaUnitCheckAvailable": True,
-            "quotaUnitCheckWired": False,
+            "quotaUnitCheckWired": True,
+            "quotaUnitCheckDeclaredOnly": True,
+            "quotaUnitCheckPath": QUOTA_APISERVER_GO,
             "quotaUnitClusterVerified": False,
         }
         for key, want in expected_catalog.items():
@@ -730,30 +738,78 @@ def evaluate(root: Path) -> dict[str, Any]:
         if "ErrUnknownQuotaProfile" not in profile_go.split("func CheckCoreQuotaWithinProfile")[0].rsplit("func ResolveQuotaProfileLimits", 1)[-1] \
                 or "profile, err := ResolveQuotaProfile(name)" not in profile_go.split("func CheckCoreQuotaWithinProfile")[0].rsplit("func ResolveQuotaProfileLimits", 1)[-1]:
             profile_problems.append("quota-unit-profile-not-resolved")
-        # The tenantlabels quota-profile check stays unwired into the network
-        # isolation helper and the apiserver tenant service: it is only a
-        # library model, never an applied admission control. A silent wiring is
-        # rejected even though migration 122 now marks quota schema versions.
+        # The tenantlabels quota-profile check stays out of the network
+        # isolation helper and the storage layer; it is wired only into the
+        # apiserver namespace handler, where an explicit declaration is
+        # required and checked before the write. It is still not an admission
+        # controller and has no cluster evidence.
         if "CheckCoreQuotaWithinProfile" in network_helper:
             profile_problems.append("quota-unit-wired-into-network")
         try:
             tenant_service = read(root, TENANT_SERVICE)
-        except FileNotFoundError:
-            profile_problems.append("missing:" + TENANT_SERVICE)
+            tenant_handler = read(root, TENANT_HANDLER)
+            apiserver_decl = read(root, QUOTA_APISERVER_GO)
+            apiserver_decl_test = read(root, QUOTA_APISERVER_TEST)
+            quota_ui_api = read(root, QUOTA_UI_API)
+            quota_ui_page = read(root, QUOTA_UI_PAGE)
+        except FileNotFoundError as exc:
+            profile_problems.append("missing:" + str(exc))
         else:
             if "CheckCoreQuotaWithinProfile" in tenant_service or "pkg/tenantlabels" in tenant_service:
-                profile_problems.append("quota-unit-wired-into-apiserver")
+                profile_problems.append("quota-unit-wired-into-apiserver-repository")
+            for needle in [
+                "func resolveNamespaceQuotaProfile(",
+                "tenantlabels.CheckCoreQuotaWithinProfile(",
+                "tenantlabels.WithQuotaProfile(",
+                "quota_profile is required when a namespace quota is provided",
+                "quota_profile",
+            ]:
+                if needle not in apiserver_decl:
+                    profile_problems.append(f"quota-unit-handler:{needle}")
+            if tenant_handler.count("resolveNamespaceQuotaProfile(w, ") < 3:
+                profile_problems.append("quota-unit-handler-not-wired-to-all-namespace-writes")
+            if tenant_handler.count("QuotaProfile string") < 3 or tenant_handler.count("resolveNamespaceQuotaProfile(w, ") < 3:
+                profile_problems.append("quota-unit-namespace-request-not-bound")
+            for needle in [
+                "func TestResolveNamespaceQuotaProfileRejectsUndeclaredAndUnknown(",
+                "func TestResolveNamespaceQuotaProfileAcceptsDeclaredUnits(",
+                "func TestCreateNamespacePersistsDeclaredQuotaProfile(",
+                "func TestCreateNamespaceRejectsProfileBeforeRepositoryWrite(",
+                "func TestUpdateNamespaceReusesStoredProfileInDeclaredUnits(",
+            ]:
+                if needle not in apiserver_decl_test:
+                    profile_problems.append(f"quota-unit-handler-test:{needle}")
+            for needle in [
+                "CONTAINER_QUOTA_PROFILES = ['small', 'standard', 'large']",
+                "quota_profile?: ContainerQuotaProfile",
+                "quotaProfileOf(",
+            ]:
+                if needle not in quota_ui_api:
+                    profile_problems.append(f"quota-unit-ui-api:{needle}")
+            if quota_ui_api.count("quota_profile?: ContainerQuotaProfile") < 2:
+                profile_problems.append("quota-unit-ui-api-not-bound-to-create-and-update")
+            for needle in [
+                "quotaProfileOf(detail.labels)",
+                "quotaProfileOf(ns.labels)",
+                "quotaProfileOptions",
+                "const quotaProfile = form.value.quota_profile || undefined",
+                "if (quota && !quotaProfile)",
+                "quota_profile: quotaProfile",
+            ]:
+                if needle not in quota_ui_page:
+                    profile_problems.append(f"quota-unit-ui-page:{needle}")
         for needle in [
             "func TestResolveQuotaProfileLimitsExplicitUnits(",
             "func TestCheckCoreQuotaWithinProfileFailsClosed(",
         ]:
             if needle not in profile_test:
                 profile_problems.append(f"quota-unit-test:{needle}")
-        # Doc must state the unit model and the unwired boundary on one line.
+        # Doc must state the unit model and the explicit-declaration wiring on
+        # one line; a cluster/enforcement claim is still rejected elsewhere.
         if "ResolveQuotaProfileLimits" not in profile_doc:
             profile_problems.append("doc-quota-unit-model")
-        if "该对照未接入 apiserver 的命名空间配额路径" not in profile_doc:
-            profile_problems.append("doc-quota-unit-unwired")
+        if "该对照已接入 apiserver 的命名空间配额写入路径" not in profile_doc:
+            profile_problems.append("doc-quota-unit-wired")
         # Honest boundary in doc: object is rendered/ensured in code but never
         # applied or verified in a cluster.
         if "只在 fake dynamic client 单测中验证过，没有向任何真实集群 apply 或验证过该" not in profile_doc:

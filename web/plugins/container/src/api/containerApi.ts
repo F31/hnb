@@ -37,12 +37,23 @@ export function declareContainerQuota(quota: ContainerNamespaceQuota): Container
   return { schema_version: '2', units: { ...CONTAINER_QUOTA_UNITS_V2 }, ...quota }
 }
 
+/** Closed quota-profile catalog shared with pkg/tenantlabels. */
+export const CONTAINER_QUOTA_PROFILES = ['small', 'standard', 'large'] as const
+export type ContainerQuotaProfile = (typeof CONTAINER_QUOTA_PROFILES)[number]
+export const CONTAINER_QUOTA_PROFILE_LABEL = 'hnb.cloud/quota-profile'
+
+export function quotaProfileOf(labels?: Record<string, string>): ContainerQuotaProfile | undefined {
+  const value = labels?.[CONTAINER_QUOTA_PROFILE_LABEL]
+  return CONTAINER_QUOTA_PROFILES.find((profile) => profile === value)
+}
+
 export interface ContainerNamespace {
   id: string
   workspace_id: string
   cluster_id?: string
   name: string
   description?: string
+  labels?: Record<string, string>
   quota?: ContainerNamespaceQuota
   status: string
   created_at: string
@@ -122,12 +133,14 @@ export interface CreateNamespacePayload {
   description?: string
   cluster_id?: string
   quota?: ContainerQuotaDeclaration
+  quota_profile?: ContainerQuotaProfile
 }
 
 export interface UpdateNamespacePayload {
   description?: string
   cluster_id?: string
   quota?: ContainerQuotaDeclaration
+  quota_profile?: ContainerQuotaProfile
 }
 
 export async function createNamespace(

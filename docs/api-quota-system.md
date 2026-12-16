@@ -77,8 +77,8 @@ CONSTRAINT <table>_quota_schema_version_check CHECK (quota_schema_version IN (1,
 
 ### 命名空间配额
 
-- `POST /api/v1/tenants/{tenant_id}/namespaces`、`POST /api/v1/workspaces/{workspace_id}/namespaces`：`quota` 若提供，必须是完整声明；有 cluster_id 时校验集群分配。
-- `PUT /api/v1/workspaces/{workspace_id}/namespaces/{namespace_id}`：`quota` 若提供必须是完整声明；省略时保留原配额（不会清零）。分配校验使用现有或指定的集群，不跳过。
+- `POST /api/v1/tenants/{tenant_id}/namespaces`、`POST /api/v1/workspaces/{workspace_id}/namespaces`：`quota` 若提供，必须是完整声明并同时提供闭集 `quota_profile`（`small`/`standard`/`large`）；有 cluster_id 时校验集群分配。
+- `PUT /api/v1/workspaces/{workspace_id}/namespaces/{namespace_id}`：`quota` 若提供必须是完整声明；省略时保留原配额（不会清零）。提供 `quota_profile`（或复用已有 `hnb.cloud/quota-profile` 标签）时按闭集档位校验写入值；仅更新元数据且已有档位时保持原标签。分配校验使用现有或指定的集群，不跳过。
 
 ### 应用组合预览
 
@@ -93,5 +93,6 @@ CONSTRAINT <table>_quota_schema_version_check CHECK (quota_schema_version IN (1,
 ## 边界与现状
 
 - 这是 API/持久化层的版本化与换算实现，不构成真机或集群验证；准入策略仍为 Audit-only、未 apply 到任何集群（`docs/security/admission-policies.md`）。
-- `quotaUnitCheckWired: false` 指的是 `tenantlabels.CheckCoreQuotaWithinProfile` 这个**配额档位对照**仍未接入 apiserver 命名空间配额路径；它与本文件的 schema 版本读写是两个独立机制，不因本切片改变。
+- 命名空间创建/更新提供 `quota` 时必须同时提供闭集 `quota_profile`（`small`/`standard`/`large`）；apiserver 在写入仓储前用 `tenantlabels.CheckCoreQuotaWithinProfile` 按 TENANT-011 的毫核/MiB 校验 `cpu`/`memory`。已有 `hnb.cloud/quota-profile` 标签可复用；显式换档与已有标签冲突、空/未知档位或超出档位返回 422 字段级错误。没有档位声明时不提供 `quota` 仍是允许的“不限额”路径，不创建隐式默认档位。
+- `quotaUnitCheckWired: true` 只表示上述 apiserver 写入路径已接线（`cmd/apiserver/internal/handler/quota_declaration.go`）；它仍不是准入控制器，`quotaUnitClusterVerified: false`，且没有 Audit/dryrun 观察窗口，`quota` 域不能直接切 Enforce。档位对照与 schema 版本读写是两个独立机制。
 - 仓储层已在 Docker/CI PostgreSQL 之上演练 v1/v2 读、混合版本求和、v2 写回与 fail-closed（`TestPostgresQuotaSchemaVersionReadWrite`，CI integration job 运行）；数据库迁移演练在 `database/postgresql/scripts/test-migrations.sh` 中以 Docker `postgres:16` 执行。这不构成 HTTP API 全链路或任何真机/集群验证，完整三级配额链的上线证据仍未发布。

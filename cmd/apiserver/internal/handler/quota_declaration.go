@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/F31/hnb/cmd/apiserver/internal/response"
 	"github.com/F31/hnb/pkg/core"
+	"github.com/F31/hnb/pkg/tenantlabels"
 )
 
 // canonicalQuotaDeclaration echoes a quota using the TENANT-011 closed unit
@@ -76,4 +78,83 @@ func resolveOptionalQuota(w http.ResponseWriter, decl *core.QuotaDeclaration) (c
 		return core.Quota{}, false
 	}
 	return quota, true
+}
+
+// resolveNamespaceQuotaProfile wires the closed tenantlabels catalog into the
+// apiserver namespace write path. A declared quota_profile must name a catalog
+// entry and the declared quota (already converted to TENANT-011 units by
+// resolveOptionalQuota) must fit the profile's requests.cpu/requests.memory
+// limits. There is no implicit default: a missing declaration leaves the
+// library check unapplied and does not mutate labels. A conflicting existing
+// hnb.cloud/quota-profile label fails closed instead of being rewritten.
+//
+// This is a platform-side write guard, not an admission controller: it runs
+// before the repository write, but neither Kyverno/OPA nor a live cluster has
+// verified it. CheckCoreQuotaWithinProfile stays in handler code because the
+// repository must remain a pure storage layer and pkg/network must stay a
+// cluster-isolation path; both remain gate-locked as unwired consumers.
+func resolveNamespaceQuotaProfile(w http.ResponseWriter, declaredProfile string, existingLabels map[string]string, quota core.Quota, quotaProvided bool) (map[string]string, bool) {
+	labels := make(map[string]string, len(existingLabels)+1)
+	for key, value := range existingLabels {
+		labels[key] = value
+	}
+	declared := strings.TrimSpace(declaredProfile)
+	// A profile already stored on the namespace is an explicit persisted
+	// declaration, not an implicit default. Reuse it when the client sends a
+	// quota without repeating the profile, but never invent one from scratch.
+	effective := declared
+	if effective == "" {
+		effective = labels[tenantlabels.LabelQuotaProfile]
+	}
+	if effective == "" {
+		if quotaProvided {
+			response.ValidationFailed(w, []response.FieldError{{
+				Field:  "quota_profile",
+				Reason: "quota_profile is required when a namespace quota is provided",
+			}})
+			return nil, false
+		}
+		return labels, true
+	}
+	if _, err := tenantlabels.ResolveQuotaProfile(effective); err != nil {
+		response.ValidationFailed(w, []response.FieldError{{
+			Field:  "quota_profile",
+			Reason: err.Error(),
+		}})
+		return nil, false
+	}
+	merged := labels
+	if declared != "" {
+		var err error
+		merged, err = tenantlabels.WithQuotaProfile(labels, declared)
+		if err != nil {
+			response.ValidationFailed(w, []response.FieldError{{
+				Field:  "quota_profile",
+				Reason: err.Error(),
+			}})
+			return nil, false
+		}
+	}
+	// Assigning a profile to a namespace that had none, or supplying numbers,
+	// both need the unit-explicit check: a first assignment is checked against
+	// the stored quota so a small profile cannot be put on an oversized
+	// namespace. A declared profile that conflicts with an already-stored one
+	// was rejected by WithQuotaProfile above — profiles are immutable because
+	// the rendered ResourceQuota has no update path.
+	if declared != "" || quotaProvided {
+		if err := tenantlabels.CheckCoreQuotaWithinProfile(effective, quota.CPU, quota.Memory); err != nil {
+			field := "quota_profile"
+			if strings.Contains(err.Error(), core.QuotaFieldCPU) {
+				field = "cpu"
+			} else if strings.Contains(err.Error(), core.QuotaFieldMemory) {
+				field = "memory"
+			}
+			response.ValidationFailed(w, []response.FieldError{{
+				Field:  field,
+				Reason: err.Error(),
+			}})
+			return nil, false
+		}
+	}
+	return merged, true
 }

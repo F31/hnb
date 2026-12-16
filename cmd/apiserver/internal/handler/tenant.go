@@ -82,11 +82,12 @@ func (h *TenantHandler) CreateTenantNamespace(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var req struct {
-		Name        string                 `json:"name"`
-		Description string                 `json:"description,omitempty"`
-		ClusterID   string                 `json:"cluster_id"`
-		WorkspaceID string                 `json:"workspace_id,omitempty"`
-		Quota       *core.QuotaDeclaration `json:"quota,omitempty"`
+		Name         string                 `json:"name"`
+		Description  string                 `json:"description,omitempty"`
+		ClusterID    string                 `json:"cluster_id"`
+		WorkspaceID  string                 `json:"workspace_id,omitempty"`
+		Quota        *core.QuotaDeclaration `json:"quota,omitempty"`
+		QuotaProfile string                 `json:"quota_profile,omitempty"`
 	}
 	if !decodeStrictJSON(w, r, &req) {
 		return
@@ -96,6 +97,10 @@ func (h *TenantHandler) CreateTenantNamespace(w http.ResponseWriter, r *http.Req
 		return
 	}
 	quota, ok := resolveOptionalQuota(w, req.Quota)
+	if !ok {
+		return
+	}
+	labels, ok := resolveNamespaceQuotaProfile(w, req.QuotaProfile, nil, quota, req.Quota != nil)
 	if !ok {
 		return
 	}
@@ -111,7 +116,7 @@ func (h *TenantHandler) CreateTenantNamespace(w http.ResponseWriter, r *http.Req
 		response.BadRequest(w, "tenant has no active allocation in this cluster")
 		return
 	}
-	ns := core.Namespace{ID: req.Name, WorkspaceID: req.WorkspaceID, ClusterID: req.ClusterID, Name: req.Name, Description: req.Description, Quota: quota, Status: "active"}
+	ns := core.Namespace{ID: req.Name, WorkspaceID: req.WorkspaceID, ClusterID: req.ClusterID, Name: req.Name, Description: req.Description, Labels: labels, Quota: quota, Status: "active"}
 	fits, err := h.service.NamespaceQuotaFitsAllocation(r.Context(), trusted.TenantID, ns.ClusterID, ns.ID, ns.Quota)
 	if err != nil || !fits {
 		response.BadRequest(w, "namespace quota exceeds the tenant allocation in this cluster")
@@ -163,10 +168,11 @@ func (h *TenantHandler) CreateNamespace(w http.ResponseWriter, r *http.Request) 
 	}
 	wsID := r.PathValue("workspace_id")
 	var req struct {
-		Name        string                 `json:"name"`
-		Description string                 `json:"description,omitempty"`
-		ClusterID   string                 `json:"cluster_id,omitempty"`
-		Quota       *core.QuotaDeclaration `json:"quota,omitempty"`
+		Name         string                 `json:"name"`
+		Description  string                 `json:"description,omitempty"`
+		ClusterID    string                 `json:"cluster_id,omitempty"`
+		Quota        *core.QuotaDeclaration `json:"quota,omitempty"`
+		QuotaProfile string                 `json:"quota_profile,omitempty"`
 	}
 	if !decodeStrictJSON(w, r, &req) {
 		return
@@ -176,6 +182,10 @@ func (h *TenantHandler) CreateNamespace(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	quota, ok := resolveOptionalQuota(w, req.Quota)
+	if !ok {
+		return
+	}
+	labels, ok := resolveNamespaceQuotaProfile(w, req.QuotaProfile, nil, quota, req.Quota != nil)
 	if !ok {
 		return
 	}
@@ -190,6 +200,7 @@ func (h *TenantHandler) CreateNamespace(w http.ResponseWriter, r *http.Request) 
 		ClusterID:   req.ClusterID,
 		Name:        req.Name,
 		Description: req.Description,
+		Labels:      labels,
 		Quota:       quota,
 		Status:      "active",
 	}
@@ -221,9 +232,10 @@ func (h *TenantHandler) UpdateNamespace(w http.ResponseWriter, r *http.Request) 
 	wsID := r.PathValue("workspace_id")
 	nsID := r.PathValue("namespace_id")
 	var req struct {
-		Description string                 `json:"description,omitempty"`
-		ClusterID   string                 `json:"cluster_id,omitempty"`
-		Quota       *core.QuotaDeclaration `json:"quota,omitempty"`
+		Description  string                 `json:"description,omitempty"`
+		ClusterID    string                 `json:"cluster_id,omitempty"`
+		Quota        *core.QuotaDeclaration `json:"quota,omitempty"`
+		QuotaProfile string                 `json:"quota_profile,omitempty"`
 	}
 	if !decodeStrictJSON(w, r, &req) {
 		return
@@ -243,6 +255,10 @@ func (h *TenantHandler) UpdateNamespace(w http.ResponseWriter, r *http.Request) 
 		}
 		nsQuota = resolved
 	}
+	labels, ok := resolveNamespaceQuotaProfile(w, req.QuotaProfile, existing.Labels, nsQuota, req.Quota != nil)
+	if !ok {
+		return
+	}
 	clusterID := req.ClusterID
 	if clusterID == "" {
 		clusterID = existing.ClusterID
@@ -252,6 +268,7 @@ func (h *TenantHandler) UpdateNamespace(w http.ResponseWriter, r *http.Request) 
 		WorkspaceID: wsID,
 		ClusterID:   clusterID,
 		Description: req.Description,
+		Labels:      labels,
 		Quota:       nsQuota,
 	}
 	if ns.ClusterID != "" {

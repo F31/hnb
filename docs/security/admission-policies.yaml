@@ -72,7 +72,9 @@ labelInjection:
     - memory-mib
   quotaUnitCheck: tenantlabels.CheckCoreQuotaWithinProfile
   quotaUnitCheckAvailable: true
-  quotaUnitCheckWired: false
+  quotaUnitCheckWired: true
+  quotaUnitCheckDeclaredOnly: true
+  quotaUnitCheckPath: cmd/apiserver/internal/handler/quota_declaration.go
   quotaUnitClusterVerified: false
   quotaSchemaVersionMigration: database/postgresql/migrations/122_quota_schema_version.sql
   quotaSchemaVersionReadsVersioned: true
