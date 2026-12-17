@@ -91,6 +91,7 @@
 | `intelligent-operations` | `AIOP-002`~`006` | C20 | 只读诊断、缺陷工单、补丁分析、知识治理、安全门禁 |
 | `ai-hci-conformance` | `HCI-001`、`HCI-002` | C22 | 融合分级与形态分离 |
 | `cost-optimization` | `COST-001`~`003` | C18 | 环境休眠、成本归属、预算护栏 |
+| `application-delivery-loop`（活跃 change） | `ADL-006`、`ADL-007` | **2026-12-17 补登**（待评审） | `Application` 部署实例对象与单一归属；闭合 `A53-07`/`COMPUTE-004` 引用的既有对象缺口，见 §5.11 |
 
 ## 4. Change 依赖与波次
 
@@ -315,6 +316,8 @@ V5.3 §6.13（模型分发、权重缓存与 KV 状态）与 §6.14（AI Benchma
 
 **处置**：C17 的 `COMPUTE-004` 只写「产出**既有**工作负载对象」，以「引用外部给定对象」的方式回避单方面定义——若在此定义，等于以模板之名造出第二个顶层领域，正好违反 V5.3 §5.7 的减法结论（`ComputeInstance` 不进本期）。缺口登记在此，**评审需定夺**：① 另起 `define-application-object` 类变更；② 确认它就是某外部 CRD 的引用，并在某 capability 里写明「本平台不定义、引用 X」；③ 认定 `CompositionRelease` 即其载体（但那要先解决 §5.9 的三义）。在这三者有结论前，任何在模板需求里补 `Application` 字段的动作都会把这个洞变成两套定义。
 
+**2026-12-17 复核与推进（覆盖度审计后）**：`Application` 缺口经核实**仍存在**——`openspec/specs/` 无 capability 定义它，`provider-conformance` 的两处只是字段举例；`COMPUTE-004` 已引用它。用户决定按「另立 change 补定义、限定范围、顺手理顺两套表」推进。处置：在活跃 change `deliver-lightweight-platform-product-loop` 的 `application-delivery-loop` capability 追加 `ADL-006`（`Application` 部署实例对象）与 `ADL-007`（应用身份与交付记录的单一归属），**不另起 change**；对象名沿用 `Application`，定位为既有对象补登而非新顶层领域；`applications` 留租户/归属，`application_delivery_bindings` 以稳定实例标识关联交付 revision，迁移只做新增式映射，无法映射的存量记录保持原样并标记待人工处置。**仍未定义**：续期/到期/宽限期/跨集群唯一派发（留 `COMPUTE-005`/`Reservation/Lease`）。本段为规格产出，**未实现**，最终以评审与归档为准。
+
 ### 5.12 规划 §3.1 的「变更类型」列混用了两个坐标系（`PSCALE-004` 与 C23 三行）
 
 C24 开工时核查 `PSCALE-004`，发现它在 `openspec/specs/profile-scaling` **根本不存在**——该 capability 只有 `PSCALE-001`~`003`。而规划 §3.1 把它登记为 **MODIFIED**。`MODIFIED` 要求 delta 标题与主规格逐字一致，无原块时归档会直接报 `header not found`，所以只能改 **ADDED**。
@@ -346,9 +349,13 @@ C24 开工时核查 `PSCALE-004`，发现它在 `openspec/specs/profile-scaling`
 
 处置：不补造（与 §5.7 同口径——杜撰上游键只会制造假可追溯性）。**评审需定夺**：把交付名收窄为 `deliver-storage-ingress-and-quota`，还是先在 V5.3 需求表为数据服务补编号再补需求。
 
+**2026-12-17 建议（待评审）**：倾向第一选项——交付名收窄为 `deliver-storage-ingress-and-quota`（名称与已归档 `STO-007~009` 一致，不做假承诺）；数据服务另立编号与需求须 V5.3 补表后另起 change，不在本批硬塞。理由：交付名是给实施与验收看的，名称承诺了规格里没有的范围，会让「验收通过」与「承诺内容」错位。
+
 **三、`STO-009` 这条「保留不动」带进一个未定义行为。** V5.3 把它列入「V4.0 文档内 Requirement：保留不动」三条之一（另两条 `COST-001`、`BLUE-006`），本 change 因此**一字不改**（正文、2 个 Scenario、Traceability 全保留；`STO-002`/`OP-002` 在本库都有定义，连元数据修正都不需要）。但逐条核对判据时发现：它要求「缩容 SHALL 校验实际用量」，而实际用量在 `STO-003` 里**允许是 `Unknown`/`NotReported`**。
 
 于是「用量不可知时缩容该不该拒绝」没有答案——全拒伤可用性，全放则可能把配额降到用量以下，直接违反同一条的「SHALL NOT 导致数据不可访问」。本 change 不改正文（保留条的意义就在这里），把缺口登记为待确认，收口位置有三：交付 change 里补一条「不可知时须显式确认」／另起需求（需 V5.3 补编号）／写进 Conformance 定「不可知即拒绝」。**在此之前实现方不应自行选择任一极端。**
+
+**2026-12-17 建议（待评审）**：倾向第一种收口——在交付 change 中补一条「用量不可知时缩容须显式确认，且不得把配额降到已知用量以下」。它是三种收口里唯一不新增需求编号、不依赖 V5.3 补表、且同时满足「不伤可用性」与「不违反 SHALL NOT 数据不可访问」的选项；另两种（另起需求需补编号；Conformance 定「不可知即拒绝」）留作备选。
 
 ### 5.14 `production-platform-hardening` 的 0/80 是台账失真，实测约 10% 严格完成
 

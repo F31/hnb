@@ -230,3 +230,17 @@
 - [ ] 9.3 更新用户/实施/运维/扩展开发文档与发布支持矩阵，复核阶段范围及依赖 change 证据，再 archive 合并本 delta；不得在尚有必需 blocked/未实施任务时宣告全部完成。（PREADY-005、PREADY-006、DEVEX-001）
 
 覆盖说明：Schema/API/事件适用，见 1.5 及各实现任务；数据库增量适用，见 2.1/4.1，确可复用时须明确 N/A 原因；无新增必装中间件，其独立安装/升级/备份/卸载实现为 N/A，外部可观测与配套 controller 的生命周期/成本仍须测试。单元、集成、契约、真实 E2E、文档和回滚均适用；已有安装/HA/离线实现由原 change 负责，本变更只验收跨能力产品差额。
+
+## 4A. S3 / P0 — Application 部署实例对象补登（ADL-006 / ADL-007）
+
+进入条件：本 change 获批；`COMPUTE-004` 已归档（2026-12-11）。本段只闭合「对象定义与归属」，不含续期/到期/租约（留 `COMPUTE-005`）与 `CompositionRelease` 三义（§5.9 待定夺）。
+依据：规划 §5.11、`docs/HNB_Cloud_V5.3_OpenSpec_实施规划.md`、2026-12-17 覆盖度审计。
+
+- [ ] 4A.1 补齐 `Application` 对象定义（`ADL-006`，`application-delivery-loop`）：稳定 ID、租户、工作空间、引用对象 digest、目标与命名空间、期望 revision、归属、状态、观察时间；明确「既有对象补登、非新顶层领域」；不存 Secret 明文、不维护能力副账；管理动作经 Operation 绑定，历史无 Operation 记录标记未受治理。（ADL-006、COMPUTE-004、KERNEL-002）
+- [ ] 4A.2 补齐「单一归属」条款（`ADL-007`）：身份记录与交付 revision 的 owning plane、稳定实例标识关联、跨平面只经 API/只读模型、关联用类型一致外键而非自由文本；迁移只新增式映射，无法映射的存量记录原样保留并标记待人工处置。（ADL-007、PROV-011、READ-001）
+- [ ] 4A.3 收口两张表：`applications` 留租户与归属、`application_delivery_bindings` 以 `application_id` 关联；修正 `release_id` 口径不一致；产出迁移（新增列、回填可映射项、无不可逆删除）与回滚脚本。（ADL-007）
+- [ ] 4A.4 对齐 API 投影：`GET /api/v1/application-deliveries` 返回 `applicationId`，创建时校验同一租户；读模型与审计不出现第二套实例身份；不改 `KRN-001` 既有 Deployment-only 语义。（ADL-006、ADL-007、KRP-001）
+- [ ] 4A.5 单测与 PG 集成：稳定 ID 关联、同名不同 ID 并存、历史无 Operation 记录标记、不可映射存量记录进入待处置清单、迁移幂等与回滚；`go test` + PG16 门禁通过。（ADL-006、ADL-007）
+- [ ] 4A.6 文档回写：规划 §5.11 关闭 `Application` 缺口；§3.2 增补 `ADL-006`/`ADL-007` 行；§6 附录与 change design 同步。（—）
+
+退出条件：两个 Requirement 在 `openspec validate --all` 通过（仅长文本 WARNING）；迁移脚本离线验证 + PG16 集成通过；无集群/生产证据不提升认证。

@@ -163,6 +163,8 @@ Agent bootstrap credential 一次使用、有过期时间、绑定目标和预�
 
 `ApplicationDeliveryBinding` 关联 Release/CompositionRelease、tenant、target、namespace、资源 UID、期望/观测 revision、PVC/SecretReference、Gateway binding、Operation 与观测水位。复用现有组合和资源绑定，缺失字段再做增量迁移，不新建第二套调度/状态机。
 
+`Application` 是**部署实例身份**（稳定 ID、租户、工作空间、引用对象 digest、目标与命名空间、期望 revision、归属、状态与观察时间），不是发布物；`ApplicationDeliveryBinding` 是它的**交付 revision 史**，以同一稳定实例标识关联（`ADL-006`/`ADL-007`）。两者是本库内**唯一**的实例身份；不引入 `ComputeInstance` 或第二套工作负载对象。现状两表（`applications` 与 `application_delivery_bindings`）互不关联、引用口径不一致，按 `ADL-007` 收敛：身份记录留租户与归属，revision 记录引用稳定实例 ID，跨平面走 API/只读模型，关联用类型一致的外键或等价约束而非自由文本。迁移只做新增式映射，无法映射的存量记录保持原样并标记待人工处置。
+
 能力动作按版本化 Schema 分离：Deployment 继续受 KRP-001 约束；PVC、Service、Secret 挂载引用、HTTPRoute/Gateway binding 由显式声明的 capability handler/Provider 执行。S0 冻结 action 名与 Schema；新动作在契约、幂等/fencing、权限与真实 Conformance 完成前保持 unsupported。禁止把旧 deploy 放宽为任意 YAML。Gateway/CSI controller 和实际数据面独立预检。
 
 应用升级固定源/目标 digest、配置、数据兼容声明及备份点；先验证候选，失败保留前版本或建立新的受控恢复 Operation。回滚生成新 Operation，不修改历史成功结果；不兼容数据迁移不得自动降级。删除按所有权、UID 和 generation 检查，默认保留 PVC/数据；保留 KRP-006 墓碑防止迟到部署复活。
@@ -175,7 +177,8 @@ Agent bootstrap credential 一次使用、有过期时间、绑定目标和预�
 |---|---|---|
 | ServiceIdentityLifecycle | 身份 owner：subject、tenant、audience、scope、key/credential version、expiry、revocation version | 复用现有身份记录；只存引用/加密材料与审计，不留明文 token |
 | AgentEnrollment | 身份 owner：bootstrap hash/reference、target、expiry、consumedAt、identity version | 单次消费的事务/CAS；撤销与历史保留 |
-| ApplicationDeliveryBinding | Core：release ref、target、resource refs、revisions、Operation、observation refs | 复用组合/绑定表，必要时增量字段；其他平面只通过 API 引用 |
+| Application | Core（`application-delivery-loop`）：stable ID、tenant、workspace、release/CompositionRelease ref + digest、target、namespace、desired revision、owner/createdBy、status、observedAt | 租户侧实例身份的唯一记录；管理动作经 Operation 绑定；不存 Secret 明文、不维护能力副账；存量无 Operation 记录标记未受治理 |
+| ApplicationDeliveryBinding | Core：application ID、release ref、target、resource refs、revisions、Operation、observation refs | 追加式交付 revision 史，以稳定实例 ID 关联 `Application`；其他平面只通过 API 引用 |
 | ReadinessEvidence | 验收 registry：stage、release digests、matrix cell、budgets、report refs、outcome | 扩展既有 registry/artifact，不新增在线事实数据库 |
 | CompositionManifest | overlay/manifest 派生：capability closure、external dependencies、resources | 固定发布物料，不另维护手写镜像/组件清单 |
 | EffectiveInstallation | Core/安装器既有配置、锁与运行记录：release/profile、实际能力、覆写、数据引用、当前态摘要 | 在已有权威记录上扩展；计划绑定摘要并校验漂移，不另建状态库 |
@@ -238,6 +241,39 @@ RPO 以持续写入的有序标记测量已确认但未恢复的数据；RTO 从
 
 优先接入一个现有 GitOps 控制器，不自建 CI/GitOps 引擎。每资源明确 `HNB` 或外部 controller owner 及版本：外部 owner 下 HNB 只观测，或由 Operation 修改受控 Git 声明并等待控制器收敛；不能同时直接写相同对象。移交必须暂停旧 writer、验证 revision/UID、CAS 更新 owner 后启用新 writer，审计可回溯。更多 DevOps/边缘/云厂商能力以独立 change 定义，保持禁用直到真实 Conformance。
 
+### 9. Application 对象补登（`ADL-006` / `ADL-007`，对应规划 §5.11）
+
+**事实基线（本轮核实）**：
+
+- `openspec/specs/` 内没有 capability 定义 `Application`；唯一提及是 `provider-conformance` 的 `PROV-012` 两个字段 Owner 场景（`Application.spec.replicas` / `.image`），那是**举例**，不是定义。
+- `COMPUTE-004` 已把「模板产出经既有解析与执行链落成既有工作负载对象（Application、AIJob 或 ModelService 之一）」写进正文，因此 `Application` 是**被引用而未被定义**。
+- 代码侧两套表并存且互不关联：`applications`（023/025/062）由 `app-market` 写入，四态 `deploying/ready/degraded/uninstalling`，`execution_plan_id`/`operation_id` 可空，无租约字段；`application_delivery_bindings`（106/107）由 `apiserver` 写入，追加式 revision，`release_id` 为 TEXT，与 `applications` 无外键。投影控制器只从 `applications` 生成 GitOps 交接包，明确不投影为 CRD。
+- 无 `Application` CRD（chart 仅有五类 CRD）；`Lease` 均为 leader 选举/存储互斥语义；无 `InstanceType`、`受控终端` 实现。
+
+**决策**：
+
+1. **对象名沿用 `Application`，定义落在 `application-delivery-loop`**（本 change 既有新 capability，且 `ADL-001`~`ADL-005` 已在讲「应用」，只是未定义对象本体）。不另起新 capability。
+2. **这是「既有对象补登」，不是新增顶层领域**：`COMPUTE-004` 的不引入 `ComputeInstance` 守门条款依赖它才可检查；补登正是让该条款可验证。不得以「补登」为名顺带扩张 `Application` 的语义（例如不加入调度/计量分支）。
+3. **身份记录与交付 revision 的分工**：`Application` 是租户侧实例身份的唯一记录（稳定 ID、租户、工作空间、引用对象 digest、目标与命名空间、期望 revision、归属、状态、观察时间）；`ApplicationDeliveryBinding` 是它的交付 revision 史，以稳定实例标识关联。**不再开第三套存储**。
+4. **跨平面对齐**：引用对象标识口径须一致；交付 revision 关联用类型稳定且一致的外键或等价约束，**不得**用自由文本或名称充当关联；跨平面读取走 API/只读模型，不共享数据库写路径（`PROV-011`、`READ-001` 既有约束）。
+5. **迁移只做新增式映射**：先部署兼容读者，再建立旧记录到稳定实例标识的映射，保留原 UID 与历史；无法映射的存量记录保持原样并进入待人工处置清单，不猜测归属、不删除、不改写 revision（`ADL-007`）。
+
+**范围拆分**：
+
+- 本 change 只闭合「创建与访问」对应的对象定义与归属（`A53-07` 前半）。
+- **续期、到期回收、宽限期、跨集群唯一派发不在此定义**：这些属 `Reservation/Lease`（§5.4）与 `COMPUTE-005`，依赖未产出的 C06/C07/C13，按 `COMPUTE-004` 的同口径继续留白。
+- 三条待评审缺口（`Application` 归属、`CompositionRelease` 三义 §5.9、C23 data services §5.13）中，本 change **只闭合 `Application` 归属**，另外两条不动。
+
+**替代方案与否决理由**：
+
+| 方案 | 否决理由 |
+|---|---|
+| 认定它是外部 CRD 的引用 | 没有外部 CRD 承接「租户的部署实例」；Argo CD 的 `Application` 是交付控制器对象，不表达租户可见的生命周期/访问/计量 |
+| 认定 `CompositionRelease` 是载体 | `OP-001` 已把它定义为解析成 `ExecutionPlan` 的不可变发布输入，没有租户/目标/状态/revision 语义；再叠一次会更重 |
+| 新建 `ComputeInstance` 之类顶层领域 | 直接违反 `COMPUTE-004` 与 V5.3 §5.7 的减法结论 |
+| 只在别处加一条「引用既有 Application」措辞 | 什么也没定义，`COMPUTE-004` 的守门条款与 `A53-07` 的验收仍无对象可对 |
+
+
 ## Risks / Trade-offs
 
 - [范围跨多服务且可能长期执行] → 阶段门、每任务独立证据、S4/S6 分别发布范围；不以全 change 完成替代阶段验收。
@@ -250,6 +286,8 @@ RPO 以持续写入的有序标记测量已确认但未恢复的数据；RTO 从
 - [组合名被误当可靠性档位] → API/文档分别输出 composition/profile/backing/evidenceScope，不继承未测认证。
 - [默认预设被误做功能白名单或升档重置配置] → 所有档位共用目录/组件契约，基于实际安装态做保留型增量合成，测试已装可选能力不丢失。
 - [“平滑升级”被误解为无条件零停机] → 明示逐路径业务中断预算，单实例路径展示维护窗口，HA 路径以探针验证滚动可用性。
+- [Application 补登被误读为引入新顶层领域] → 正文与 design 均写明这是既有对象补登；`COMPUTE-004` 的守门条款与 `A53-07` 的验收据此可核；不引入 `ComputeInstance` 或第二套工作负载对象。
+- [两套表长期并存导致实例身份分裂] → `ADL-007` 固定单一所属与稳定实例标识关联；迁移只做新增式映射，无法映射的存量记录原样保留并标记待处置，不猜测归属。
 
 ## Migration Plan
 
