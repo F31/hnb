@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/F31/hnb/cmd/operation-worker/internal/engine"
 	"github.com/F31/hnb/pkg/iam"
@@ -261,14 +262,34 @@ func (r *HTTPRunner) Execute(
 	}
 	observability.InjectHeaders(ctx, req.Header)
 
+	// Record one completed provider-step observation for the provider-latency
+	// SLO. Timing brackets only the outbound call and response handling, not
+	// retries or queue wait; the default recorder is a no-op until a
+	// MeterProvider/Collector pipeline is wired (task 7.5 boundary).
+	stepStart := time.Now()
+	// Defaults to protocol error: every intermediate validation failure below
+	// is a malformed/mismatched provider response. Terminal success and
+	// provider-reported failure override it; transport errors set their own.
+	stepStatus := observability.StatusProtocol
+	defer func() {
+		observability.StepDuration().RecordProviderStep(ctx, observability.StepDurationRecord{
+			ProviderID: execution.ProviderID,
+			StepType:   execution.StepType,
+			Status:     stepStatus,
+			Duration:   time.Since(stepStart),
+		})
+	}()
+
 	resp, err := r.client.Do(req)
 	if err != nil {
+		stepStatus = observability.StatusTransport
 		return nil, "", &ProviderError{Code: ErrorTargetUnavailable, Message: fmt.Sprintf("call runtime provider %q: %v", execution.ProviderID, err), Retryable: true}
 	}
 	defer resp.Body.Close()
 
 	result, err := decodeResponse(resp.Body)
 	if err != nil {
+		stepStatus = observability.StatusProtocol
 		return nil, "", protocolError(resp.StatusCode, fmt.Sprintf("runtime provider %q returned invalid response: %v", execution.ProviderID, err))
 	}
 	if result.SchemaVersion != contractVersion {
@@ -308,11 +329,13 @@ func (r *HTTPRunner) Execute(
 		if result.Error != "" || result.ErrorCode != "" || result.Retryable != nil {
 			return result.Outputs, result.Checkpoint, protocolError(resp.StatusCode, fmt.Sprintf("runtime provider %q returned success with error fields", execution.ProviderID))
 		}
+		stepStatus = observability.StatusSucceeded
 		return result.Outputs, result.Checkpoint, nil
 	}
 	if !validErrorCode(result.ErrorCode) || result.Error == "" || result.Retryable == nil {
 		return result.Outputs, result.Checkpoint, protocolError(resp.StatusCode, fmt.Sprintf("runtime provider %q returned incomplete failure fields", execution.ProviderID))
 	}
+	stepStatus = observability.StatusFailed
 	return result.Outputs, result.Checkpoint, &ProviderError{
 		Code:       result.ErrorCode,
 		Message:    result.Error,

@@ -108,7 +108,7 @@ slos:
         - hnb_provider_step_duration_seconds_bucket
         - hnb_provider_step_duration_seconds_count
       readiness: blocked
-      gap: "The worker HTTP driver emits no latency histogram and no spanmetrics rule derives one from Tempo spans."
+      gap: "A producer contract now exists in pkg/observability (hnb.provider.step.duration, unit s, explicit 30s bucket) and the operation-worker HTTP driver records one observation per completed step, but no MeterProvider/Collector metrics pipeline or spanmetrics rule exports it, and no real observation window exists; onMissing stays unknown."
       onMissing: unknown
     errorBudget:
       type: ratio

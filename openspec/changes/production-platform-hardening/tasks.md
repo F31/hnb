@@ -537,9 +537,22 @@
     unavailable signal marked available, PG column drift, signal absent from query,
     event SLO with burn rate, unapproved status promotion, Unknown rewritten as healthy).
     Static grounding reads committed migrations and Go sources only; no SQL/PromQL is executed.
-  - NOT executed: real probe/request metrics, provider latency histogram or spanmetrics rule,
-    30d error-budget/burn-rate evaluation, SQL/PromQL execution against real Prometheus/PG,
-    production DR drill, and G0.5 sign-off. Burn-rate **alerts** and runbook wiring remain 7.5.
+  - 2026-12-17 producer-contract slice (7.4 boundary, checkbox stays open): `pkg/observability/metric.go`
+    defines the `hnb.provider.step.duration` producer contract (unit `s`, explicit 30s bucket pinned
+    to the SLO `le="30"` query, `provider_id`/`step_type`/`status` attributes) with a no-op default and
+    an injectable `StepDurationRecorder`, mirroring the trace-side global seam. The operation-worker
+    HTTP driver records exactly one completed-step observation around `client.Do` (status:
+    succeeded / failed / protocol_error / transport_error); offline tests prove the record fires on
+    all four paths, carries correct attributes and positive duration, and that the no-op default is
+    side-effect free. `test_slo_definitions.py` pins the producer symbols and that provider-latency
+    readiness stays `blocked`. **This is a producer/install contract, not a live signal**: no
+    MeterProvider, no Collector metrics pipeline (`metrics: null`) and no spanmetrics rule exists,
+    so no observations reach Prometheus; readiness stays `blocked`, `onMissing: unknown`, 7.5/7.6/7.7
+    stay open and no G0.5 evidence is claimed.
+  - NOT executed: real probe/request metrics, a MeterProvider/Collector metrics pipeline or
+    spanmetrics rule exporting the provider latency histogram, 30d error-budget/burn-rate
+    evaluation, SQL/PromQL execution against real Prometheus/PG, production DR drill, and G0.5
+    sign-off. Burn-rate **alerts** and runbook wiring remain 7.5.
 - [x] 7.5 (HARD-007) Add burn-rate alerts and runbook links.
     - 2026-12-12 slice: added `deploy/monitoring/hnb-burnrate-alerts.yaml` (proposed) with
       exactly one fast (1h×14.4) and one slow (6h×6) alert per ratio SLO; each carries

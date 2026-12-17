@@ -97,6 +97,25 @@ class SLODefinitionTests(unittest.TestCase):
         self.assertIn("probe_success", api["gap"] + " ".join(api["requiredSignals"]))
         self.assertIn("spanmetrics", provider["gap"])
 
+    def test_provider_latency_producer_contract_pinned_not_promoted(self):
+        # The producer contract exists offline (task 7.4 producer slice), but
+        # readiness must stay blocked: no MeterProvider/Collector pipeline and
+        # no real observation window exist. A future edit that claims the SLO
+        # is available without a backend must fail this gate.
+        provider = find(load(), "provider-latency")["evidence"]
+        self.assertEqual(provider["readiness"], "blocked")
+        self.assertIn("hnb.provider.step.duration", provider["gap"])
+        self.assertIn("30s bucket", provider["gap"])
+        metric_src = (ROOT / "pkg" / "observability" / "metric.go").read_text(encoding="utf-8")
+        for needle in (
+            'ProviderStepDurationName = "hnb.provider.step.duration"',
+            'ProviderStepDurationUnit = "s"',
+            "ProviderStepDurationBucketSeconds = 30.0",
+        ):
+            self.assertIn(needle, metric_src)
+        driver_src = (ROOT / "cmd" / "operation-worker" / "internal" / "driver" / "http.go").read_text(encoding="utf-8")
+        self.assertIn("RecordProviderStep(ctx", driver_src)
+
     def test_drill_evidence_is_committed_but_not_promoted_to_available(self):
         restore = find(load(), "restore-rto")
         self.assertEqual(restore["evidence"]["backend"], "drill")
